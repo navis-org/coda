@@ -17,8 +17,8 @@
  * Generic over packs: a guide is found by its pack's id, which the page's slot markers carry
  * (`<!--@pack-guide-head:<pack>-->`, `<!--@pack-guide:<pack>-->`). The next pack's guide is its
  * Markdown file, its HTML page carrying those markers, `PackDefinition.guide`, its shots, and the
- * page in `vite.config.ts`' inputs, `vite/seo.ts` and `knip.jsonc` — nothing in this file;
- * `render.test.ts` checks each.
+ * page in `vite.config.ts`' inputs, `vite/seo.ts`, `knip.jsonc` and `src/sitenav/pages.ts` — nothing
+ * in this file; `render.test.ts` and `sitenav.test.ts` check each.
  */
 
 import { readFileSync } from 'node:fs'

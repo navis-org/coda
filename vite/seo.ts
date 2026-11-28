@@ -46,6 +46,7 @@ import { readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Plugin, ResolvedConfig } from 'vite'
 
+import { SITE_PAGES } from '../src/sitenav/pages'
 import { FRAME_ENTRIES } from './entries'
 
 /**
@@ -83,16 +84,6 @@ const OG_IMAGE = { path: '/og.png', width: 1200, height: 630 }
 interface Page {
   /** Path under `SITE_URL`. The editor is the site root, not `/index.html`. */
   url: string
-  /**
-   * Where this page sits in the order somebody should meet them.
-   *
-   * Stated rather than derived. It was the URL's *length* before `llms.txt` existed, which put
-   * the pages in an order nobody chose and happened not to matter — a sitemap's order means
-   * nothing to a crawler. `llms.txt` is read as a list by something deciding what to open, so
-   * the order is content there, and a fifth page must not be able to land in the middle of it
-   * by being short.
-   */
-  order: number
   /** Paths `git log` is asked about, in the repo's own spelling. */
   sources: readonly string[]
   /** schema.org type for the page's JSON-LD block. */
@@ -102,25 +93,21 @@ interface Page {
 const PAGES: Record<string, Page> = {
   'index.html': {
     url: '/',
-    order: 0,
     sources: ['index.html', 'src/'],
     schema: 'SoftwareApplication',
   },
   'overview.html': {
     url: '/overview.html',
-    order: 1,
     sources: ['overview.html', 'src/overview/'],
     schema: 'WebPage',
   },
   'tutorial.html': {
     url: '/tutorial.html',
-    order: 2,
     sources: ['tutorial.html', 'src/tutorial/'],
     schema: 'WebPage',
   },
   'nodes.html': {
     url: '/nodes.html',
-    order: 3,
     sources: ['nodes.html', 'src/nodeguide/', 'src/nodes/'],
     schema: 'WebPage',
   },
@@ -131,7 +118,6 @@ const PAGES: Record<string, Page> = {
    */
   'datasets.html': {
     url: '/datasets.html',
-    order: 4,
     sources: ['datasets.html', 'src/datasetguide/'],
     schema: 'WebPage',
   },
@@ -143,7 +129,6 @@ const PAGES: Record<string, Page> = {
    */
   'mcp.html': {
     url: '/mcp.html',
-    order: 5,
     sources: ['mcp.html', 'src/mcppage/'],
     schema: 'WebPage',
   },
@@ -153,7 +138,6 @@ const PAGES: Record<string, Page> = {
    */
   'biophysics.html': {
     url: '/biophysics.html',
-    order: 6,
     sources: [
       'biophysics.html',
       'src/packguide/',
@@ -169,10 +153,27 @@ const PAGES: Record<string, Page> = {
    */
   'changelog.html': {
     url: '/changelog.html',
-    order: 7,
     sources: ['changelog.html', 'src/changelog/', 'public/changelog/'],
     schema: 'WebPage',
   },
+}
+
+/**
+ * Where a page sits in the order somebody should meet them: the editor first, then the documents
+ * in `SITE_PAGES`' order — the same table their Previous/Next buttons walk, so `llms.txt` and the
+ * pages cannot disagree.
+ *
+ * Stated rather than derived from the pages. It was the URL's *length* before `llms.txt` existed,
+ * which put the pages in an order nobody chose and happened not to matter — a sitemap's order
+ * means nothing to a crawler. `llms.txt` is read as a list by something deciding what to open, so
+ * the order is content there, and a new page must not be able to land in the middle of it by
+ * being short. A document missing from `SITE_PAGES` is an error, not a last place.
+ */
+function readingOrder(file: string): number {
+  if (file === 'index.html') return -1
+  const at = SITE_PAGES.findIndex((p) => p.file === file)
+  if (at < 0) throw new Error(`${file} is not in src/sitenav/pages.ts — add it to SITE_PAGES`)
+  return at
 }
 
 /** Absolute URL for a site-relative path. */
@@ -376,7 +377,7 @@ export function seo(): Plugin {
         .map((file) => ({ file, page: PAGES[file] }))
         .filter((r): r is { file: string; page: Page } => Boolean(r.page))
         // The editor first, then the documents in the order they are meant to be read.
-        .sort((a, b) => a.page.order - b.page.order)
+        .sort((a, b) => readingOrder(a.file) - readingOrder(b.file))
 
       const missing = files.filter((f) => !PAGES[f])
       if (missing.length) {

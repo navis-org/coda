@@ -13,6 +13,7 @@
  */
 
 import './tutorial.css'
+import '../sitenav/sitenav.css'
 
 interface Frame {
   x: number

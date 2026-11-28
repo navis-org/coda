@@ -17,6 +17,7 @@
  */
 
 import './nodeguide.css'
+import '../sitenav/sitenav.css'
 import NODE_DATA from 'virtual:node-guide-data'
 import { mountAnatomy } from './anatomyStage'
 import type { GuideData, GuideNode, GuideParam, GuidePort } from './data'

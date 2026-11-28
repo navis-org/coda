@@ -1,6 +1,6 @@
 /**
- * The pages rendered in Node at build time and spliced into their HTML: the dataset guide and the
- * changelog.
+ * The pages rendered in Node at build time and spliced into their HTML: the dataset guide, the
+ * changelog, the pack guides, and the navigation every documentation page carries.
  *
  * Each page's `render.ts` builds its document body from a table of plain data; this plugin runs
  * it and puts the result where the page's slot marker sits. That leaves the shipped HTML file
@@ -40,6 +40,10 @@ const PAGES: Readonly<Record<string, { entry: string; render: string }>> = {
   // pack: every pack's guide is these two.
   'pack-guide-head': { entry: '/src/packguide/render.ts', render: 'packGuideHeadHTML' },
   'pack-guide': { entry: '/src/packguide/render.ts', render: 'packGuideHTML' },
+  // Every documentation page's navigation, naming the page it sits on: Previous/Next and a row of
+  // every page above the footer, and the masthead's one link onward.
+  'site-nav': { entry: '/src/sitenav/render.ts', render: 'siteNavHTML' },
+  'site-nav-next': { entry: '/src/sitenav/render.ts', render: 'siteNavNextHTML' },
 }
 
 /** One grammar for every marker: a name, and an optional argument after a colon. */

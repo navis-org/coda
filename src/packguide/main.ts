@@ -8,6 +8,7 @@
  */
 
 import './packguide.css'
+import '../sitenav/sitenav.css'
 
 const THEME_KEY = 'coda.theme.v1'
 

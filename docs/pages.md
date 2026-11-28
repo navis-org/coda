@@ -854,6 +854,23 @@ disk with alt text, every demo link naming a registered node *with its plan surv
 *some* workflow), and every capture naming nodes, params and store actions that exist. The
 timeline's geometry is browser-only, as for the other pages.
 
+## The navigation every page carries
+
+Every documentation page ends with the same block above its footer: **Previous** and **Next**
+through the guides, then a row linking every page with the current one marked. A masthead's one
+link onward (`→`) is the next page too, or the editor from the last. Both are rendered at build
+time (`src/sitenav/render.ts`, through `vite/renderedPages.ts`) from one table,
+`src/sitenav/pages.ts`, by two markers naming the page: `<!--@site-nav:<stem>-->` and
+`<!--@site-nav-next:<stem>-->`. The styles are `src/sitenav/sitenav.css`, imported by each page's
+script and drawn in `theme.css` tokens only.
+
+**Written into each page by hand, the links had drifted** (November 2026): the node guide had no
+way on at the bottom, three mastheads' `→` pointed at the *previous* page, and the dataset and
+Biophysics guides were reachable only from the app. The same table is `vite/seo.ts`' reading order,
+so the Next button and `llms.txt` cannot disagree. The changelog is in the row but is not a step.
+`sitenav.test.ts` holds the table to the build's inputs and to every `PackDefinition.guide`, and
+each page to carrying its marker above the footer.
+
 ## Pack guides
 
 A pack can have a guide of its own: an overview of its field and a worked workflow, for a reader
@@ -863,8 +880,8 @@ page's two slot markers name the pack (`<!--@pack-guide-head:<pack>-->` in the m
 `src/packguide/render.ts` finds `src/packs/<pack>/guide/guide.md` by glob. So the next pack's guide is
 its Markdown, its HTML page carrying those markers, `PackDefinition.guide` (page and title), its
 figures in `public/guides/<pack>/` with their shots in `src/packguide/shots.ts`, and the page in
-`vite.config.ts`' inputs, `vite/seo.ts` and `knip.jsonc` — all checked by
-`src/packguide/render.test.ts`, and no edit to the renderer.
+`vite.config.ts`' inputs, `vite/seo.ts`, `knip.jsonc` and `src/sitenav/pages.ts` — all checked by
+`src/packguide/render.test.ts` and `src/sitenav/sitenav.test.ts`, and no edit to the renderer.
 
 **Markdown, not a table of TypeScript prose**, because a guide is a long read written in one voice,
 and the help's parser (`core/markdown.ts`, extended) already reads it — so the renderer is a dozen

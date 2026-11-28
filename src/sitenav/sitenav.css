@@ -1,0 +1,83 @@
+/*
+ * The navigation above every documentation page's footer (`render.ts`). Imported by each page's
+ * script after the page's own stylesheet; every colour is a `theme.css` token, which all of the
+ * pages import, so it follows either theme with no rule of its own.
+ */
+
+.sitenav {
+  border-top: 1px solid var(--border);
+  margin-top: 3rem;
+}
+.sitenav__inner {
+  display: grid;
+  gap: 1.25rem;
+  padding-block: 1.75rem 1.5rem;
+}
+
+.sitenav__steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.sitenav__step {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.sitenav__step:hover,
+.sitenav__step:focus-visible {
+  border-color: var(--accent);
+}
+.sitenav__step--prev {
+  grid-column: 1;
+}
+.sitenav__step--next {
+  grid-column: 2;
+  text-align: right;
+}
+.sitenav__dir {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.sitenav__title {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.sitenav__all {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.sitenav__all a {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+.sitenav__all a:hover {
+  color: var(--accent);
+}
+.sitenav__all a[aria-current='page'] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .sitenav__steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sitenav__step--prev,
+  .sitenav__step--next {
+    grid-column: 1;
+  }
+}

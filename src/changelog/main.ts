@@ -18,6 +18,7 @@
  */
 
 import './changelog.css'
+import '../sitenav/sitenav.css'
 import { dayOf, ms, shortDate } from './dates'
 import { loadChangelogSeen, saveChangelogSeen } from './seen'
 
