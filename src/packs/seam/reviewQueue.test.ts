@@ -67,6 +67,7 @@ import {
   tipsOf,
   verdictFor,
   verdictPress,
+  verdictPasses,
   withExtended,
   withVerdict,
   mergedAs,
@@ -86,7 +87,15 @@ const reviewedVerdicts = (
   params: Readonly<Record<string, unknown>>,
   queue: readonly QueueTip[],
 ) => reviewStateOf(params, queue).verdicts
-import type { Candidate, QueueFilters, QueueTip, Verdict, Verdicts } from './reviewQueue'
+import type {
+  Candidate,
+  QueueFilters,
+  QueueTip,
+  TreeRow,
+  Verdict,
+  VerdictFilter,
+  Verdicts,
+} from './reviewQueue'
 
 const tipsTable = (
   rows: {
@@ -1330,6 +1339,167 @@ describe('a neuron and the pieces it is extended with', () => {
       expect(list(perCandidate)).toEqual(['n1|0:p1', '>p1|1:p2', 'n1|1:y'])
     })
 
+    /** A second pass over one verdict (user, 2026-11-28). */
+    describe('the verdict filter', () => {
+      // n1|1 has z (rank 1) and y (rank 2); n1|0 is p1, accepted and extended.
+      const queue = buildQueue(
+        tips,
+        candidatesTable([
+          { neuron: 'n1', end: 0, id: 'p1', rank: 1, l2: 9 },
+          { neuron: 'n1', end: 1, id: 'z', rank: 1, l2: 9 },
+          { neuron: 'n1', end: 1, id: 'y', rank: 2, l2: 9 },
+          { neuron: 'p1', end: 1, id: 'p2', rank: 1, l2: 1 },
+          { neuron: 'p1', end: 2, id: 'w', rank: 1, l2: 9 },
+          { neuron: 'p2', end: 1, id: 'v', rank: 1, l2: 9 },
+        ]),
+      )
+      const verdicts = decodeVerdicts('n1/p1=a,y=u;p1/p2=a,w=e;p2/v=r')
+      const tree = liveTree(queue, extendedPairs(EXTEND, verdicts))
+      const mine = tipsOf(liveQueue(queue, tree), 'n1')
+      const kept = acceptedByRoot(acceptedText(acceptedPieces(mine, verdicts)))
+      const shown = (row: TreeRow) =>
+        `${'>'.repeat(row.depth)}${tipKey(row.tip.neuronId, row.tip.endUid)}:${(row.hosted ?? row.candidate)?.candidateId}`
+      const list = (verdict: VerdictFilter, mode: 'tip' | 'candidate' = 'tip') =>
+        arrangeTree(
+          mine,
+          'n1',
+          tree,
+          { ...DEFAULT_FILTERS, verdict, mode },
+          kept,
+          verdicts,
+        ).map(shown)
+
+      it('reads the two kinds of no as one, and each on its own', () => {
+        expect(verdictPasses('rejected', 'reject')).toBe(true)
+        expect(verdictPasses('rejected', 'ends')).toBe(true)
+        expect(verdictPasses('rejected', 'unsure')).toBe(false)
+        expect(verdictPasses('none', undefined)).toBe(true)
+        expect(verdictPasses('none', 'accept')).toBe(false)
+        expect(verdictPasses('any', undefined)).toBe(true)
+      })
+
+      it('changes nothing at `any`', () => {
+        expect(list('any')).toEqual(
+          arrangeTree(mine, 'n1', tree, DEFAULT_FILTERS, kept).map(shown),
+        )
+      })
+
+      it('lists a tip by any candidate’s verdict, leading with that candidate', () => {
+        // y is rank 2 of n1|1: the row shows y, not z.
+        expect(list('unsure')).toEqual(['n1|1:y'])
+        expect(list('unsure', 'candidate')).toEqual(['n1|1:y'])
+      })
+
+      it('hides accepted rows, keeping a row others hang beneath only while one is listed', () => {
+        // w (Ends) and v (Reject) are deep in the tree: the rows on the way stay for them.
+        expect(list('rejected')).toEqual(['n1|0:p1', '>p1|2:w', '>p1|1:p2', '>>p2|1:v'])
+        expect(list('ends')).toEqual(['n1|0:p1', '>p1|2:w'])
+        // Nothing beneath matches Ignore, so no row is kept for the tree.
+        expect(list('ignore')).toEqual([])
+      })
+
+      it('shows the matching candidate on a row hosting an extended piece, its rows adrift', () => {
+        // n1|0 hosts p1 (accepted, extended); an Unsure on its rank 2, `u`, lists it.
+        const withU = buildQueue(
+          tips,
+          candidatesTable([
+            { neuron: 'n1', end: 0, id: 'p1', rank: 1, l2: 9 },
+            { neuron: 'n1', end: 0, id: 'u', rank: 2, l2: 9 },
+            { neuron: 'p1', end: 1, id: 'p2', rank: 1, l2: 1 },
+            { neuron: 'p1', end: 2, id: 'w', rank: 1, l2: 9 },
+          ]),
+        )
+        const said = decodeVerdicts('n1/p1=a,u=u;p1/w=u')
+        const grown = liveTree(withU, extendedPairs(EXTEND, said))
+        const own = tipsOf(liveQueue(withU, grown), 'n1')
+        const rows = arrangeTree(
+          own,
+          'n1',
+          grown,
+          { ...DEFAULT_FILTERS, verdict: 'unsure' },
+          new Map(),
+          said,
+        )
+        expect(rows.map(shown)).toEqual(['n1|0:u', '>p1|2:w'])
+        expect(rows[1]!.adrift).toBe(true)
+      })
+
+      it('sorts on the first candidate, whichever candidate the row leads with', () => {
+        // n1|1 leads with y (rank 2, 1 chunk) but sorts on z (rank 1, 50 chunks), above x (9).
+        const sized = buildQueue(
+          tips,
+          candidatesTable([
+            { neuron: 'n1', end: 1, id: 'z', rank: 1, l2: 50 },
+            { neuron: 'n1', end: 1, id: 'y', rank: 2, l2: 1 },
+            { neuron: 'n1', end: 0, id: 'x', rank: 1, l2: 9 },
+          ]),
+        )
+        const rows = arrangeRows(
+          tipsOf(sized, 'n1'),
+          { ...DEFAULT_FILTERS, verdict: 'unsure', sortBy: 'size' },
+          undefined,
+          decodeVerdicts('n1/y=u,x=u'),
+        )
+        expect(rows.map((row) => row.candidate?.candidateId)).toEqual(['y', 'x'])
+      })
+
+      it('leaves out a verdict on an organelle while organelles are excluded', () => {
+        const flagged = buildQueue(
+          tips,
+          candidatesTable([
+            { neuron: 'n1', end: 1, id: 'z', rank: 1, l2: 9 },
+            { neuron: 'n1', end: 1, id: 'm', rank: 2, l2: 9, organelle: true },
+          ]),
+        )
+        const said = decodeVerdicts('n1/m=r')
+        const rows = (excludeOrganelles: boolean) =>
+          arrangeRows(
+            tipsOf(flagged, 'n1'),
+            { ...DEFAULT_FILTERS, verdict: 'reject', excludeOrganelles },
+            undefined,
+            said,
+          ).map((row) => row.candidate?.candidateId)
+        expect(rows(true)).toEqual([])
+        expect(rows(false)).toEqual(['m'])
+      })
+
+      it('lists the rows still to judge at `none`', () => {
+        // n1|1 has a verdict on y, so it is judged; every other row has one too.
+        expect(list('none')).toEqual([])
+        const fresh = arrangeTree(
+          tipsOf(queue, 'n1'),
+          'n1',
+          [],
+          { ...DEFAULT_FILTERS, verdict: 'none' },
+          new Map(),
+          decodeVerdicts('n1/y=u'),
+        )
+        expect(fresh.map((row) => row.tip.endUid)).toEqual([0])
+      })
+
+      it('moves a key to the next row still passing, with the key’s own verdict written', () => {
+        const rows = arrangeTree(
+          mine,
+          'n1',
+          tree,
+          { ...DEFAULT_FILTERS, verdict: 'rejected' },
+          kept,
+          verdicts,
+        )
+        const at = (index: number | undefined) =>
+          index === undefined
+            ? undefined
+            : tipKey(rows[index]!.tip.neuronId, rows[index]!.tip.endUid)
+        const none = (_id: string) => false
+        const rejected = { ...DEFAULT_FILTERS, verdict: 'rejected' as const }
+        // From p1|2 (w, Ends): the next row passing is p2|1 (v), passing over p1|1, kept for the tree.
+        expect(at(nextToReview(rows, 1, rejected, verdicts, none))).toBe('p2|1')
+        // With v accepted by the key, nothing else is left but w.
+        const after = new Map(verdicts).set('p2/v', 'accept' as const)
+        expect(at(nextToReview(rows, 3, rejected, after, none))).toBe('p1|2')
+      })
+    })
+
     it('reads the accepted pairs back from their text', () => {
       expect(acceptedText(new Map())).toBe('')
       expect(acceptedByRoot('')).toEqual(new Map())
@@ -1350,8 +1520,9 @@ describe('a neuron and the pieces it is extended with', () => {
       const mine = tipsOf(liveQueue(whole, tree), 'n1')
       const rows = arrangeTree(mine, 'n1', tree, DEFAULT_FILTERS)
       const none = (_id: string) => false
+      const BY_CANDIDATE = { ...DEFAULT_FILTERS, mode: 'candidate' as const }
       const next = (from: number, verdicts = VERDICTS, settled = none, drops?: string) => {
-        const at = nextToReview(rows, from, 'tip', verdicts, settled, drops)
+        const at = nextToReview(rows, from, DEFAULT_FILTERS, verdicts, settled, drops)
         return at === undefined
           ? undefined
           : tipKey(rows[at]!.tip.neuronId, rows[at]!.tip.endUid)
@@ -1403,16 +1574,16 @@ describe('a neuron and the pieces it is extended with', () => {
         const own = tipsOf(queue, 'n1')
         const said = decodeVerdicts('n1/y=r')
         const perTip = arrangeTree(own, 'n1', [], DEFAULT_FILTERS)
-        const tipAt = nextToReview(perTip, -1, 'tip', said, none)
+        const tipAt = nextToReview(perTip, -1, DEFAULT_FILTERS, said, none)
         expect(perTip[tipAt!]!.tip.endUid).toBe(0)
         const perCandidate = arrangeTree(own, 'n1', [], {
           ...DEFAULT_FILTERS,
           mode: 'candidate',
         })
         // x first (a tie on 0.5, broken by the tip), then z: y's verdict is y's alone.
-        const first = nextToReview(perCandidate, -1, 'candidate', said, none)!
+        const first = nextToReview(perCandidate, -1, BY_CANDIDATE, said, none)!
         expect(perCandidate[first]!.candidate?.candidateId).toBe('x')
-        const second = nextToReview(perCandidate, first, 'candidate', said, none)!
+        const second = nextToReview(perCandidate, first, BY_CANDIDATE, said, none)!
         expect(perCandidate[second]!.candidate?.candidateId).toBe('z')
       })
     })

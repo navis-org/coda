@@ -68,6 +68,7 @@ import {
   tipKey,
   tipsOf,
   verdictFor,
+  VERDICT_FILTER_OPTIONS,
 } from './reviewQueue'
 
 /** The column the verdicts are folded onto the tips under. */
@@ -357,6 +358,21 @@ export const reviewNode = packNode({
       presentational: true,
       placeholder: '(any)',
       help: 'List only tips whose first candidate is at least this big. Size is the candidate’s **level-2 chunk count** — the chunkedgraph’s own decomposition of the whole object, wherever it reaches — which is the best proxy there is for whether a piece is a fragment or part of a neuron. It is coarse: anything small is one chunk, and the number only separates pieces further up. Where the candidates carry no chunk count (`n_l2`; published sets before rv4), this falls back to µm³ of the candidate *inside the search box*; every row says which of the two it is showing.',
+    },
+    {
+      /*
+       * A second pass (user, 2026-11-28): every `Unsure`, say, once the first pass is done. A
+       * reading aid like the two above, and **unlike them it overrides the rows listed whatever
+       * the filters say** (`arrangeTree`): a pass over the `Unsure` rows is those rows, not every
+       * accepted one besides. `rejected` is both kinds of no.
+       */
+      id: 'verdictFilter',
+      kind: 'enum',
+      label: 'Verdict',
+      default: 'any',
+      presentational: true,
+      options: VERDICT_FILTER_OPTIONS,
+      help: 'List only rows with this verdict, for a second pass — every Unsure, say. Per tip, a verdict on any of its candidates counts, and the row shows that candidate. “All rejected” is Reject and Ends together. Unlike the other filters, it hides accepted rows too, unless they match. A reading aid: it changes nothing this node publishes.',
     },
     /*
      * `shownOnly` ("Only SEAM's shown set") was removed (user, 2026-11-18). Per tip `shown` is `q`

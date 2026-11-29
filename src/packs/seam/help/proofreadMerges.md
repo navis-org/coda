@@ -86,6 +86,8 @@ The keys run along the top row in the same order as the buttons, skipping E and 
 
 Each key judges the row under the cursor and moves to the next row that has no verdict yet. That is the next one down the list, or from the top once you reach the end. A row Auto-extend accepted counts as having a verdict, and so does a tip where you judged any of its candidates; merged pieces are skipped too. Once every listed row has a verdict, the status bar says so.
 
+With `Verdict` set, a key moves to the next row that still matches the filter instead, since on a second pass every row already has a verdict.
+
 A key never clears a verdict: on a row that already has it, it only moves on. Ctrl+Z takes back the verdict and the move together. Clicking a verdict button does not move the cursor. With several Proofread Merges cards open, the keys go to the one you expanded, pinned or selected.
 
 ### Seeing what you accepted
@@ -242,7 +244,7 @@ The filters read whichever number the row leads with, so `Min confidence` means 
 
 ## Filtering
 
-`Min confidence` and `Min size` narrow the list; `Sort by` orders it. All three are reading aids: they change nothing this node publishes, so moving them costs nothing and re-runs nothing.
+`Min confidence`, `Min size` and `Verdict` narrow the list; `Sort by` orders it. All four are reading aids: they change nothing this node publishes, so moving them costs nothing and re-runs nothing.
 
 On the card they fold away behind `Filters` in the footer, for when the list is what you want the room for. Expanded, they are in the panel's own controls above the body rather than in it.
 
@@ -252,7 +254,19 @@ A tip that clears SEAM's own calibrated cutoff is marked `shown`, and its number
 
 Every filter reads a tip's **first** candidate, so paging through a tip's other candidates never makes its row jump or disappear. A flagged candidate you page to is marked `organelle`.
 
-A row with a piece you accepted on it stays listed whatever the filters say, so nothing Submit will merge is out of sight. With one row per tip, that is any tip listing the piece, whichever candidate it was. Rows you hand-picked or extended stay listed too.
+A row with a piece you accepted on it stays listed whatever the filters say, so nothing Submit will merge is out of sight. With one row per tip, that is any tip listing the piece, whichever candidate it was. Rows you hand-picked or extended stay listed too. `Verdict`, below, is the exception.
+
+### A second pass by verdict
+
+`Verdict` lists only the rows with one verdict, so that after a first pass you can go back over, say, every **Unsure**. **All rejected** lists Reject and Ends together, and **no verdict yet** lists what is left to judge.
+
+With one row per tip, a verdict on any of a tip's candidates counts, and the row shows that candidate: an Unsure you gave to rank 2 lists the tip, and clicking it opens on rank 2.
+
+> [!NOTE]
+> **This filter hides accepted rows too**
+> Unlike the other filters, `Verdict` does not keep accepted, hand-picked or extended rows listed. A row that an extended piece hangs beneath stays only while one of the rows beneath it matches. The foot says the filter is on, and Submit still merges everything you accepted, listed or not.
+
+A row you give another verdict leaves the list at once, if the new verdict no longer matches.
 
 ## Submitting merges
 
@@ -365,5 +379,5 @@ Only what you press is sent — a verdict button, a verdict key, or **J** on a l
 `Verdicts` is the one to keep. It carries every judgement, including those on candidates other than the first, which the folded `verdict` column on `Tips` cannot — a tip is one row.
 
 ```coda-params
-seam:proofreadMerges: mode, minConfidence, minSize, excludeOrganelles, sortBy, showAccepted, extendOnAccept
+seam:proofreadMerges: mode, minConfidence, minSize, verdictFilter, excludeOrganelles, sortBy, showAccepted, extendOnAccept
 ```

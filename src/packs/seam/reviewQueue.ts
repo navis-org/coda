@@ -539,6 +539,8 @@ export interface QueueFilters {
   readonly minSize: number | undefined
   /** Leave out a row whose candidate is flagged as an organelle (`Candidate.organelle`). */
   readonly excludeOrganelles: boolean
+  /** Keep only rows with this verdict (`verdictRowPasses`); `any` keeps every row. */
+  readonly verdict: VerdictFilter
   readonly sortBy: SortBy
   readonly mode: QueueMode
 }
@@ -548,8 +550,103 @@ export const DEFAULT_FILTERS: QueueFilters = {
   minSize: undefined,
   // The node's own default (`seam:proofreadMerges`'s `excludeOrganelles`): a set with no flag is unchanged.
   excludeOrganelles: true,
+  verdict: 'any',
   sortBy: 'confidence',
   mode: 'tip',
+}
+
+/**
+ * The `Verdict` filter (user, 2026-11-28): a second pass over what a first one said — every
+ * `Unsure`, say. `rejected` is `reject` and `ends` together, both being a no; `none` is the rows
+ * still to judge.
+ */
+export type VerdictFilter = 'any' | 'none' | 'rejected' | Verdict
+
+/**
+ * Every `Verdict` filter and its words, in menu order — the one list: the param's options and the
+ * card's foot are read from it. A `Record`, so a value added to the type cannot be left out.
+ */
+const VERDICT_FILTER_WORDS: Record<VerdictFilter, { label: string; note?: string }> = {
+  any: { label: 'any' },
+  none: { label: 'no verdict yet' },
+  accept: { label: 'accepted' },
+  rejected: { label: 'all rejected', note: 'Reject and Ends' },
+  reject: { label: 'reject' },
+  ends: { label: 'ends' },
+  unsure: { label: 'unsure' },
+  ignore: { label: 'ignore' },
+}
+
+/** The `Verdict` param's options (`seam:proofreadMerges`). */
+export const VERDICT_FILTER_OPTIONS = Object.entries(VERDICT_FILTER_WORDS).map(
+  ([value, words]) => ({ value, ...words }),
+)
+
+/** What a `Verdict` filter is called, as its menu names it. */
+export function verdictFilterLabel(filter: VerdictFilter): string {
+  return VERDICT_FILTER_WORDS[filter].label
+}
+
+/** Whether one pair's verdict — `undefined` for none — is what `filter` asks for. */
+export function verdictPasses(filter: VerdictFilter, verdict: Verdict | undefined): boolean {
+  if (filter === 'any') return true
+  if (filter === 'none') return verdict === undefined
+  if (filter === 'rejected') return verdict === 'reject' || verdict === 'ends'
+  return verdict === filter
+}
+
+/**
+ * Whether a row passes the `Verdict` filter.
+ *
+ * - **Per candidate, the pair's own verdict.**
+ * - **Per tip, a verdict on any of its candidates** (user, 2026-11-28), as `nextToReview` counts a
+ *   tip reviewed: an `Unsure` given on rank 2 lists the tip under `Unsure`; `none` asks that no
+ *   candidate has one. A tip with no candidates has no verdict, so it passes `none` only.
+ * - **`skipOrganelles`** (`Exclude organelles`): a verdict on a flagged candidate does not list
+ *   its tip, which would then lead with the organelle the filter hides. `none` still reads every
+ *   candidate: a tip judged is judged.
+ */
+export function verdictRowPasses(
+  row: QueueRow,
+  filter: VerdictFilter,
+  mode: QueueMode,
+  verdicts: Verdicts,
+  skipOrganelles = false,
+): boolean {
+  if (filter === 'any') return true
+  const neuron = row.tip.neuronId
+  if (mode === 'candidate') {
+    return verdictPasses(
+      filter,
+      row.candidate && verdictFor(verdicts, neuron, row.candidate.candidateId),
+    )
+  }
+  if (filter === 'none') {
+    return !row.tip.candidates.some((one) => verdictFor(verdicts, neuron, one.candidateId))
+  }
+  return row.tip.candidates.some(
+    (one) =>
+      !(skipOrganelles && one.organelle) &&
+      verdictPasses(filter, verdictFor(verdicts, neuron, one.candidateId)),
+  )
+}
+
+/**
+ * The candidate a tip's row passing the filter leads with: its own where that passes, else the
+ * first that does — so a click or a key lands on the pair the reader asked to see again, not on a
+ * rank 1 with another verdict.
+ */
+function verdictLead(
+  row: QueueRow,
+  filter: VerdictFilter,
+  verdicts: Verdicts,
+  skipOrganelles: boolean,
+) {
+  const passes = (one: Candidate) =>
+    !(skipOrganelles && one.organelle) &&
+    verdictPasses(filter, verdictFor(verdicts, row.tip.neuronId, one.candidateId))
+  if (filter === 'none' || (row.candidate && passes(row.candidate))) return row.candidate
+  return row.tip.candidates.find(passes) ?? row.candidate
 }
 
 /**
@@ -583,12 +680,20 @@ function wasShown(table: TableValue, row: number): boolean {
  * A tip with no candidates is kept in `tip` mode unless a filter asks about one — seventeen of
  * rv2's tips have an empty list, and "the model found nothing here" is an answer worth seeing.
  * It has no rows at all in `candidate` mode, where a row *is* a candidate.
+ *
+ * **The `Verdict` filter is asked first, and of `verdicts`** (`verdictRowPasses`), so a press
+ * under it sorts the rows that pass rather than the whole neuron. It overrides the hand-pick
+ * exemption. **A row failing it and kept by `always` skips every other filter**, so a caller
+ * passing both must drop such a row itself where nothing it stands for is listed — as
+ * `arrangeTree` does. A tip's row passing it leads with the candidate that does (`verdictLead`),
+ * swapped in after the filters and the sort, which read the first: a verdict never moves a row.
  */
 export function arrangeRows(
   queue: readonly QueueTip[],
   filters: QueueFilters,
   /** Rows listed whatever the filters say — `arrangeTree`'s: one others hang beneath, an accept. */
   always: (row: QueueRow) => boolean = () => false,
+  verdicts: Verdicts = NO_VERDICTS,
 ): QueueRow[] {
   const rows: QueueRow[] =
     filters.mode === 'candidate'
@@ -602,7 +707,14 @@ export function arrangeRows(
         )
       : queue.map((tip) => tipRow(tip, filters.excludeOrganelles))
 
+  const { verdict, mode } = filters
   const kept = rows.filter((row) => {
+    if (
+      verdict !== 'any' &&
+      !verdictRowPasses(row, verdict, mode, verdicts, filters.excludeOrganelles)
+    ) {
+      return always(row)
+    }
     // A hand pick (`Candidate.hand`) is listed whatever the filters say: the reader vouched for it.
     if (row.candidate?.hand || always(row)) return true
     // Per candidate only: per tip, `tipRow` has already led with a candidate that is not one.
@@ -616,7 +728,6 @@ export function arrangeRows(
     }
     return true
   })
-
   /*
    * **`-Infinity`, not `-1`.** The sentinel for "this row has no such number" has to sort below
    * every real one, and `-1` is inside the range of things being compared — a volume cannot be
@@ -640,13 +751,20 @@ export function arrangeRows(
    * render — a list whose equal rows shuffle is one a reader cannot keep their place in.
    */
   // A hand pick first, whatever the sort: the reader put it there.
-  return kept.sort(
+  kept.sort(
     (a, b) =>
       Number(b.candidate?.hand === true) - Number(a.candidate?.hand === true) ||
       by(b) - by(a) ||
       a.tip.endUid - b.tip.endUid ||
       (a.candidate?.rank ?? 0) - (b.candidate?.rank ?? 0),
   )
+  if (verdict !== 'any' && mode === 'tip') {
+    kept.forEach((row, at) => {
+      const lead = verdictLead(row, verdict, verdicts, filters.excludeOrganelles)
+      if (lead !== row.candidate) kept[at] = { ...row, candidate: lead }
+    })
+  }
+  return kept
 }
 
 /** A row of the list as it is drawn: under the row its piece was accepted on, and indented. */
@@ -680,6 +798,10 @@ export interface TreeRow extends QueueRow {
  * - **A piece none of its parent's tips lists** — its parent has no rows yet, or was searched
  *   by another run — goes after the parent's rows, a level in, and says which piece it is
  *   (`adrift`).
+ * - **The `Verdict` filter overrides both rules above** (user, 2026-11-28): a second pass over
+ *   the `Unsure` rows lists those, not every accepted row besides. A row others hang beneath stays
+ *   only while one of them is listed, so nothing listed hangs from nothing. It reads `verdicts`
+ *   (`verdictRowPasses`), which only it needs.
  *
  * `tips` is the neuron's (`tipsOf` over `liveQueue`) and `pieces` the tree (`reviewGrowth`).
  */
@@ -689,6 +811,7 @@ export function arrangeTree(
   pieces: readonly Piece[],
   filters: QueueFilters,
   accepted: ReadonlyMap<string, ReadonlySet<string>> = NONE_ACCEPTED,
+  verdicts: Verdicts = NO_VERDICTS,
 ): TreeRow[] {
   if (seed === undefined) return []
   const byRoot = groupBy(tips, (tip) => tip.neuronId)
@@ -743,12 +866,37 @@ export function arrangeTree(
       ? row.candidate !== undefined && held.has(row.candidate.candidateId)
       : row.tip.candidates.some((one) => held.has(one.candidateId))
   }
-  const always = (row: QueueRow) => hostedBy(row).length > 0 || isAccepted(row)
+  const byVerdict = filters.verdict !== 'any'
+  // Under a verdict filter only the rows others hang beneath are exempt, and only provisionally.
+  const always = (row: QueueRow) => hostedBy(row).length > 0 || (!byVerdict && isAccepted(row))
   const out: TreeRow[] = []
   const list = (root: string, depth: number, lost: boolean) => {
-    const rows = arrangeRows(byRoot.get(root) ?? [], filters, always)
+    const rows = arrangeRows(byRoot.get(root) ?? [], filters, always, verdicts)
     for (const row of rows) {
       const hosted = hostedBy(row)
+      const passes =
+        !byVerdict ||
+        verdictRowPasses(
+          row,
+          filters.verdict,
+          filters.mode,
+          verdicts,
+          filters.excludeOrganelles,
+        )
+      /*
+       * Listed by the verdict filter for another of its candidates than the piece hosted there:
+       * the row shows that candidate, so the click and the keys land on it, and the rows beneath
+       * name their piece themselves (`adrift`), as beneath a tip's second piece.
+       */
+      const host = filters.mode === 'tip' ? hosted[0]?.candidate : undefined
+      const showsLead =
+        byVerdict &&
+        passes &&
+        host !== undefined &&
+        !verdictPasses(
+          filters.verdict,
+          verdictFor(verdicts, row.tip.neuronId, host.candidateId),
+        )
       /*
        * Written onto the row `arrangeRows` just made, which is this function's own: a second
        * object per row was a quarter to a half again on top of the sort where a row is a
@@ -760,8 +908,9 @@ export function arrangeTree(
         adrift: boolean
       }
       made.depth = depth
-      made.hosted = filters.mode === 'tip' ? hosted[0]?.candidate : undefined
+      made.hosted = showsLead ? undefined : host
       made.adrift = lost
+      const before = out.length
       out.push(made)
       /*
        * Per tip the row names one piece — the first accepted there. A second piece accepted on
@@ -769,8 +918,11 @@ export function arrangeTree(
        * reader would take them for ends of the piece the row above names.
        */
       for (const [at, one] of hosted.entries()) {
-        list(one.piece, depth + 1, filters.mode === 'tip' && at > 0)
+        list(one.piece, depth + 1, filters.mode === 'tip' && (at > 0 || showsLead))
       }
+      // Kept by `always` though failing the verdict filter: only while something listed hangs
+      // beneath it.
+      if (!passes && out.length === before + 1) out.pop()
     }
     for (const piece of adrift.get(root) ?? []) list(piece.id, depth + 1, true)
   }
@@ -792,23 +944,25 @@ export function arrangeTree(
  * - **`drops`: a piece whose rows are about to go** — a verdict other than accept on an extended
  *   piece takes its ends off the list — so its rows under `from` are passed by. Only that piece's:
  *   a tip can hold two, and paging to the second and rejecting it leaves the first's rows.
+ * - **Under a `Verdict` filter, the next row that still passes it** (user, 2026-11-28), not the
+ *   next with no verdict — a second pass over the `Unsure` rows has a verdict on every one. With
+ *   none, "no verdict" is the filter `none`, so the two are one rule (`verdictRowPasses`).
+ *   `verdicts` is as they will be once the key's own verdict is written, so every other row of the
+ *   pair it judged is passed by where that verdict takes it off.
  */
 export function nextToReview(
   rows: readonly TreeRow[],
   from: number,
-  mode: QueueMode,
+  filters: Pick<QueueFilters, 'mode' | 'verdict' | 'excludeOrganelles'>,
   verdicts: Verdicts,
   settled: (candidateId: string) => boolean,
   drops?: string,
 ): number | undefined {
-  const said = (tip: QueueTip, candidate: Candidate) =>
-    verdicts.has(verdictKey(tip.neuronId, candidate.candidateId))
+  const filter = filters.verdict === 'any' ? 'none' : filters.verdict
   const open = (row: TreeRow): boolean => {
     const shows = row.hosted ?? row.candidate
     if (!shows || settled(shows.candidateId)) return false
-    return mode === 'candidate'
-      ? !said(row.tip, shows)
-      : !row.tip.candidates.some((one) => said(row.tip, one))
+    return verdictRowPasses(row, filter, filters.mode, verdicts, filters.excludeOrganelles)
   }
   /*
    * The dropped piece's rows: those beneath `from` from where its own tips start, a level in, to
@@ -896,6 +1050,7 @@ export function acceptedByRoot(text: string): Map<string, Set<string>> {
   return out
 }
 const NONE_ACCEPTED: ReadonlyMap<string, ReadonlySet<string>> = new Map()
+const NO_VERDICTS: Verdicts = new Map()
 
 /** The tree the list walks: `tree`, and the pieces `listedKey` named — the same array for none. */
 export function listedTree(tree: readonly Piece[], key: string): readonly Piece[] {

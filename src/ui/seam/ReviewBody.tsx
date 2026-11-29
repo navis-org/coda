@@ -63,6 +63,7 @@ import type { CSSProperties, ReactNode } from 'react'
 
 import type { CodaGraph } from '../../core/graph'
 import { referrerOf } from '../../core/graph'
+import { enumValue } from '../../core/node'
 import { getNodeDef } from '../../core/registry'
 import { countStrings } from '../../core/collections'
 import { isTableValue } from '../../core/values'
@@ -120,6 +121,7 @@ import {
   emptyQueue,
   verdictFor,
   verdictPress,
+  verdictFilterLabel,
 } from '../../packs/seam/reviewQueue'
 import { EXTENDED_PORT, pairsOf, verdictKey } from '../../packs/seam/pieces'
 import { KEPT_NEURONS, withRecentWork } from '../../packs/seam/reviewEviction'
@@ -134,6 +136,7 @@ import type {
   SortBy,
   TreeRow,
   Verdict,
+  VerdictFilter,
 } from '../../packs/seam/reviewQueue'
 import {
   buildScene,
@@ -420,6 +423,15 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const excludeOrganelles = node.params.excludeOrganelles !== false
   const sortBy = String(node.params.sortBy ?? 'confidence') as SortBy
   const mode = String(node.params.mode ?? 'tip') as QueueMode
+  // Checked against the declared options: an unknown stored value is the default, `any`.
+  const verdictFilter = def
+    ? enumValue<VerdictFilter>(def, node.params, 'verdictFilter')
+    : 'any'
+  /*
+   * Only the `Verdict` filter reads verdicts (`arrangeTree`), and `verdicts` is a new map on every
+   * press: handed over only while it is on, so a click with it off rebuilds no list.
+   */
+  const listVerdicts = verdictFilter === 'any' ? undefined : verdicts
   /*
    * One filters object for every list the card builds from them, so a filter added later is
    * added once. Its fields listed one by one rather than as a spread: a spread dependency is one
@@ -427,13 +439,13 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * rows — a hundred thousand of them per candidate.
    */
   const filters = useMemo(
-    () => ({ minConfidence, minSize, excludeOrganelles, sortBy, mode }),
-    [minConfidence, minSize, excludeOrganelles, sortBy, mode],
+    () => ({ minConfidence, minSize, excludeOrganelles, verdict: verdictFilter, sortBy, mode }),
+    [minConfidence, minSize, excludeOrganelles, verdictFilter, sortBy, mode],
   )
   // As a tree: a piece's tips beneath the row the piece was accepted on (`arrangeTree`).
   const listed = useMemo(
-    () => arrangeTree(mine, neuron, listTree, filters, keptAccepted),
-    [mine, neuron, listTree, filters, keptAccepted],
+    () => arrangeTree(mine, neuron, listTree, filters, keptAccepted, listVerdicts),
+    [mine, neuron, listTree, filters, keptAccepted, listVerdicts],
   )
   /*
    * What `Exclude organelles` did to this list, said in the foot since about one flagged piece
@@ -452,9 +464,20 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       listTree,
       { ...filters, excludeOrganelles: false },
       keptAccepted,
+      listVerdicts,
     )
     return all.length - listed.length
-  }, [excludeOrganelles, mode, mine, neuron, listTree, filters, listed, keptAccepted])
+  }, [
+    excludeOrganelles,
+    mode,
+    mine,
+    neuron,
+    listTree,
+    filters,
+    listed,
+    keptAccepted,
+    listVerdicts,
+  ])
   /*
    * How many of this neuron's listed tips are still to come. From what the run says of each
    * rather than from the queue's own length: a tip the run will never reach — its box outside
@@ -484,7 +507,11 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    */
   const rowKeys = useMemo(() => listed.map((row) => rowKeyOf(row, mode)), [listed, mode])
   const rowShows = useMemo(() => listed.map((row) => rowShowsOf(row, mode)), [listed, mode])
-  const view = useMemo(() => ({ neuron, filters }), [neuron, filters])
+  // Under a `Verdict` filter the reader's own verdicts move rows in and out: a new view, not news.
+  const view = useMemo(
+    () => ({ neuron, filters, listVerdicts }),
+    [neuron, filters, listVerdicts],
+  )
   const shown = useRef<{
     view: typeof view
     keys: readonly string[]
@@ -553,6 +580,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       walked,
       filters,
       acceptedByRoot(acceptedText(theirAccepted)),
+      listVerdicts,
     )[0]
     setParams(node.id, {
       neuron: neuronId,
@@ -1272,6 +1300,17 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
             (mode === 'tip' || row.candidate?.candidateId === at.candidate.candidateId),
         )
       : -1
+  /*
+   * Where the cursor's row was last listed. Under a `Verdict` filter a button's verdict can take
+   * the row off the list with the cursor still on it, and the next key goes on from there rather
+   * than from the top. An effect, not a render's work: `rowOf` walks the list.
+   */
+  const lastListedAt = useRef(-1)
+  useEffect(() => {
+    const at = rowOf(here)
+    if (at >= 0) lastListedAt.current = at
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `here` is named by `cursor`.
+  }, [listed, cursor])
   // The cursor moved by a key is scrolled to once the list has drawn it.
   const followCursor = useRef(false)
   useReviewKeys(node.id, (key) => {
@@ -1304,14 +1343,34 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
         return
       }
     }
+    /*
+     * The next row is asked of the verdicts as this key leaves them (`nextToReview`), so under a
+     * `Verdict` filter it is the next row still passing it. An accepted piece is passed by as in
+     * the neuron already — except on a pass over the accepted rows, which are what it lists.
+     */
+    const after =
+      verdict !== undefined && here
+        ? new Map(verdicts).set(
+            verdictKey(here.tip.neuronId, here.candidate.candidateId),
+            verdict,
+          )
+        : verdicts
+    const hereAt = rowOf(here)
+    // Its row gone from the list (above): on from the row now in its place.
+    const from =
+      hereAt >= 0 || !here || verdictFilter === 'any'
+        ? hereAt
+        : Math.min(lastListedAt.current, listed.length) - 1
     const at = nextToReview(
       listed,
-      rowOf(here),
-      mode,
-      verdicts,
-      (id) => mergedAs(merged, id) !== undefined || accepted.has(id),
-      // A change to anything but an accept takes the piece's ends off the list, where it has any.
-      verdict !== undefined && verdict !== 'accept' && said !== verdict
+      from,
+      filters,
+      after,
+      (id) =>
+        mergedAs(merged, id) !== undefined || (verdictFilter !== 'accept' && accepted.has(id)),
+      // A change to anything but an accept takes the piece's ends off the list, where it has any —
+      // asked only of a row still listed, the rows beneath it being where they are dropped from.
+      hereAt >= 0 && verdict !== undefined && verdict !== 'accept' && said !== verdict
         ? here?.candidate.candidateId
         : undefined,
     )
@@ -1908,6 +1967,17 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
               {mode === 'candidate'
                 ? `${plural(organellesOut, 'organelle')} left out`
                 : `${plural(organellesOut, 'tip')} passing over an organelle first`}
+            </span>
+          )}
+          {/*
+           * Said in the foot because this filter, unlike the others, hides accepted rows too
+           * (`arrangeTree`), and Submit still merges what it hides.
+           */}
+          {verdictFilter !== 'any' && (
+            <span
+              title={`Verdict filter: only rows with this verdict are listed${verdictFilter === 'accept' ? '' : ' — accepted rows are hidden too, and Submit still merges them'}. Set Verdict to “any” to see every row.`}
+            >
+              {`verdict: ${verdictFilterLabel(verdictFilter)}`}
             </span>
           )}
           {filling && (
