@@ -61,11 +61,11 @@ import type { CellValue, TableValue } from '../../core/values'
 import { formatNumber, plural } from '../../style/format'
 import type { MergedSoFar } from './mergeRecord'
 import { rootNow } from './mergeRecord'
-import type { AutoFirst, AutoGrowth, ExtendPlan, Piece } from './pieces'
+import type { AutoFirst, AutoGrowth, AutoRule, ExtendPlan, Piece } from './pieces'
 import {
   AUTO_DEPTH,
   LARGE_PIECE_CHUNKS,
-  autoTakes,
+  autoTakenAt,
   autoTooLarge,
   growAuto,
   nearerClaim,
@@ -202,6 +202,11 @@ export interface QueueTip {
    * (a search with no assessor) as shown throughout.
    */
   readonly cleared: boolean
+  /**
+   * SEAM's cutoff for a candidate's `conf` (the tips' `conf_cutoff`), which a lower candidate is
+   * held to when Auto-extend may take one (`autoTakesLower`). Absent from published sets.
+   */
+  readonly confCutoff?: number | undefined
   /** Which `q`, cutoff and `r` these numbers are (`SOURCE_COLUMN`); what a sent verdict is filed by. */
   readonly source: string | undefined
   readonly candidates: readonly Candidate[]
@@ -244,6 +249,7 @@ export function buildQueue(
       pTip: numberAt(tips, 'p_tip', i),
       shown: wasShown(tips, i),
       cleared: tips.data['shown']?.[i] === true,
+      confCutoff: numberAt(tips, 'conf_cutoff', i),
       source: text(tips, SOURCE_COLUMN, i),
       candidates: lists.get(tipKey(neuronId, endUid)) ?? [],
     })
@@ -1549,6 +1555,11 @@ export interface PlanTexts {
    */
   readonly taken: string
   /**
+   * Whether Auto-extend may take lower candidates (`ExtendPlan.autoAnyRank`) — and `false` while
+   * no Auto-extend is live, as `minQ` is, so the switch alone re-keys no search.
+   */
+  readonly anyRank: boolean
+  /**
    * The reader's floor on `q` for Auto-extend (`autoMinQOf`), as text — and empty while no
    * Auto-extend is live, as the refusals are, so changing it then re-keys no search.
    */
@@ -1591,6 +1602,7 @@ export function planTexts(
     autoRoots: encodeExtend(roots),
     refused: encodeExtend(refused),
     taken: encodeExtend(taken),
+    anyRank: roots.length > 0 && params['autoAnyRank'] === true,
     minQ: minQ === undefined ? '' : String(minQ),
   }
 }
@@ -1603,6 +1615,7 @@ export function planOfTexts(texts: Omit<PlanTexts, 'taken'>): ExtendPlan {
     roots: new Set(pairsOf(decodeExtend(texts.autoRoots)).map((pair) => pair.piece)),
     refused: decodeExtend(texts.refused),
     ...(autoMinQ === undefined ? {} : { autoMinQ }),
+    ...(texts.anyRank ? { autoAnyRank: true } : {}),
   }
 }
 
@@ -1626,21 +1639,27 @@ export function extendPlanFrom(
  */
 export function autoFirsts(
   queue: readonly QueueTip[],
-  /** The reader's floor on `q` (`ExtendPlan.autoMinQ`). */
-  minQ?: number,
+  rule: AutoRule = {},
 ): (piece: Piece) => string[] {
   let byPiece: Map<string, QueueTip[]> | undefined
   return (piece) =>
-    ((byPiece ??= groupBy(queue, (tip) => tip.neuronId)).get(piece.id) ?? []).flatMap((tip) => {
-      const first = tip.seed === piece.seed ? autoFirstOf(tip, minQ) : undefined
-      return first === undefined ? [] : [first]
-    })
+    ((byPiece ??= groupBy(queue, (tip) => tip.neuronId)).get(piece.id) ?? []).flatMap((tip) =>
+      tip.seed === piece.seed ? autoTakenFor(tip, rule) : [],
+    )
 }
 
-/** The first candidate Auto-extend would take at a tip, where it would (`autoTakes`). */
-function autoFirstOf(tip: QueueTip, minQ: number | undefined): string | undefined {
+/** The candidates Auto-extend takes at a tip: `autoTakenAt` over its published rows. */
+function autoTakenFor(tip: QueueTip, rule: AutoRule): string[] {
   const first = autoAsks(tip)
-  return first && autoTakes(first, minQ) ? first.id : undefined
+  if (!first) return []
+  const lower = () =>
+    tip.candidates.slice(1).map((c) => ({
+      id: c.candidateId,
+      conf: c.conf,
+      organelle: c.organelle,
+      l2Chunks: c.l2Chunks,
+    }))
+  return autoTakenAt(first, lower, tip.confCutoff, rule)
 }
 
 /** What `autoTakes` asks of a tip's first candidate — `undefined` where it asks nothing. */
@@ -1695,7 +1714,8 @@ export function autoStoppedLarge(
       if (!first || passedOver.has(first.id)) continue
       if (plan.refused.has(verdictKey(piece.id, first.id))) continue
       const chunks = autoTooLarge(first, plan.autoMinQ)
-      if (chunks !== undefined)
+      // Not stopped where it took a lower candidate at that end instead (`autoAnyRank`).
+      if (chunks !== undefined && autoTakenFor(tip, plan).length === 0)
         out.set(tipKey(tip.neuronId, tip.endUid), { id: first.id, chunks })
     }
   }
@@ -1724,13 +1744,12 @@ export function autoStoppedNote(chunks: number, q: number | undefined): string {
  */
 export function autoOffered(
   queue: readonly QueueTip[],
-  /** The reader's floor on `q` (`autoMinQOf`), whether or not an Auto-extend is live yet. */
-  minQ?: number,
+  /** The reader's floor and opt-in, whether or not an Auto-extend is live yet. */
+  rule: AutoRule = {},
 ): ReadonlySet<string> {
   const out = new Set<string>()
   for (const tip of queue) {
-    const first = autoFirstOf(tip, minQ)
-    if (first !== undefined) out.add(verdictKey(tip.neuronId, first))
+    for (const id of autoTakenFor(tip, rule)) out.add(verdictKey(tip.neuronId, id))
   }
   return out
 }
@@ -1738,11 +1757,7 @@ export function autoOffered(
 /** The tree the card lists: every neuron's pieces, with what Auto-extend took grown on. */
 export function reviewGrowth(queue: readonly QueueTip[], plan: ExtendPlan): AutoGrowth {
   // The neurons are the queue's seeds, in table order.
-  return growAuto(
-    plan,
-    [...new Set(queue.map((tip) => tip.seed))],
-    autoFirsts(queue, plan.autoMinQ),
-  )
+  return growAuto(plan, [...new Set(queue.map((tip) => tip.seed))], autoFirsts(queue, plan))
 }
 
 /**

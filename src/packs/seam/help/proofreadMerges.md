@@ -1,6 +1,6 @@
 ## What Proofread Merges does
 
-A queue of SEAM's merge suggestions, one row per tip. Each row is a tip and one of its candidates — the piece SEAM would merge into the neuron there. Click a row and the card's viewer shows the neuron and that candidate in two colours, with the camera on the point where they touch. Accept it, reject it, say the neuron ends there, mark it unsure or ignore it, and move on.
+A queue of SEAM's merge suggestions, one row per tip. Each row is a tip and one of its candidates — the piece SEAM would merge into the neuron there. Click a row and the card's viewer shows the neuron and that candidate in two colours, with the camera on the point where they touch. Accept it, reject it, say the neuron ends there, mark it unsure or ignore it, and move on. Right-click a row to copy the id of the piece it shows, or, where an edit has since moved the piece to another root, that root.
 
 A verdict is a note saved with the workflow. Nothing is written to the segmentation until you press **Submit** and confirm the merges — see "Submitting merges" below.
 
@@ -26,9 +26,9 @@ The keys J, K and F, the hover, and following a multicut by itself all need Coda
 
 The card reviews one neuron at a time. The `Neuron` list at the top of the card picks which one, and each entry gives the root ID, how many tips it has and how many of its candidates you have judged. Until you pick, the card is on the first neuron in `Tips`. That is also the first one [Find Merge Candidates](#seam:findMergeCandidates) searches, so it is the first one ready.
 
-Switching neuron jumps to the top row of the new neuron's list. The list, the counts in the footer and the `Layers` annotation layer all cover the picked neuron only. `Tips` and `Verdicts` still carry every neuron, so no verdict is lost when you switch.
+Switching neuron jumps to the top row of the new neuron's list. It also clears what you double-clicked into, or out of, the Neuroglancer cards wired directly to the card, such as pieces you selected in order to pick them by hand, so they do not stay on screen with the next neuron. One undo takes back the switch and brings them back. The list, the counts in the footer and the `Layers` annotation layer all cover the picked neuron only. `Tips` and `Verdicts` still carry every neuron, so no verdict is lost when you switch.
 
-If the picked root ID is no longer in `Tips` (the neuron was edited, or the table upstream changed), the card goes back to the first neuron. Your choice is kept, and it comes back if that root ID does.
+If the picked root ID is no longer in `Tips` (the neuron was edited, or the table upstream changed), the card goes back to the first neuron. Your choice is kept, and it comes back if that root ID does. Either way the double-clicks in the wired Neuroglancer cards are cleared, as on a switch.
 
 ## Working through it
 
@@ -96,7 +96,7 @@ With `Show accepted` on (the default), every candidate you have accepted on this
 
 With no row selected, the viewer shows the neuron and its accepted pieces, and the camera stays where it is. Only `Accept` counts; the other verdicts are not drawn.
 
-Hovering over a piece in Neuroglancer — the card's own viewer or a Neuroglancer node — lights up the rows showing it, in blue. Rest the pointer on it for half a second and the list scrolls to the first of those rows, if it is out of view. Only Coda’s own Neuroglancer can tell the card what is under the pointer, so it does not work where a Neuroglancer node shows another viewer.
+Hovering over a piece in Neuroglancer — the card's own viewer or a Neuroglancer node — lights up the rows listing it, in blue. With one row per tip, that includes a tip where it is a candidate other than the one showing: the arrow that pages towards it gets a red ring. Rest the pointer on it for half a second and the list scrolls to the first of those rows, if it is out of view. Only Coda’s own Neuroglancer can tell the card what is under the pointer, so it does not work where a Neuroglancer node shows another viewer.
 
 The number on the left is `q`, SEAM's score for the tip's **first** candidate. The list is sorted on it, and SEAM's cutoff — what `shown` means — is a value of it. Beneath it is `r`, rounded: about how often a first candidate at that `q` turned out right, such as `≈90%`. Treat it as an estimate. It comes in a few wide steps, fitted on a few hundred tips a proofreader judged, so one value covers many very different tips — most of a neuron's, at the lowest step. The line under the id is the candidate itself: its size, its rank within the tip's list, its own confidence, the search's own rank, and how far the two pieces are apart.
 
@@ -182,7 +182,7 @@ The setting is with the filters in the footer.
 
 ### Auto-extend
 
-The ▾ beside Extend offers **Auto-extend**. It extends the piece, and then, at each of the piece's open ends, accepts the first candidate if it clears SEAM's cutoff (it is `shown`) and extends that piece in the same way. This goes on until no candidate clears the cutoff, or ten layers beyond the piece you chose it on. Pieces on the tenth layer are accepted but not searched; each keeps an Extend button of its own.
+The ▾ beside Extend offers **Auto-extend**. It extends the piece, and then, at each of the piece's open ends, accepts the first candidate if it clears SEAM's cutoff (it is `shown`) and extends that piece in the same way. Only the first candidate, unless `Auto-extend any rank` is on (below). This goes on until no candidate clears the cutoff, or ten layers beyond the piece you chose it on. Pieces on the tenth layer are accepted but not searched; each keeps an Extend button of its own.
 
 Auto-extend does not accept:
 
@@ -196,6 +196,8 @@ Where a chain stops because its next piece is large, that row is marked with a `
 It needs SEAM's cutoff, so Find Merge Candidates must have an `Assessor`. Without one the menu item is greyed out.
 
 **`Auto-extend min q`** raises the bar. Empty, Auto-extend takes what clears SEAM's cutoff; set to a number, it takes a first candidate only where its `q` is at least that as well — `0.4`, say, for fewer and surer pieces. A number below the cutoff changes nothing, since the cutoff still applies. Changing it while an Auto-extend is running grows the tree again by the new rule: pieces it no longer takes, and everything beyond them, come off the list, and pieces you accepted yourself stay. `Auto-extend listed` counts by it too.
+
+**`Auto-extend any rank`** lets Auto-extend take lower candidates too. At each end it then also accepts every candidate below the first whose `conf` clears the same bar: SEAM's cutoff, and `Auto-extend min q` if you set one. It still takes no organelle and no large piece. SEAM fitted its cutoff on first candidates only, so lower down it is the same number but untested there, and since a tip's candidates share one probability, two of them clear it only where SEAM cannot choose between them. It needs [Find Merge Candidates](#seam:findMergeCandidates) with an assessor, which publishes the cutoff; with a set from [Load Merge Candidates](#seam:loadMergeCandidates) it takes nothing more. Like `Auto-extend min q`, changing it while an Auto-extend is running grows the tree again, and `Auto-extend listed` still presses on first candidates only.
 
 The pieces it accepts are listed like any other, with an `auto` tag, and the footer counts them (`12 by Auto-extend`). Their Extend button shows how far their search has got and cannot be pressed. To stop extending them, change the piece you chose Auto-extend on.
 

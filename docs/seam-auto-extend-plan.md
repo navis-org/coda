@@ -157,6 +157,34 @@ candidate with no `q` is not taken under a floor). One param on the card, `autoM
 Not checked at the node: no test drives the search's own Auto-extend (none did before either); the
 plan's round trip and the card's growth are tested, and the search's change is the one call.
 
+## Auto-extend any rank (user, 2026-11-29)
+
+An opt-in to an end's lower candidates. The first candidate keeps `autoTakes`; with
+`ExtendPlan.autoAnyRank` each candidate below it is asked `autoTakesLower(candidate, cutoff, minQ)`:
+its `conf` (`p_tip × p_cand`) at or above SEAM's cutoff **for `conf`**, at or above the reader's
+floor where one is set, and the first one's other refusals (organelle, large, not an object).
+
+- **Which cutoff.** With no split block `q` *is* the first candidate's `conf` (`decideTip`), so the
+  set's `cutoff` is the bar for any `conf`; a split set's is `cutoffRef`, which no set publishes
+  yet. The search publishes it per tip as `conf_cutoff` (`ASSESSED_TIP_FIELDS`, written in
+  `publishedEnd`) — the card had only `shown`, a yes/no about the first. No cutoff, or no `conf`,
+  takes nothing: a published set from Load Merge Candidates has neither column, so the opt-in does
+  nothing there.
+- **Not calibrated down there.** SEAM fitted the cutoff on first candidates. And `p_cand` is a
+  share of one belief that sums to 1, so two candidates of one end clear it together only where the
+  model cannot choose between them. Said in the param's help and the help page.
+- **One rule on both sides, sent like the floor.** `Extended`'s `auto_any_rank` (true on every row,
+  only while an Auto-extend is live, `PlanTexts.anyRank`) → `extendPlanOf` → `firstsOf` in the
+  search, which reads `conf` from `scores.columns` by the list row `order` indexes, and the card,
+  over the published rows — both through one walk, `autoTakenAt` in `pieces.ts`, whose lower
+  rule (`autoTakesLower`) calls `autoTakes` past the bar rather than copying its refusals.
+- **The `!` is still about the end's first candidate** (`autoStoppedLarge`), but not where the
+  walk took a lower one at that end instead: the chain carried on, so it did not stop there.
+- **Left on first candidates:** `Auto-extend listed`, which presses Auto-extend per listed row.
+
+Not checked at the node, as with the floor: no test drives the search's own Auto-extend, though it now shares the card's walk. The rule,
+the plan's round trip, the card's growth and the published cutoff are.
+
 ## Where a chain stopped on a large piece (user, 2026-11-21)
 
 A chain that reaches a candidate of 41 chunks or more stops there, and that is usually a false

@@ -73,7 +73,7 @@ import {
   mergedAs,
   stillToMerge,
 } from './reviewQueue'
-import { LARGE_PIECE_CHUNKS, pairsOf } from './pieces'
+import { LARGE_PIECE_CHUNKS, extendPlanOf, extendedTable, pairsOf } from './pieces'
 import type { ExtendPair } from './pieces'
 
 /** What is extended, as pairs: `extendedKeys` read back. */
@@ -2356,6 +2356,28 @@ describe('Auto-extend, as the card reads it', () => {
     })
 
     /** `growAuto` passes these over whatever their size: no size stopped the chain there. */
+    it('marks nothing where it took a lower candidate at that end instead', () => {
+      const queue = buildQueue(
+        makeTable(tableSchema(...TIPS.schema.columns, column('conf_cutoff', 'f64')), {
+          ...TIPS.data,
+          conf_cutoff: TIPS.data[ID_COLUMN_NAME]!.map(() => 0.3),
+        }),
+        candidatesTable([
+          { neuron: '100', end: 0, id: '201', rank: 1, l2: 2 },
+          { neuron: '201', end: 1, id: '301', rank: 1, l2: 3 },
+          { neuron: '301', end: 1, id: '401', rank: 1, l2: LARGE_PIECE_CHUNKS + 20 },
+          // conf 1/3, over the cutoff: taken under `Auto-extend any rank`.
+          { neuron: '301', end: 1, id: '411', rank: 2, l2: 2 },
+        ]),
+      )
+      const marks = (params: Record<string, unknown>) => {
+        const plan = extendPlanFrom(params, decodeVerdicts(PRESSED.verdicts))
+        return [...autoStoppedLarge(queue, reviewGrowth(queue, plan), plan).keys()]
+      }
+      expect(marks(PRESSED)).toEqual(['301|1'])
+      expect(marks({ ...PRESSED, autoAnyRank: true })).toEqual([])
+    })
+
     it('marks nothing Auto-extend would pass over anyway', () => {
       // 401 extended by hand, under 301: in the tree, and the reader's own.
       const byHand = {
@@ -2384,6 +2406,68 @@ describe('Auto-extend, as the card reads it', () => {
     })
   })
 
+  /**
+   * `Auto-extend any rank` (user, 2026-11-29): an end's lower candidates too, each at the bar its
+   * first is held to — SEAM's cutoff for `conf` and the reader's floor. The fixture's `conf` is
+   * `1 / (rank + 1)`: 0.5, 0.333, 0.25.
+   */
+  describe('with lower candidates', () => {
+    const lower = (cutoff: number | null) =>
+      buildQueue(
+        makeTable(tableSchema(...TIPS.schema.columns, column('conf_cutoff', 'f64')), {
+          ...TIPS.data,
+          conf_cutoff: TIPS.data[ID_COLUMN_NAME]!.map(() => cutoff),
+        }),
+        candidatesTable([
+          { neuron: '100', end: 0, id: '201', rank: 1, l2: 2 },
+          { neuron: '100', end: 0, id: '205', rank: 2, l2: 2 },
+          { neuron: '100', end: 0, id: '206', rank: 3, l2: 2 },
+          { neuron: '201', end: 1, id: '301', rank: 1, l2: 3 },
+          { neuron: '201', end: 1, id: '311', rank: 2, l2: 1, organelle: true },
+          { neuron: '201', end: 3, id: '303', rank: 1, l2: 1 },
+          { neuron: '201', end: 3, id: '313', rank: 2, l2: LARGE_PIECE_CHUNKS },
+        ]),
+      )
+    const seed = { id: '100', seed: '100', parent: '100', depth: 0, path: [] }
+    const at = (piece: string) => ({ ...seed, id: piece, depth: 1, path: ['100'] })
+
+    it('takes a lower candidate only when told to, and only above the cutoff for conf', () => {
+      const queue = lower(0.3)
+      expect(autoFirsts(queue)(seed)).toEqual(['201'])
+      expect(autoFirsts(queue, { autoAnyRank: true })(seed)).toEqual(['201', '205'])
+      // The reader's floor applies to them too. (The fixture's tips carry no `q`, so under a
+      // floor the first is never taken: what is left is 205 at 0.333.)
+      expect(autoFirsts(queue, { autoAnyRank: true, autoMinQ: 0.34 })(seed)).toEqual([])
+      expect(autoFirsts(queue, { autoAnyRank: true, autoMinQ: 0.32 })(seed)).toEqual(['205'])
+    })
+
+    it('never takes an organelle or a large piece lower down, nor anything with no cutoff', () => {
+      // 201's tip 1 offers organelle 311 at rank 2; tip 3, uncleared, a large 313 at rank 2.
+      expect(autoFirsts(lower(0.3), { autoAnyRank: true })(at('201'))).toEqual(['301'])
+      expect(autoFirsts(lower(null), { autoAnyRank: true })(seed)).toEqual(['201'])
+    })
+
+    it('offers what it would take, so a refusal of a lower pair is written down', () => {
+      expect(autoOffered(lower(0.3), { autoAnyRank: true }).has('100/205')).toBe(true)
+      expect(autoOffered(lower(0.3)).has('100/205')).toBe(false)
+    })
+
+    it('goes to the search only while an Auto-extend is live', () => {
+      const stored = decodeVerdicts(PRESSED.verdicts)
+      expect(planTexts({ ...PRESSED, autoAnyRank: true }, stored).anyRank).toBe(true)
+      expect(planTexts({ ...PRESSED, autoRoots: '', autoAnyRank: true }, stored).anyRank).toBe(
+        false,
+      )
+      const plan = extendPlanFrom({ ...PRESSED, autoAnyRank: true }, stored)
+      expect(plan.autoAnyRank).toBe(true)
+      // Through the table the search reads, and back.
+      expect(extendPlanOf(extendedTable(plan)).autoAnyRank).toBe(true)
+      expect(extendPlanOf(extendedTable({ ...plan, autoAnyRank: false })).autoAnyRank).toBe(
+        undefined,
+      )
+    })
+  })
+
   /** `Auto-extend min q` (user, 2026-11-19): a floor on `q` the reader raises over SEAM's cutoff. */
   describe('with the reader’s floor', () => {
     // The fixture's tips, with SEAM's `q` for each: 201's end towards 301 is the weak one.
@@ -2397,7 +2481,7 @@ describe('Auto-extend, as the card reads it', () => {
     )
 
     it('offers and grows only what clears it', () => {
-      expect([...autoOffered(scored, 0.4)].sort()).toEqual(['100/201', '301/402'])
+      expect([...autoOffered(scored, { autoMinQ: 0.4 })].sort()).toEqual(['100/201', '301/402'])
       const params = { ...PRESSED, autoMinQ: '0.4' }
       const plan = extendPlanFrom(params, decodeVerdicts(params.verdicts))
       expect(plan.autoMinQ).toBe(0.4)

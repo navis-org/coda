@@ -105,12 +105,16 @@ export const EXTENDED_PORT = 'extended'
  * `auto_min_q` is the reader's own floor for Auto-extend (`ExtendPlan.autoMinQ`), the same on every
  * row and written only while an Auto-extend is live — as the refusals are — so changing it with
  * none to apply it to re-keys no search. Empty, or a table without it, is SEAM's cutoff alone.
+ *
+ * `auto_any_rank` is the reader's opt-in to lower candidates (`ExtendPlan.autoAnyRank`), written
+ * the same way: `true` on every row while an Auto-extend is live and it is on, else empty.
  */
 export const EXTENDED_FIELDS: readonly Field[] = [
   field('parent', 'parent', 'str'),
   field('piece', 'piece', 'str'),
   field('mode', 'mode', 'str'),
   field('auto_min_q', 'auto_min_q', 'f64'),
+  field('auto_any_rank', 'auto_any_rank', 'bool'),
 ]
 
 type ExtendMode = 'extend' | 'auto' | 'refused'
@@ -132,6 +136,11 @@ export interface ExtendPlan {
    * the reader's to raise (user, 2026-11-19). Undefined is SEAM's cutoff alone.
    */
   readonly autoMinQ?: number | undefined
+  /**
+   * Whether Auto-extend also takes an end's lower candidates where they clear the same bar
+   * (`autoTakesLower`; user, 2026-11-29). Off, or absent, it takes the first candidate alone.
+   */
+  readonly autoAnyRank?: boolean | undefined
 }
 
 /** The plan as the table `seam:proofreadMerges` publishes — the one writer of that shape. */
@@ -146,6 +155,7 @@ export function extendedTable(plan: ExtendPlan): TableValue {
       ...refused.map((): ExtendMode => 'refused'),
     ],
     auto_min_q: rows.map(() => plan.autoMinQ ?? null),
+    auto_any_rank: rows.map(() => (plan.autoAnyRank === true ? true : null)),
   })
 }
 
@@ -167,6 +177,7 @@ export function extendPlanOf(value: Value | undefined): ExtendPlan {
   const floor = (value.data['auto_min_q'] ?? []).find(
     (cell): cell is number => typeof cell === 'number' && cell >= 0 && cell <= 1,
   )
+  const anyRank = (value.data['auto_any_rank'] ?? []).some((cell) => cell === true)
   const seen = new Set<string>()
   for (let i = 0; i < value.length; i++) {
     const parent = idText(parents[i] ?? null)
@@ -186,7 +197,13 @@ export function extendPlanOf(value: Value | undefined): ExtendPlan {
     pairs.push({ parent, piece })
     if (mode === 'auto') roots.add(piece)
   }
-  return { pairs, roots, refused, ...(floor === undefined ? {} : { autoMinQ: floor }) }
+  return {
+    pairs,
+    roots,
+    refused,
+    ...(floor === undefined ? {} : { autoMinQ: floor }),
+    ...(anyRank ? { autoAnyRank: true } : {}),
+  }
 }
 
 /**
@@ -230,6 +247,59 @@ export function autoTakes(first: AutoFirst, minQ?: number): boolean {
   if (minQ !== undefined && !(typeof first.q === 'number' && first.q >= minQ)) return false
   if (typeof first.l2Chunks === 'number' && first.l2Chunks >= LARGE_PIECE_CHUNKS) return false
   return isNodeId(first.id)
+}
+
+/** What `autoTakesLower` asks of one of an end's lower candidates (rank 2 and down). */
+export interface AutoLower {
+  readonly id: string
+  /** `p_tip × p_cand`: for rank 1 in a single-seed set, the very number `q` is. */
+  readonly conf: number | null | undefined
+  readonly organelle: boolean | null | undefined
+  readonly l2Chunks: number | null | undefined
+}
+
+/**
+ * Whether Auto-extend, told to (`ExtendPlan.autoAnyRank`), takes one of an end's **lower**
+ * candidates — the first candidate's rule (`autoTakes`) moved down the list (user, 2026-11-29).
+ *
+ * The bar is the first candidate's: its `conf` at SEAM's cutoff **for `conf`** (`cutoff`, the
+ * tips' `conf_cutoff` column — in a single-seed set the cutoff `q` is held to, since `q` is the
+ * first candidate's `conf`) and at the reader's floor where one is set. No cutoff published for
+ * that quantity, or no `conf`, takes nothing: a lower candidate is never taken on a guess. SEAM
+ * fitted the cutoff on first candidates, so down here it is the same number, uncalibrated.
+ */
+export function autoTakesLower(
+  candidate: AutoLower,
+  cutoff: number | null | undefined,
+  minQ?: number,
+): boolean {
+  const { conf } = candidate
+  if (typeof cutoff !== 'number' || typeof conf !== 'number' || conf < cutoff) return false
+  // Past the bar, the first candidate's refusals — called, not copied, so the two cannot drift.
+  return autoTakes({ ...candidate, shown: true, q: conf }, minQ)
+}
+
+/** What Auto-extend is told, of the plan, about which candidates it takes at an end. */
+export type AutoRule = Pick<ExtendPlan, 'autoMinQ' | 'autoAnyRank'>
+
+/**
+ * The candidates Auto-extend takes at one end, in rank order — the walk the search (over its
+ * book) and the card (over the published rows) both make, so they grow one tree: the first where
+ * `autoTakes` says, and, told to (`autoAnyRank`), each lower one `autoTakesLower` says against
+ * SEAM's cutoff for `conf`. `lower` is asked only then.
+ */
+export function autoTakenAt(
+  first: AutoFirst,
+  lower: () => Iterable<AutoLower>,
+  confCutoff: number | null | undefined,
+  rule: AutoRule,
+): string[] {
+  const taken = autoTakes(first, rule.autoMinQ) ? [first.id] : []
+  if (rule.autoAnyRank !== true) return taken
+  for (const candidate of lower()) {
+    if (autoTakesLower(candidate, confCutoff, rule.autoMinQ)) taken.push(candidate.id)
+  }
+  return taken
 }
 
 /**

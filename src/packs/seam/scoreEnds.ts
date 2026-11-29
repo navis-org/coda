@@ -86,6 +86,11 @@ export function publishedEnd(
        * split configuration scored live would.
        */
       shown: tip.against ? tip.against.verdict === 'shown' : null,
+      /*
+       * The cutoff for `p_tip × p_cand`: with no split block `q` is that number for the first
+       * candidate and `cutoff` was fitted on it (`decideTip`); a split set's is `cutoffRef`.
+       */
+      conf_cutoff: fits.split === undefined ? fits.cutoff : (fits.cutoffRef ?? null),
     },
   }
   // `list.order` rather than an inversion of `list.rank`: `scoreList` built that permutation

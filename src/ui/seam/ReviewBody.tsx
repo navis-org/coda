@@ -64,6 +64,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import type { CodaGraph } from '../../core/graph'
 import { referrerOf } from '../../core/graph'
 import { enumValue } from '../../core/node'
+import { errorMessage } from '../../core/errors'
 import { getNodeDef } from '../../core/registry'
 import { countStrings } from '../../core/collections'
 import { isTableValue } from '../../core/values'
@@ -161,6 +162,8 @@ import { rootCurrency } from '../../packs/seam/rootCurrency'
 import { onEdit } from '../../data/cave/rootEdits'
 import { IssueFixButton } from '../IssueFixButton'
 import { IssueText } from '../IssueText'
+import { ContextMenu } from '../menu/ContextMenu'
+import { copyText } from '../export'
 import { useLatest } from '../useLatest'
 import type { SubmitRequest, SubmitState } from './mergeSession'
 import {
@@ -307,6 +310,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
           autoRoots: node.params.autoRoots,
           autoRefused: node.params.autoRefused,
           autoMinQ: node.params.autoMinQ,
+          autoAnyRank: node.params.autoAnyRank,
         },
         stored,
       ),
@@ -315,6 +319,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       node.params.autoRoots,
       node.params.autoRefused,
       node.params.autoMinQ,
+      node.params.autoAnyRank,
       stored,
     ],
   )
@@ -323,6 +328,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     autoRoots: autoText,
     refused: refusedText,
     taken: takenText,
+    anyRank: anyRankSent,
     minQ: minQText,
   } = texts
   /*
@@ -330,16 +336,21 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * By the reader's floor whether or not an Auto-extend is live yet — what a press would take.
    */
   const minQ = autoMinQOf(node.params.autoMinQ)
-  const offered = useMemo(() => autoOffered(built, minQ), [built, minQ])
+  const anyRank = node.params.autoAnyRank === true
+  const offered = useMemo(
+    () => autoOffered(built, { autoMinQ: minQ, autoAnyRank: anyRank }),
+    [built, minQ, anyRank],
+  )
   const plan = useMemo(
     () =>
       planOfTexts({
         extend: extendedText,
         autoRoots: autoText,
         refused: refusedText,
+        anyRank: anyRankSent,
         minQ: minQText,
       }),
-    [extendedText, autoText, refusedText, minQText],
+    [extendedText, autoText, refusedText, anyRankSent, minQText],
   )
   // The pairs the reader extended — which is not the same question as "is this piece in the tree".
   const extended = useMemo(() => decodeExtend(extendedText), [extendedText])
@@ -569,6 +580,14 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * One `setParams`, so the switch is one undo step rather than three.
    */
   const setParams = useGraphStore((s) => s.setParams)
+  /*
+   * Start over and a switch also clear the double-clicks in every Neuroglancer card wired from
+   * this one (`viewerEditsCleared`; user, 2026-11-20 and 2026-11-29). Picking a piece by hand
+   * means double-clicking it into the viewer, which keeps it there as that card's edit, so it
+   * stayed on screen into the next neuron, a piece of nobody's list. One edit with the card's
+   * own write, one undo step.
+   */
+  const setParamsMany = useGraphStore((s) => s.setParamsMany)
   const switchTo = (neuronId: string) => {
     const theirs = tipsOf(queue, neuronId)
     // The tree its list will walk, hand-picked pieces outside the extended ones included.
@@ -582,12 +601,36 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       acceptedByRoot(acceptedText(theirAccepted)),
       listVerdicts,
     )[0]
-    setParams(node.id, {
-      neuron: neuronId,
-      current: top ? tipKey(top.tip.neuronId, top.tip.endUid) : '',
-      rank: (top?.hosted ?? top?.candidate)?.rank ?? 1,
-    })
+    setParamsMany([
+      {
+        nodeId: node.id,
+        values: {
+          neuron: neuronId,
+          current: top ? tipKey(top.tip.neuronId, top.tip.endUid) : '',
+          rank: (top?.hosted ?? top?.candidate)?.rank ?? 1,
+        },
+      },
+      ...viewerEditsCleared(useGraphStore.getState().graph, node.id),
+    ])
   }
+
+  /*
+   * The same clear wherever the neuron shown changes **with no change to the choice** — the picked
+   * root gone from `Tips`, the card back on the first neuron, and back again when it returns
+   * (user, 2026-11-29). A change to the choice is a switch, Start over or an undo of one, which
+   * carry their own clear or restore it, so it is left alone. Not across a moment with no neuron
+   * (a table being replaced): the one shown before it is the one compared.
+   */
+  const chosen = String(node.params.neuron ?? '')
+  const shownBefore = useRef({ neuron, chosen })
+  useEffect(() => {
+    if (neuron === undefined) return
+    const before = shownBefore.current
+    shownBefore.current = { neuron, chosen }
+    if (before.neuron === undefined || before.neuron === neuron || before.chosen !== chosen)
+      return
+    setParamsMany(viewerEditsCleared(useGraphStore.getState().graph, node.id))
+  }, [neuron, chosen, node.id, setParamsMany])
 
   /*
    * Every write of work on the neuron goes through here: `recent` moves on, and the work of a
@@ -780,16 +823,42 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     (id: string | undefined) => (id === undefined ? undefined : rootNow(merged, id)),
     [merged],
   )
+  /*
+   * The candidate on `row` that `segment` is drawn as, if any. Per tip **any** of the tip's
+   * candidates, not only the one the row shows (user, 2026-11-29): a piece accepted at rank 2 and
+   * paged away from is still on that row, and the pointer on it must find it. The candidate the
+   * row shows is asked first: two candidates merged into one root are drawn as one segment, and
+   * the shown one must not point the reader away from itself.
+   */
+  const pointedOn = useCallback(
+    (
+      row: TreeRow,
+      segment: string | undefined,
+      shown: Candidate | undefined = row.hosted ?? row.candidate,
+    ): Candidate | undefined => {
+      if (segment === undefined) return undefined
+      if (shown && drawnAs(shown.candidateId) === segment) return shown
+      if (mode !== 'tip') return undefined
+      return row.tip.candidates.find((one) => drawnAs(one.candidateId) === segment)
+    },
+    [mode, drawnAs],
+  )
   // From the rest there was at mount: a card mounting again must not scroll to an old one.
   const scrolledFor = useRef(rested?.count ?? 0)
   useEffect(() => {
     if (!rested || rested.count === scrolledFor.current) return
     scrolledFor.current = rested.count
-    const at = listed.findIndex(
-      (row) => drawnAs((row.hosted ?? row.candidate)?.candidateId) === rested.segment,
-    )
+    // A row showing the piece before one that only lists it lower down.
+    const shows = listed.findIndex((row) => {
+      const shown = row.hosted ?? row.candidate
+      return shown !== undefined && pointedOn(row, rested.segment) === shown
+    })
+    const at =
+      shows >= 0
+        ? shows
+        : listed.findIndex((row) => pointedOn(row, rested.segment) !== undefined)
     if (at >= 0) toRow(at)
-  }, [rested, listed, toRow, drawnAs])
+  }, [rested, listed, toRow, pointedOn])
   const askAbout = useMemo(
     () => [...new Set([...(neuronNow ? [neuronNow] : []), ...pieceAt.keys()])],
     [pieceAt, neuronNow],
@@ -1407,14 +1476,24 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * (`liveQueue`), as when Extend is stopped.
    */
   const [askingStartOver, setAskingStartOver] = useState(false)
-  const work = useMemo(() => storedWork(node.params), [node.params])
   /*
-   * And the double-clicks in every Neuroglancer card this one is wired to (user, 2026-11-20):
-   * finding a piece to pick by hand means double-clicking it into the viewer, which keeps it on
-   * that card, so after a Start over it stayed on screen in neuroglancer's own colours, a piece
-   * of nobody's list. One edit with the card's own write, one undo step.
+   * A row's right-click menu (user, 2026-11-29): the piece the row shows, held by id rather than
+   * by row, so a list that moves under the open menu cannot change what it copies.
    */
-  const setParamsMany = useGraphStore((s) => s.setParamsMany)
+  const [rowMenu, setRowMenu] = useState<{
+    at: { x: number; y: number }
+    piece: string
+    /** The root the piece is drawn as now, where that is another. */
+    now: string | undefined
+  }>()
+  const rootMovedFrom = (piece: string) => {
+    const now = drawnAs(piece)
+    return now === piece ? undefined : now
+  }
+  const copyPiece = (piece: string) =>
+    void copyText(piece).catch((error: unknown) => setNotice(errorMessage(error)))
+  const work = useMemo(() => storedWork(node.params), [node.params])
+  // And the Neuroglancer cards' double-clicks, as a switch clears them (`switchTo`).
   // As text, so the selector hands out a primitive (invariant 7); counted in the prompt.
   const viewerText = useGraphStore((s) => viewersWithEdits(s.graph, node.id).join(','))
   const viewers = viewerText === '' ? [] : viewerText.split(',')
@@ -1422,10 +1501,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     setAskingStartOver(false)
     setParamsMany([
       { nodeId: node.id, values: { ...START_OVER_WRITE } },
-      ...viewersWithEdits(useGraphStore.getState().graph, node.id).map((nodeId) => ({
-        nodeId,
-        values: { selectionEdits: [] },
-      })),
+      ...viewerEditsCleared(useGraphStore.getState().graph, node.id),
     ])
   }
 
@@ -1693,6 +1769,15 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                       })
                     : undefined
                 const menu = extendButton && extendMenu({ choice, blocked, held, noAuto })
+                /*
+                 * The piece under the pointer, on this row; where it is not the candidate shown,
+                 * the arrow that pages towards it is outlined (user, 2026-11-29).
+                 */
+                const pointed = pointedOn(row, hovered, candidate)
+                const pointsWay =
+                  pointed && candidate && pointed.rank !== candidate.rank
+                    ? Math.sign(pointed.rank - candidate.rank)
+                    : 0
                 return (
                   <li
                     key={rowKeyOf(row, mode)}
@@ -1702,10 +1787,20 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                     aria-posinset={windowed.rows.start + offset + 1}
                     data-current={on ? 'yes' : 'no'}
                     data-arrived={arrived.has(rowKeyOf(row, mode)) ? 'yes' : undefined}
-                    data-hovered={
-                      hovered !== undefined && drawnAs(candidate?.candidateId) === hovered
-                        ? 'yes'
-                        : undefined
+                    data-hovered={pointed ? 'yes' : undefined}
+                    onContextMenu={
+                      candidate &&
+                      ((event) => {
+                        // Stopped, or the card's own menu opens over this one: React Flow's
+                        // `onNodeContextMenu` listens on the node wrapper the list sits inside.
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setRowMenu({
+                          at: { x: event.clientX, y: event.clientY },
+                          piece: candidate.candidateId,
+                          now: rootMovedFrom(candidate.candidateId),
+                        })
+                      })
                     }
                     data-verdict={said ?? 'none'}
                     data-merged={done ?? 'no'}
@@ -1875,6 +1970,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                           type="button"
                           className="review-row__page"
                           disabled={!on || candidate.rank <= 1}
+                          data-pointed={pointsWay < 0 ? 'yes' : undefined}
                           onClick={() => page(-1)}
                           aria-label="Previous candidate"
                           title="The candidate ranked above this one"
@@ -1885,6 +1981,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                           type="button"
                           className="review-row__page"
                           disabled={!on || candidate.rank >= tip.candidates.length}
+                          data-pointed={pointsWay > 0 ? 'yes' : undefined}
                           onClick={() => page(1)}
                           aria-label="Next candidate"
                           title="The next candidate down this tip’s list"
@@ -1937,6 +2034,38 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
               )}
             </ol>
           </div>
+        )}
+        {rowMenu && (
+          // In a portal: on a canvas card the list sits inside React Flow's transformed viewport,
+          // where `position: fixed` would be relative to the card.
+          <ContextMenu at={rowMenu.at} onClose={() => setRowMenu(undefined)} portal>
+            <div className="context-menu__caption">{rowMenu.piece}</div>
+            <button
+              type="button"
+              className="context-menu__item"
+              title="Put this piece's id on the clipboard"
+              onClick={() => {
+                copyPiece(rowMenu.piece)
+                setRowMenu(undefined)
+              }}
+            >
+              Copy piece ID
+            </button>
+            {/* Followed to another root since the search (an edit, a merge): that one too. */}
+            {rowMenu.now !== undefined && (
+              <button
+                type="button"
+                className="context-menu__item"
+                title="Put the root this piece is part of now on the clipboard"
+                onClick={() => {
+                  copyPiece(rowMenu.now!)
+                  setRowMenu(undefined)
+                }}
+              >
+                Copy root now ({rowMenu.now})
+              </button>
+            )}
+          </ContextMenu>
         )}
 
         <div className="list-body__foot">
@@ -2242,6 +2371,14 @@ function viewersWithEdits(graph: CodaGraph, nodeId: string): string[] {
         graph.edges.some((edge) => edge.source === nodeId && edge.target === one.id),
     )
     .map((one) => one.id)
+}
+
+/** The writes that empty the double-clicks of every Neuroglancer card wired from `nodeId`. */
+function viewerEditsCleared(graph: CodaGraph, nodeId: string) {
+  return viewersWithEdits(graph, nodeId).map((id) => ({
+    nodeId: id,
+    values: { selectionEdits: [] as string[] },
+  }))
 }
 
 function tipName(tip: QueueTip): string {

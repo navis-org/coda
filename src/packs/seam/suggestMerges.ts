@@ -145,7 +145,7 @@ import type { Assembled } from './runBook'
 import type { ExtendPlan } from './pieces'
 import {
   aliasOf,
-  autoTakes,
+  autoTakenAt,
   EXTENDED_PORT,
   extendPlanOf,
   growAuto,
@@ -1441,29 +1441,30 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
   }
 
   /**
-   * The first candidates Auto-extend takes at a piece's ends — `autoTakes` over the ends the book
-   * has, as the card applies it to the published rows (`autoFirsts`), so both grow one tree.
+   * The candidates Auto-extend takes at a piece's ends — `autoTakenAt` over the ends the book has,
+   * as the card applies it to the published rows (`autoFirsts`), so both grow one tree.
    */
   const firstsOf = (piece: Piece) =>
     book.endsOf(piece.id).flatMap(({ end, order, scores }) => {
       const at = order[0]
       if (at === undefined) return []
-      const id = String(end.candRoot[at])
-      // The first candidate's cells as the tables publish them (`searchCell`).
-      const organelle = searchCell(end.columns, 'organelle', at)
-      const l2Chunks = searchCell(end.columns, 'n_l2', at)
-      const takes = autoTakes(
-        {
-          shown: scores?.tip.shown,
-          q: scores?.tip.q,
+      // A candidate's cells as the tables publish them (`searchCell`), by its row in the list.
+      const cellsOf = (row: number) => {
+        const organelle = searchCell(end.columns, 'organelle', row)
+        const l2Chunks = searchCell(end.columns, 'n_l2', row)
+        return {
+          id: String(end.candRoot[row]),
           organelle: typeof organelle === 'boolean' ? organelle : null,
           l2Chunks: typeof l2Chunks === 'number' ? l2Chunks : null,
-          id,
-        },
-        // The reader's floor, as the card applies it (`autoFirsts`): one tree on both sides.
-        extendPlan.autoMinQ,
-      )
-      return takes ? [id] : []
+        }
+      }
+      const first = { ...cellsOf(at), shown: scores?.tip.shown, q: scores?.tip.q }
+      // `scores.columns` are in the list's order, which is what `order` indexes.
+      const conf = scores?.columns['conf']
+      const lower = () =>
+        Array.from(order.subarray(1), (row) => ({ ...cellsOf(row), conf: conf?.[row] }))
+      // The reader's rule, as the card applies it (`autoFirsts`): one tree on both sides.
+      return autoTakenAt(first, lower, scores?.tip.conf_cutoff, extendPlan)
     })
   /** The pieces the run takes, in the plain order — the book's too. */
   let order = pieces

@@ -95,6 +95,18 @@ describe('publishedEnd', () => {
   })
 
   /**
+   * The cutoff a lower candidate's `conf` is held to (`autoTakesLower`): with no split block, `q`
+   * is the first candidate's `conf` and the set's `cutoff` is its; a split set's is `cutoffRef`.
+   */
+  it('publishes the cutoff for conf, and none where a split set states none', () => {
+    const plain = publishedEnd(end([1, 0]), assessed([1, 0]), 0, FITS)
+    expect(plain.scores!.tip.conf_cutoff).toBe(0.5)
+    expect(plain.scores!.tip.q).toBe(plain.scores!.columns['conf']![plain.order[0]!])
+    const split = { ...FITS, split: FITS.ref[0]! } as unknown as PipelineFits
+    expect(publishedEnd(end([1]), assessed([1]), 0, split).scores!.tip.conf_cutoff).toBeNull()
+  })
+
+  /**
    * **Why a candidate carries the floor, not whether it does.** SEAM's `filled` is one cause; a
    * run here has two, fixed by different things, and a boolean would put them under one word.
    */

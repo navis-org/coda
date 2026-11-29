@@ -707,6 +707,7 @@ describe('an assessed run', () => {
         q: 0.36,
         r: 0.8,
         shown: true,
+        conf_cutoff: 0.156,
       },
     },
   })

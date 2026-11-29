@@ -499,6 +499,54 @@ describe('the review card', () => {
     act(() => setHoveredSegment(frame, undefined))
   })
 
+  /*
+   * A tip's other candidates count too (user, 2026-11-29): a piece accepted at rank 2 and paged
+   * away from lights its row, and the arrow that pages to it is ringed.
+   */
+  it('lights a row for a candidate it is not showing, and rings the arrow towards it', () => {
+    const frame = {}
+    draw({ current: at(22), rank: 1 })
+    const lit = () => rows().filter((row) => row.getAttribute('data-hovered') === 'yes')
+    const ringed = (row: Element) =>
+      [...row.querySelectorAll('.review-row__page')].map(
+        (arrow) => arrow.getAttribute('data-pointed') === 'yes',
+      )
+    // Tip 11's second candidate, on a row showing its first.
+    act(() => setHoveredSegment(frame, '648518346356867476'))
+    expect(lit()).toHaveLength(1)
+    expect(ringed(lit()[0]!)).toEqual([false, true])
+    // The candidate it shows: lit, and no arrow to follow.
+    act(() => setHoveredSegment(frame, '648518346368395605'))
+    expect(lit()).toHaveLength(1)
+    expect(ringed(lit()[0]!)).toEqual([false, false])
+    act(() => setHoveredSegment(frame, undefined))
+  })
+
+  /** A row's right-click (user, 2026-11-29): the piece it shows, onto the clipboard. */
+  it('copies the piece a row shows from its right-click menu', async () => {
+    const written: string[] = []
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => (written.push(text), Promise.resolve()) },
+    })
+    try {
+      draw({ current: at(22), rank: 1 })
+      const row = rows().find((one) => one.textContent?.includes('648518346368395605'))!
+      fireEvent.contextMenu(row)
+      expect(document.querySelector('.context-menu__caption')?.textContent).toBe(
+        '648518346368395605',
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Copy piece ID' }))
+      await act(async () => {})
+      expect(written).toEqual(['648518346368395605'])
+      expect(document.querySelector('.context-menu')).toBeNull()
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
   /** Rows arriving while the search runs (user, 2026-11-19): the list holds still and says so. */
   describe('as rows arrive', () => {
     const arrivedRows = () =>
@@ -657,6 +705,82 @@ describe('the review card', () => {
     const node = useGraphStore.getState().graph.nodes[0]!
     expect(node.params).toMatchObject({ neuron: OTHER, current: `${OTHER}|33`, rank: 1 })
     expect(useGraphStore.getState().past.length).toBe(before + 1)
+  })
+
+  /*
+   * A piece picked by hand was double-clicked into the viewer first, and that stays on the
+   * viewer's card: the switch clears it, or it is drawn into the next neuron (user, 2026-11-29).
+   */
+  /** A Neuroglancer card wired from the review card, holding `edits` as its double-clicks. */
+  const wireViewer = (edits: string[]) => {
+    const { graph } = useGraphStore.getState()
+    act(() =>
+      useGraphStore.setState({
+        graph: {
+          ...graph,
+          nodes: [
+            ...graph.nodes,
+            {
+              id: 'ng',
+              type: NEUROGLANCER_TYPE,
+              position: { x: 0, y: 0 },
+              params: { selectionEdits: edits },
+            },
+          ],
+          edges: [
+            ...graph.edges,
+            {
+              id: 'w',
+              source: graph.nodes[0]!.id,
+              sourceHandle: 'current',
+              target: 'ng',
+              targetHandle: 'control',
+            },
+          ],
+        },
+      } as never),
+    )
+  }
+  const viewerEdits = () =>
+    useGraphStore.getState().graph.nodes.find((one) => one.id === 'ng')!.params[
+      'selectionEdits'
+    ]
+
+  it('clears the double-clicks of a wired Neuroglancer card on a switch, in the same step', () => {
+    draw({ current: at(22), rank: 1 }, true, TWO_CANDIDATES, TWO_TIPS)
+    const edits = ['+648518347595637224']
+    wireViewer(edits)
+    const before = useGraphStore.getState().past.length
+    fireEvent.change(screen.getByRole('combobox', { name: 'Neuron' }), {
+      target: { value: OTHER },
+    })
+    expect(viewerEdits()).toEqual([])
+    expect(useGraphStore.getState().past.length).toBe(before + 1)
+    act(() => useGraphStore.getState().undo())
+    expect(viewerEdits()).toEqual(edits)
+    expect(useGraphStore.getState().graph.nodes[0]!.params['neuron']).not.toBe(OTHER)
+  })
+
+  it('clears them too where the picked neuron leaves Tips, and again where it comes back', () => {
+    draw({ neuron: OTHER, current: `${OTHER}|33`, rank: 1 }, true, TWO_CANDIDATES, TWO_TIPS)
+    wireViewer(['+648518346300000001'])
+    // OTHER gone from the tables: the card falls back to the first neuron.
+    redraw({ tips: TIPS, candidates: CANDIDATES })
+    expect(viewerEdits()).toEqual([])
+    // A double-click on the first neuron, then OTHER back: that one is cleared as well.
+    act(() =>
+      useGraphStore.getState().setParams('ng', { selectionEdits: ['+648518347595637224'] }),
+    )
+    redraw({ tips: TWO_TIPS, candidates: TWO_CANDIDATES })
+    expect(viewerEdits()).toEqual([])
+  })
+
+  it('keeps them while the neuron shown stays the same', () => {
+    draw({ current: at(22), rank: 1 }, true, TWO_CANDIDATES, TWO_TIPS)
+    const edits = ['+648518347595637224']
+    wireViewer(edits)
+    redraw({ tips: TWO_TIPS, candidates: TWO_CANDIDATES, params: { rank: 1 } })
+    expect(viewerEdits()).toEqual(edits)
   })
 
   /**

@@ -333,6 +333,19 @@ export const reviewNode = packNode({
       placeholder: 'SEAM’s cutoff',
       help: 'The least `q` Auto-extend accepts a candidate at. Empty is SEAM’s own cutoff (0.156 for Find Merge Candidates with student 1, 0.118 for SEAM’s published sets); a higher number makes Auto-extend take fewer, surer pieces. A number below the cutoff changes nothing, since the cutoff still applies. Changing it while an Auto-extend is running grows the tree again by the new rule; pieces it no longer takes are no longer accepted.',
     },
+    /*
+     * Lower candidates too (user, 2026-11-29): each one whose `conf` clears the bar the first is
+     * held to — SEAM's cutoff for `conf` and `Auto-extend min q` (`autoTakesLower`). **Data**, as
+     * `autoMinQ` is, and sent the same way: only while an Auto-extend is live, so switching it with
+     * none pressed re-runs nothing.
+     */
+    {
+      id: 'autoAnyRank',
+      kind: 'boolean',
+      label: 'Auto-extend any rank',
+      default: false,
+      help: 'Let Auto-extend take any candidate at an end whose `conf` clears the same bar as the first — SEAM’s cutoff and `Auto-extend min q` — not only the first. Off, it takes the first candidate alone. SEAM fitted its cutoff on first candidates only, so lower down it is the same number but untested. Needs Find Merge Candidates with an assessor, which publishes the cutoff; with a loaded set it takes nothing more. Changing it while an Auto-extend is running grows the tree again.',
+    },
     {
       id: 'minConfidence',
       kind: 'string',

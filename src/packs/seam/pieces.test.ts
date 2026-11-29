@@ -16,6 +16,7 @@ import {
   LARGE_PIECE_CHUNKS,
   aliasOf,
   autoTakes,
+  autoTakesLower,
   autoTooLarge,
   extendPlanOf,
   growAuto,
@@ -389,6 +390,23 @@ describe('what Auto-extend takes', () => {
     expect(autoTakes({ ...first, l2Chunks: LARGE_PIECE_CHUNKS - 1 })).toBe(true)
     expect(autoTakes({ ...first, id: '0' })).toBe(false)
     expect(autoTakes({ ...first, id: 'LC4' })).toBe(false)
+  })
+
+  /** `Auto-extend any rank` (user, 2026-11-29): a lower candidate, at the first one's bar. */
+  it('takes a lower candidate whose conf clears the cutoff for conf and the reader’s floor', () => {
+    const lower = { id: '802', conf: 0.2, organelle: false, l2Chunks: 3 }
+    expect(autoTakesLower(lower, 0.156)).toBe(true)
+    expect(autoTakesLower(lower, 0.21)).toBe(false)
+    expect(autoTakesLower(lower, 0.156, 0.2)).toBe(true)
+    expect(autoTakesLower(lower, 0.156, 0.25)).toBe(false)
+    // No cutoff published for `conf`, or no `conf`: never taken on a guess.
+    expect(autoTakesLower(lower, null)).toBe(false)
+    expect(autoTakesLower(lower, undefined, 0)).toBe(false)
+    expect(autoTakesLower({ ...lower, conf: null }, 0.156)).toBe(false)
+    // The first one's other refusals hold too.
+    expect(autoTakesLower({ ...lower, organelle: true }, 0.156)).toBe(false)
+    expect(autoTakesLower({ ...lower, l2Chunks: LARGE_PIECE_CHUNKS }, 0.156)).toBe(false)
+    expect(autoTakesLower({ ...lower, id: '0' }, 0.156)).toBe(false)
   })
 })
 

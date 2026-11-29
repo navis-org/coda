@@ -312,6 +312,7 @@ describe('what is extended', () => {
       'piece',
       'mode',
       'auto_min_q',
+      'auto_any_rank',
     ])
   })
 

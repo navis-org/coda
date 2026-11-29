@@ -229,6 +229,12 @@ export const ASSESSED_TIP_FIELDS: readonly Field[] = [
   field('q', 'q', 'f64'),
   field('r', 'r', 'f64'),
   field('shown', 'shown', 'bool'),
+  /*
+   * SEAM's cutoff for a candidate's `conf` (`p_tip × p_cand`), so a lower candidate can be held
+   * to it (`autoTakesLower`). In a single-seed set that is the cutoff behind `shown`, `q` being the
+   * first candidate's `conf`; a split set publishes one for `q_ref` or none, and none is null.
+   */
+  field('conf_cutoff', 'conf_cutoff', 'f64'),
 ]
 
 /**
@@ -291,6 +297,8 @@ export interface AssessedTip {
   readonly q: number | null
   readonly r: number | null
   readonly shown: boolean | null
+  /** SEAM's cutoff for `conf`, or null where the configuration publishes none for it. */
+  readonly conf_cutoff: number | null
 }
 
 /** The candidate columns a run publishes, with or without an assessor. */

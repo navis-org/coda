@@ -11582,6 +11582,15 @@ details[open] > summary.tile__label {
   opacity: 0.35;
   cursor: default;
 }
+/*
+ * The arrow towards the candidate under the pointer, where the row shows another one: a thick
+ * red ring, at full strength even on a row that is not the cursor's (its arrows are off there).
+ */
+.review-row__page[data-pointed='yes'] {
+  outline: 2px solid var(--status-error);
+  outline-offset: 1px;
+  opacity: 1;
+}
 .review-row__verdict[aria-pressed='true'],
 .review-row__extend[aria-pressed='true'] {
   color: var(--text-primary);
