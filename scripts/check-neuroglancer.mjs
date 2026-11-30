@@ -109,7 +109,7 @@ ${compare.ahead_by > newest.length ? `\n…and ${compare.ahead_by - newest.lengt
 ### Updating
 
 1. \`node scripts/build-neuroglancer.mjs\` — builds the tip into \`vendor/\`.
-2. \`pnpm install\`, then \`pnpm dev --force\` once: a dependency cache built before the update can serve the old copy.
+2. \`pnpm install --force\` — the tarball keeps its name and version, so a plain install keeps the old copy — then \`pnpm dev --force\` once: a dependency cache built before the update can serve the old copy too.
 3. \`pnpm probe:neuroglancer-select\` with a neuPrint token, and open a CAVE dataset by hand (sign-in, segmentation, a double-click into Selected).
 
 This issue is updated when the tip moves again and closed once the bundle matches it. Raised by \`scripts/check-neuroglancer.mjs\` (\`.github/workflows/neuroglancer-freshness.yml\`).

@@ -416,7 +416,7 @@ Coda's copy was tried first and made it a fact about the host — a `localhost` 
 the link made a shared link depend on somebody's embed preference. The old values migrate by
 meaning rather than by a pass: `spelunker`/`seunglab` were set for a typed `Viewer`, which is what
 the Custom options are, and the old default `auto` is a **retired** option (`absentMeans` too), read
-as before. Any frame other than Coda's is one-way, apart from **From link**. Measured: about 1.5 MB of script, 433 kB
+as before. Any frame other than Coda's is one-way, apart from **From link**. Measured: about 1.8 MB of script, 500 kB
 gzipped, loaded only inside the frame.
 
 Eleven things that were each a way to get it wrong:

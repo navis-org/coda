@@ -12,7 +12,9 @@
  *
  *   node scripts/build-neuroglancer.mjs                 # the branch's current tip
  *   node scripts/build-neuroglancer.mjs --commit <sha>  # a particular commit, by its full sha
- *   then: pnpm install, pnpm probe:neuroglancer-select, and check a CAVE dataset by hand
+ *   then: pnpm install --force (the tarball keeps its name and version, so a plain install keeps
+ *   the old copy and the old lockfile integrity), pnpm probe:neuroglancer-select, and check a CAVE
+ *   dataset by hand
  *
  * `vendor/neuroglancer-keybinds.json` is Spelunker's keybindings, which its deployment injects at
  * build time (`config/custom-keybinds.json` as `NEUROGLANCER_CUSTOM_INPUT_BINDINGS`) and which the
@@ -77,4 +79,4 @@ writeFileSync(
 rmSync(work, { recursive: true, force: true })
 
 console.log(`\nvendor/${name} (${full.slice(0, 12)}, committed ${date})`)
-console.log('Next: pnpm install, then pnpm probe:neuroglancer-select and a CAVE dataset by hand.')
+console.log('Next: pnpm install --force (a plain install keeps the old copy), then pnpm probe:neuroglancer-select and a CAVE dataset by hand.')

@@ -2095,7 +2095,7 @@ packages:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
   neuroglancer@file:vendor/neuroglancer.tgz:
-    resolution: {integrity: sha512-0y50YQKvZIEYAi7kImV/Wvs+Wvlh24v5Kl7VdMI3lQ1NoAvb72yfL2CzrrVlDn+vKD7VnjrbSnWjq0mfJ6GJjQ==, tarball: file:vendor/neuroglancer.tgz}
+    resolution: {integrity: sha512-0ij96A2jqpoDNSlzLOPqNIn7RsV5R5YPkVv+VtmpGIzyQVANDgIk2viEmItR9MfVEshdAAUb4rJGAi0IJb+7Vg==, tarball: file:vendor/neuroglancer.tgz}
     version: 2.41.2
     engines: {node: '>=22.18'}
 
