@@ -574,6 +574,23 @@ it anyone has written down. Neither is wrong; showing one of them without saying
 same. Note this changes nothing about `neuronCount`: the annotation count is still not the count
 of *neurons*, since `proofread_neurons` has 139,540 rows and 139,255 distinct root ids.
 
+**A whole table at a moment (`queryWholeTableLive`, 2026-12-01).** The live endpoint answers no
+count, which is why `queryTableLive` refuses a read without root ids. Find Parent Neurons needed
+one anyway: asking the nucleus table about each piece's candidates was a query per piece, ~1 s
+each, while the whole of `nuclei_v1_aedes` at a past moment is one read — 73,274 rows, `id` and
+`pt_root_id`, 4.7 s (the server answers a 500 naming `id` unless it is selected). So the whole
+read is **handed its count**, run alongside it: a `count=true` query of the newest materialization
+frozen *at or before* the moment (the latest one would send every moment from before the table
+grew down the slow road). Fewer rows than that answers `undefined` and the caller asks root by
+root (`nucleiHeldAt`) — slower, never wrong. The one case the count cannot see is a table that
+grew past the deployment's cap between that materialization and the moment, so only a table of at
+most `WHOLE_TABLE_MAX_ROWS` (100,000, judged by the materialization's cheap precomputed count) is
+read whole at all. The two latest moments are kept, a judgement included but never a failed
+request; the read is shared (`shareInFlight`), carries nobody's signal and stops when nobody waits
+for it (`nucleusTableAt`). Reading the
+supervoxels instead (materialized, then their roots at the moment) took 12–18 s: the chunkedgraph
+call for 73,274 supervoxels is the cost.
+
 ### A synapse table is pre→post links, so there is no presynaptic site to collapse onto
 
 A CAVE synapse table is a list of predicted clefts, one row per pre→post link with its own

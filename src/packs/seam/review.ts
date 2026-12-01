@@ -43,7 +43,13 @@ import type { CellValue, LayersValue, TableValue } from '../../core/values'
 import { isDatasetValue, isTableValue, layersFrom, makeTable } from '../../core/values'
 import { foldColumns } from '../../nodes/lib/tableOps'
 import { KEPT_NEURONS } from './reviewEviction'
-import { decodeRecord, mergedSoFar, mergesSchema, mergesTable } from './mergeRecord'
+import {
+  MERGE_RECORD_PARAM,
+  decodeRecord,
+  mergedSoFar,
+  mergesSchema,
+  mergesTable,
+} from './mergeRecord'
 import { caveScopeOf } from '../../nodes/lib/caveParams'
 import {
   EXTENDED_PORT,
@@ -55,6 +61,7 @@ import {
 import { cutOffTips } from './followEdit'
 import { decodePicks, withLivePicks, withoutTips } from './handPicks'
 import { suggestionLayer } from './scene'
+import { controlSchema, controlTable } from '../../data/neuroglancer/control'
 import type { CurrentItem, QueueTip, ScenePiece, Verdict } from './reviewQueue'
 import {
   buildQueue,
@@ -84,23 +91,6 @@ export function verdictsSchema(): TableSchema {
     column(VERDICT_COLUMN, 'str'),
     // Picked in neuroglancer by the reader (`handPicks.ts`), not suggested: SEAM missed it.
     column('by_hand', 'bool'),
-  )
-}
-
-/**
- * The pair being looked at, and where to look.
- *
- * Shaped for `out.neuroglancer`'s `Control` port: ids to show, `part` to colour them apart, and
- * the contact in nanometres on **every** row, since the camera reads the first and a reader
- * sorting or filtering this table should not be able to change where it points.
- */
-export function currentSchema(): TableSchema {
-  return tableSchema(
-    column(ID_COLUMN_NAME, 'str'),
-    column('part', 'str'),
-    column('x', 'f64', 'nm'),
-    column('y', 'f64', 'nm'),
-    column('z', 'f64', 'nm'),
   )
 }
 
@@ -225,16 +215,7 @@ export const reviewNode = packNode({
      * gesture. **Unrecorded**, so no Ctrl+Z can erase the note of a merge the server still holds;
      * **data**, since `Merges` and `Current` read it.
      */
-    {
-      id: 'merges',
-      advanced: true,
-      kind: 'string',
-      label: 'Merge record',
-      default: '',
-      internal: true,
-      unrecorded: true,
-      help: 'Every merge Submit has made or tried from this card, saved with the workflow. Written only by Submit, and not an undo step: undoing cannot erase a merge the server still holds.',
-    },
+    MERGE_RECORD_PARAM,
     /*
      * The candidates the reader picked in neuroglancer (`handPicks.ts`), each accepted as it was
      * added. **Data**: they are rows of the queue, so of `Verdicts`, `Current` and the merges.
@@ -453,7 +434,7 @@ export const reviewNode = packNode({
   inferOutputs: (ctx) => ({
     tips: T.table(reviewedSchema(ctx.schema('tips'))),
     verdicts: T.table(verdictsSchema()),
-    current: T.neurons(currentSchema()),
+    current: T.neurons(controlSchema()),
     layers: T.layers(),
     merges: T.table(mergesSchema()),
     [EXTENDED_PORT]: T.table(extendedSchema()),
@@ -613,18 +594,7 @@ function currentPieces(
 ): TableValue {
   // The contact, not the tip: a merge is judged at the place the two pieces touch, which can be
   // a micrometre or two from where the neuron stops.
-  const at = here?.candidate.contactNm
-  return makeTable(
-    currentSchema(),
-    {
-      [ID_COLUMN_NAME]: pieces.map((piece) => piece.id),
-      part: pieces.map((piece) => piece.part),
-      x: pieces.map(() => at?.[0] ?? null),
-      y: pieces.map(() => at?.[1] ?? null),
-      z: pieces.map(() => at?.[2] ?? null),
-    },
-    'neurons',
-  )
+  return controlTable(pieces, here?.candidate.contactNm)
 }
 
 /** The tips, with each one's verdict on its **first** candidate folded on. */

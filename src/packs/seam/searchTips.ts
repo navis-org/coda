@@ -668,11 +668,11 @@ const FROM_ASSESSOR: readonly string[] = ASSESSED_CANDIDATE_FIELDS.filter(
 ).map((one) => one.from)
 
 /** A 64-bit id as text, or null for none (`0`, or no id at all). */
-function idOrNull(id: bigint | undefined): string | null {
+export function idOrNull(id: bigint | undefined): string | null {
   return id === undefined || id === 0n ? null : String(id)
 }
 
-function cell(column: Float64Array | undefined, at: number): number | null {
+export function cell(column: Float64Array | undefined, at: number): number | null {
   const value = column?.[at]
   return value === undefined || !Number.isFinite(value) ? null : value
 }

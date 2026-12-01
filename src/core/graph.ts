@@ -541,6 +541,11 @@ export function isReferencePort(nodeType: string | undefined, portId: string): b
   return !!def && allInputPorts(def).some((p) => p.id === portId && p.reference === true)
 }
 
+/** Whether anything is wired from `nodeId`'s output `outputId`, by an ordinary or a reference wire. */
+export function feedsFrom(graph: CodaGraph, nodeId: string, outputId: string): boolean {
+  return graph.edges.some((edge) => edge.source === nodeId && edge.sourceHandle === outputId)
+}
+
 /**
  * The node that **names** one output of another: the first whose `reference` port is wired from
  * it, or `undefined`.

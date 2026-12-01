@@ -21,6 +21,7 @@
 import { AnnotateBody } from './AnnotateBody'
 import { GalleryBody } from '../cortex/GalleryBody'
 import { ReviewBody } from '../seam/ReviewBody'
+import { OrphanBody } from '../seam/OrphanBody'
 import type { ComponentType } from 'react'
 
 import type { GraphNode } from '../../core/graph'
@@ -138,6 +139,16 @@ export const NODE_BODIES: Record<string, NodeBodyEntry> = {
    */
   'seam:proofreadMerges': {
     Component: ReviewBody,
+    expandable: true,
+    resizable: true,
+    drawsInputs: true,
+  },
+  /*
+   * `drawsInputs`, because the queue is `seam:findParents`' published partial: an orphan's chains
+   * land as its walk finishes.
+   */
+  'seam:reviewOrphans': {
+    Component: OrphanBody,
     expandable: true,
     resizable: true,
     drawsInputs: true,

@@ -14,7 +14,7 @@ import type * as RootIds from '../../data/cave/rootIds'
 import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
 import { readSearchedAt } from './rootMoment'
 import type { TipRow } from './searchTips'
-import { momentsOf } from './suggestMerges'
+import { momentsOf } from './searchShared'
 
 vi.mock('../../data/cave/rootIds', async (importOriginal) => ({
   ...(await importOriginal<typeof RootIds>()),
@@ -47,7 +47,13 @@ function ask(at: string, roots: string[] = [OLD]) {
   return {
     warnings,
     recorded,
-    moments: momentsOf(ctx, target, rows, { deployment: DEFAULT_CAVE_SERVER }),
+    moments: momentsOf(
+      ctx,
+      target,
+      rows.map((tip) => tip.neuronId),
+      { deployment: DEFAULT_CAVE_SERVER },
+      'Tips',
+    ),
   }
 }
 

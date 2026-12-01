@@ -67,6 +67,8 @@
 
 import { hashValue } from '../../core/hash'
 import { ByteLru } from '../../core/lruMap'
+import type { EvalContext } from '../../core/node'
+import type { Piece } from './pieces'
 import type { PublishedEnd, TipRow } from './searchTips'
 
 /**
@@ -348,4 +350,64 @@ export async function* recalled<E>(
       // See above.
     }
   }
+}
+
+/**
+ * What the memory holds of these ends, once what the run may not answer from is forgotten.
+ *
+ * `forgetStale` then `heldEnds`, in that order and always together: for a neuron's own ends
+ * before anything is opened, and for a piece's where its tips are first known.
+ */
+export function heldFor(
+  ctx: Pick<EvalContext, 'refresh' | 'maxAgeMs'>,
+  keys: readonly string[],
+): Map<string, Remembered> {
+  // Clear Cache, and a lifetime chosen on the card.
+  forgetStale(sessionEnds, keys, { refresh: ctx.refresh, maxAgeMs: ctx.maxAgeMs })
+  // Then what is left, taken once — the run decides on this and answers from this.
+  return heldEnds(sessionEnds, keys)
+}
+
+/**
+ * A piece's ends in the memory of finished ends: every tip the own-tip rule measures them
+ * against — the piece's own, then its path's — and each of its tips' key.
+ *
+ * **One derivation, read twice**, for `neuronsOf`'s reason: by `foreseePieces`, which decides on the
+ * assessor and takes a Clear Cache to every piece before anything is measured, and by the loop. A
+ * key those two spelled apart would be a Clear Cache that forgot nothing, or an assessor opened
+ * for ends the run never asks for.
+ */
+export function pieceKeys(
+  identity: RunIdentity,
+  piece: Pick<Piece, 'id' | 'path'>,
+  mine: readonly TipRow[],
+  tipsOf: ReadonlyMap<string, readonly TipRow[]>,
+): { competing: TipRow[]; keys: string[] } {
+  const competing = [...mine, ...piece.path.slice(0, -1).flatMap((id) => tipsOf.get(id) ?? [])]
+  const inNeuron = neuronKey(identity, piece.id, competing, piece.path)
+  return { competing, keys: mine.map((tip) => endKey(inNeuron, tip)) }
+}
+
+/**
+ * Whether something a node kept at `at` (epoch ms) is past the lifetime chosen on the card — the
+ * `dataCache` contract's second half, beside Clear Cache. One reading for every memo a SEAM node
+ * keeps beside the memory of finished ends (which `forgetStale` ages the same way).
+ */
+export function pastLifetime(ctx: Pick<EvalContext, 'maxAgeMs'>, at: number): boolean {
+  return ctx.maxAgeMs !== undefined && Date.now() - at > ctx.maxAgeMs
+}
+
+/**
+ * A neuron's own ends in the memory of finished ends: its tips are all the own-tip rule measures
+ * them against, and nothing is read as it. Find Merge Candidates keys a neuron's ends this way
+ * (`neuronsOf`), and so does Find Parent Neurons an orphan's, so an end either searched answers
+ * for both.
+ */
+export function neuronKeys(
+  identity: RunIdentity,
+  neuron: string,
+  mine: readonly TipRow[],
+): { competing: readonly TipRow[]; keys: string[] } {
+  const inNeuron = neuronKey(identity, neuron, mine)
+  return { competing: mine, keys: mine.map((tip) => endKey(inNeuron, tip)) }
 }

@@ -11563,7 +11563,8 @@ details[open] > summary.tile__label {
 }
 .review-row__page,
 .review-row__verdict,
-.review-row__extend {
+.review-row__extend,
+.review-row__link {
   font-size: 10px;
   padding: 3px 6px;
   border: 1px solid var(--border);
@@ -11578,7 +11579,8 @@ details[open] > summary.tile__label {
  */
 .review-row__page:disabled,
 .review-row__verdict:disabled,
-.review-row__extend:disabled {
+.review-row__extend:disabled,
+.review-row__link:disabled {
   opacity: 0.35;
   cursor: default;
 }
@@ -11592,9 +11594,21 @@ details[open] > summary.tile__label {
   opacity: 1;
 }
 .review-row__verdict[aria-pressed='true'],
-.review-row__extend[aria-pressed='true'] {
+.review-row__extend[aria-pressed='true'],
+.review-row__link[aria-pressed='true'] {
   color: var(--text-primary);
   border-color: currentColor;
+}
+/* Review Orphans: a button per merge of the chain in view, under the row's facts. */
+.review-row__links {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  position: relative;
+}
+.review-row__link {
+  min-width: 22px;
 }
 /*
  * Reject, Ends and Unsure's split button (`VerdictButtons.tsx`), and Extend's (`ExtendButtons.tsx`),

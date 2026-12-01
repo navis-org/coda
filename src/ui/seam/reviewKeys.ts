@@ -1,7 +1,8 @@
 /**
- * The review card's keys (user, 2026-11-22): a verdict on the row under the cursor, then on to the
+ * The review cards' keys (user, 2026-11-22): a verdict on the row under the cursor, then on to the
  * next row nobody has reviewed — `Q` Accept, `W` Reject, `T` Ends, `Y` Unsure, `U` Ignore — and `G`
- * to move on without one. Which keys, and why bare letters, is `REVIEW_KEY_CODES`'; where the
+ * to move on without one. Proofread Merges takes all six; Review Orphans, whose verdict is about a
+ * chain, takes Q, W, Y and G. Which keys, and why bare letters, is `REVIEW_KEY_CODES`'; where the
  * cursor goes, `nextToReview`'s; what a verdict writes, the card's own `judge`.
  *
  * Bound here rather than in `Editor.tsx`, as the pick key is (`segmentHover.ts`), and for the same
@@ -63,17 +64,22 @@ function onKey(event: KeyboardEvent): void {
     useGraphStore
       .getState()
       .setNotice(
-        'Several Proofread Merges cards are open. Select the one to review in, and press the key again.',
+        'Several review cards are open. Select the one to review in, and press the key again.',
       )
     return
   }
   answerers.get(nodeId)?.at(-1)?.(key)
 }
 
-/** Hand `answer` every review key pressed while this card is mounted and the one to answer. */
-export function useReviewKeys(nodeId: string, answer: Answer): void {
+/**
+ * Hand `answer` every review key pressed while this card is mounted and the one to answer.
+ * `enabled` false holds the keys back — a card with nothing to review must not claim them, since
+ * a claimed G is neuroglancer's multicut swap-group taken from every frame.
+ */
+export function useReviewKeys(nodeId: string, answer: Answer, enabled = true): void {
   const latest = useLatest(answer)
   useEffect(() => {
+    if (!enabled) return
     const mine: Answer = (key) => latest.current(key)
     const opening = answerers.size === 0
     if (opening) window.addEventListener('keydown', onKey)
@@ -88,5 +94,5 @@ export function useReviewKeys(nodeId: string, answer: Answer): void {
         openWatchers.forEach((watcher) => watcher())
       }
     }
-  }, [nodeId, latest])
+  }, [nodeId, latest, enabled])
 }

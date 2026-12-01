@@ -1,0 +1,1053 @@
+/**
+ * Find Parent Neurons: from each orphan fragment, the best chains of pieces to the neuron it
+ * belongs to (`docs/seam-deorphan-plan.md`, phase 2).
+ *
+ * For each orphan the chain walk (`chains.ts`) asks for one search at a time. A search is the
+ * last piece of a partial chain: its open ends found (`PieceEnds`: Find Open Ends' own work, on
+ * the piece's mesh after Clean Meshes' own passes), then searched and scored with the whole chain
+ * read as one object (`searchPiece`: Find Merge Candidates' own searcher). What each end lists is
+ * handed back to the walk, which says what to search next.
+ *
+ * ## Read once, called twice
+ *
+ * Nothing here finds an end, scores a candidate, keys a remembered end or opens a model itself:
+ * those are the functions Find Open Ends and Find Merge Candidates run (`openEnds.ts`,
+ * `endSearch.ts`, `searchShared.ts`, `endMemory.ts`), so a piece's ends and candidates are the
+ * ones those nodes would give and an end searched by either is remembered for both. What is this
+ * node's is the walk, the parent rule's nucleus lookup, and the tables.
+ *
+ * ## The order of work
+ *
+ * **Orphans one after another**, each at its own moment (`Searched at`); **a piece's ends four
+ * at once**, as Find Merge Candidates searches them. The search volume reads at one moment at a
+ * time (`forgetRoots`), and two orphans' boxes at two moments cannot share it.
+ *
+ * **The nucleus table is read whole, once per moment** (`nucleusReader`): its answer for each
+ * candidate is then local, where a query per piece was a third of the work. Where it was measured,
+ * and what is left, is in `docs/seam-deorphan-plan.md`, "Speed".
+ */
+
+import { packNode } from '../../core/registry'
+import type { EvalContext, ParamValues } from '../../core/node'
+import { T } from '../../core/types'
+import { LruMap } from '../../core/lruMap'
+import { errorMessage } from '../../core/errors'
+import { throwIfAborted, yieldToBrowser } from '../../core/slice'
+import { boundsOf, isTableValue } from '../../core/values'
+import { distinctStrings } from '../../core/collections'
+import type { DatasetValue, MeshesValue, TableValue } from '../../core/values'
+import { hashValue } from '../../core/hash'
+import { stackTables } from '../../nodes/lib/tableOps'
+import { plural } from '../../style/format'
+import {
+  CAVE_DATASET_INPUT,
+  caveDatastackIssues,
+  caveDatastackParam,
+  caveTableParam,
+  caveTargetOfValue,
+} from '../../nodes/lib/caveParams'
+import type { CaveTarget } from '../../nodes/lib/caveParams'
+import { datasetRequest, requireDataset } from '../../nodes/lib/datasetParam'
+import { neuronIdsFrom } from '../../nodes/lib/limitParams'
+import { MESH_CLEAN_DEFAULTS } from '../../nodes/lib/cleanOps'
+import type { MeshCleanParams } from '../../nodes/lib/cleanOps'
+import { cleanMeshesPass } from '../../nodes/lib/meshCleanRun'
+import { readyAssessorPatches } from '../../pyodide/assessorPatches'
+import { fetchMeshesFor } from '../../data/source'
+import type { DataSource } from '../../data/source'
+import type { CaveRequestOptions } from '../../data/cave/client'
+import type { GrapheneSource } from '../../data/cave/graphene'
+import { l2ChunkCounts } from '../../data/cave/rootIds'
+import { PUBLISH_INTERVAL_MS } from '../../data/geometryCache'
+import { nearestNode } from '../../data/soma'
+import type { ChainLimits, LinkCandidate, ParentFacts, PartialChain } from './chains'
+import { CHAIN_LIMITS, ChainWalk, isParent } from './chains'
+import type { RunClock, TimingReport } from './runClock'
+import { sayTiming } from './runClock'
+import type { EndSearcher } from './endSearch'
+import { assessorOpener, endSearcher, readAssessorManifest } from './endSearch'
+import { heldFor, neuronKeys, pastLifetime, pieceKeys } from './endMemory'
+import type { RunIdentity } from './endMemory'
+import { CURRENT_ASSESSOR, MERGE_ASSESSOR_MODELS, OPEN_END_MODELS } from './models'
+import { DOWNLOAD_PARAM } from './openWindowModel'
+import type { OpenEndModel } from './openEnds'
+import {
+  meshOpenEnds,
+  openOpenEndModel,
+  nucleusReadFailure,
+  readNuclei,
+  tipRuleOf,
+} from './openEnds'
+import { nucleiHeldAt, nucleusTableAt } from '../../data/cave/nuclei'
+import { caveServerFor } from '../../data/cave/datastack'
+import type { LinkContact, OrphanState } from './parentTables'
+import {
+  CHAIN_FIELDS,
+  LINK_FIELDS,
+  chainsTable,
+  linkCandidates,
+  linksTable,
+} from './parentTables'
+import { aliasOf, junctionOf } from './pieces'
+import { REJECTED_PORT, rejectedByOrphan } from './orphanReview'
+import { afterShare } from './progress'
+import { openTreeRanker, readRankerManifest } from './rankerConfig'
+import type { RankerConfig } from './rankerConfig'
+import { forgetRoots } from './rootedBox'
+import type { PublishedEnd, TipRow } from './searchTips'
+import { candidateFields, candidatesTable } from './searchTips'
+import { schemaOf } from './suggestionTables'
+import { boxFits, openSearchVolume } from './searchVolume'
+import type { SearchVolume } from './searchVolume'
+import {
+  assessTopOf,
+  assessTopParam,
+  chosenAssessor,
+  chosenRanker,
+  chunkBytesOf,
+  chunkCacheIssue,
+  chunkCacheParam,
+  momentsOf,
+  outsideVolume,
+  rankerParam,
+  runIdentity,
+  searchedAtParam,
+} from './searchShared'
+import type { TipRule } from './tips'
+import { SEAM_TIP_RULE } from './tips'
+
+const NEEDS_ASSESSOR = 'Find Parent Neurons needs an assessor: pick one in `Assessor`.'
+
+/** How much of the bar the models take before the first search; the forest gets a fifth of it. */
+const MODEL_SHARE = 0.05
+const RANKER_SHARE = MODEL_SHARE / 5
+
+/** One open end of a piece, as the recipe found it: a `TipRow` before it knows its root. */
+type EndFound = Pick<TipRow, 'endUid' | 'nm' | 'eTip'> & {
+  /** The one end at a tiny fragment's middle (`centreEnd`), not a skeleton tip. */
+  readonly centre?: true
+}
+
+/**
+ * Pieces' open ends, kept for the session: finding them is a mesh, two clean-ups and a model, and
+ * the walk meets the same piece from every chain through it and on every run. Keyed by where the
+ * mesh comes from, the piece, the recipe and the search box (`pieceEnds`), aged as every
+ * `dataCache` node's memory is: Clear Cache and the card's lifetime.
+ *
+ * Twenty thousand entries: one is a handful of numbers, and a run of a few hundred orphans meets
+ * thousands of pieces — a smaller cap would evict a run's first pieces before a re-run met them.
+ */
+const endsMemo = new LruMap<
+  string,
+  { readonly ends: readonly EndFound[]; readonly at: number }
+>(20_000)
+
+/**
+ * When Clear Cache was last pressed on this node for a datastack, epoch ms. Anything this node
+ * kept from before it — a piece's ends, a searched end — is not read again, **whether or not the
+ * run that cleared it reached it**: a Clear Cache run cancelled at the third orphan would
+ * otherwise leave the rest answering from before it on the next run, which carries no refresh
+ * flag (`forgetStale`'s own header). Find Merge Candidates forgets up front, knowing its pieces;
+ * this walk does not know its pieces until it reaches them.
+ */
+const clearedAt = new Map<string, number>()
+
+/** What a piece's ends depend on, read once from the params. */
+interface Recipe {
+  readonly model: string
+  /** Clean Meshes' passes, in order: a decimation, then dropping internal membrane. */
+  readonly passes: readonly MeshCleanParams[]
+  readonly rule: TipRule
+}
+
+function recipeOf(params: ParamValues): Recipe {
+  const decimate = Number(params.decimate)
+  const passes: MeshCleanParams[] = []
+  // As the Aedes workflow does it (`seam/workflows.ts`): decimate first, so dropping internals
+  // after it has fewer faces to fire rays from.
+  if (decimate < 1) passes.push({ ...MESH_CLEAN_DEFAULTS, ratio: decimate })
+  if (params.dropInternals === true)
+    passes.push({ ...MESH_CLEAN_DEFAULTS, dropInternals: true })
+  return {
+    model: String(params.endModel),
+    passes,
+    // No soma mask: a piece below the parent size has no soma to mask.
+    rule: tipRuleOf({ pruneUm: Number(params.prune), healUm: Number(params.heal), somaUm: 0 }),
+  }
+}
+
+/** The walk's limits, from the params. */
+export function limitsOf(params: ParamValues): ChainLimits {
+  return {
+    maxChains: Math.floor(Number(params.maxChains)),
+    maxLinks: Math.floor(Number(params.maxLinks)),
+    maxSearches: Math.floor(Number(params.maxSearches)),
+    minScore: Number(params.minScore),
+    parentChunks: Number(params.parentChunks),
+  }
+}
+
+export const findParentsNode = packNode({
+  type: 'seam:findParents',
+  label: 'Find Parent Neurons',
+  category: 'analysis',
+  description:
+    'From each orphan fragment, searches piece by piece for the chain of merges that joins it to its neuron.',
+  guide:
+    'Takes a set of orphan fragments and, for each, finds its open ends, searches them for the ' +
+    'piece that continues it, and repeats from the best pieces until a chain reaches a parent: a ' +
+    'piece with a nucleus, or a large one. `Chains` lists the best chains per orphan, and ' +
+    '`Links` each merge in them. Needs an assessor, whose `conf` scores every link.',
+  cost: 'expensive',
+  dataCache: true,
+
+  inputs: [
+    { id: 'neurons', label: 'Neurons', type: T.neurons() },
+    CAVE_DATASET_INPUT,
+    /*
+     * **A reference, drawn backwards**: Review Orphans sits below this node and says which chains
+     * the reader rejected. Read from that card's params alone (`asReference`), so this node waits
+     * for nothing below it, and re-runs when a chain is rejected — the walk then passes over it
+     * and goes on to the next best — and at no other click on the card.
+     */
+    {
+      id: 'review',
+      label: 'Review',
+      type: T.table(),
+      required: false,
+      reference: true,
+      producedBy: { type: 'seam:reviewOrphans', port: REJECTED_PORT },
+    },
+  ],
+  outputs: [
+    { id: 'chains', label: 'Chains', type: T.table() },
+    { id: 'links', label: 'Links', type: T.table() },
+    { id: 'candidates', label: 'Candidates', type: T.table() },
+  ],
+  params: [
+    {
+      id: 'parentChunks',
+      kind: 'int',
+      label: 'Parent from (chunks)',
+      default: CHAIN_LIMITS.parentChunks,
+      min: 1,
+      step: 50,
+      help: 'A piece of at least this many level-2 chunks is a parent, where it has no nucleus: the chain ends there. Set it above your largest orphan, or an orphan would count as a parent itself. A first guess; tune it on your data.',
+    },
+    {
+      id: 'maxChains',
+      kind: 'int',
+      label: 'Chains per orphan',
+      default: CHAIN_LIMITS.maxChains,
+      min: 1,
+      max: 10,
+      help: 'How many chains to keep per orphan, each to a different parent, best first. The review card pages through them.',
+    },
+    {
+      id: 'maxLinks',
+      kind: 'int',
+      label: 'Most links',
+      default: CHAIN_LIMITS.maxLinks,
+      min: 1,
+      max: 20,
+      help: 'The most merges a chain may have, the one into the parent included.',
+    },
+    {
+      id: 'maxSearches',
+      kind: 'int',
+      label: 'Pieces searched per orphan',
+      default: CHAIN_LIMITS.maxSearches,
+      min: 1,
+      step: 5,
+      help: 'The most pieces whose ends are searched for one orphan, the orphan itself included. A piece takes a few seconds; a larger one longer.',
+    },
+    {
+      id: 'minScore',
+      kind: 'number',
+      label: 'Least chain score',
+      default: CHAIN_LIMITS.minScore,
+      min: 0,
+      max: 1,
+      step: 0.001,
+      help: 'A chain scores the product of its links’ `conf`. Chains below this are not kept or followed. A first guess; tune it on your data.',
+    },
+    caveTableParam({
+      id: 'nucleusTable',
+      label: 'Nucleus table',
+      placeholder: 'nuclei_v1_aedes',
+      help: 'A CAVE table of nuclei. A piece with a nucleus in it is a parent whatever its size. Empty, only size decides.',
+    }),
+    {
+      id: 'nucleusMinChunks',
+      kind: 'int',
+      label: 'Nucleus lookup from (chunks)',
+      default: 10,
+      min: 0,
+      advanced: true,
+      help: 'Ask the nucleus table only about pieces of at least this many level-2 chunks. A smaller piece is unlikely to hold a nucleus. A first guess, not measured.',
+    },
+    {
+      id: DOWNLOAD_PARAM,
+      kind: 'boolean',
+      label: 'Allow model download',
+      default: false,
+      help: 'The assessor (133 MB) and the open-end model (tens of MB) are downloaded once and kept in this browser. Tick this to allow it.',
+    },
+    { ...rankerParam(), advanced: true },
+    {
+      id: 'assessor',
+      kind: 'enum',
+      label: 'Assessor',
+      default: CURRENT_ASSESSOR,
+      options: MERGE_ASSESSOR_MODELS.map((model) => ({
+        value: model.id,
+        label: model.label,
+        ...(model.retired === undefined ? {} : { retired: model.retired }),
+      })),
+      advanced: true,
+      help: 'The network that scores each candidate’s `conf`, which every link of a chain is scored by. There is no “None”: a chain needs a score.',
+    },
+    { ...assessTopParam(), advanced: true },
+    {
+      id: 'endModel',
+      kind: 'enum',
+      label: 'Open-end model',
+      default: OPEN_END_MODELS[0]!.id,
+      options: OPEN_END_MODELS.map((model) => ({ value: model.id, label: model.label })),
+      advanced: true,
+      help: 'The model that scores each piece’s tips, as in Find Open Ends.',
+    },
+    {
+      id: 'decimate',
+      kind: 'number',
+      label: 'Decimate to',
+      // The Aedes workflow's (`seam/workflows.ts`), as the recipe's other defaults are.
+      default: 0.2,
+      min: 0.01,
+      max: 1,
+      step: 0.05,
+      advanced: true,
+      help: 'Each piece’s mesh is decimated to this share of its faces before its ends are found, so the clean-up after it is quicker. 1 keeps every face.',
+    },
+    {
+      id: 'dropInternals',
+      kind: 'boolean',
+      label: 'Drop internal membrane',
+      default: true,
+      advanced: true,
+      help: 'Remove the membrane folded inside each piece before its ends are found, as Clean Meshes does. It gives a cleaner skeleton, and so fewer false ends.',
+    },
+    {
+      id: 'prune',
+      kind: 'number',
+      label: 'Prune twigs (µm)',
+      default: 2,
+      min: 0,
+      step: 0.5,
+      advanced: true,
+      help: 'Twigs shorter than this go before a piece’s tips are taken, as in Find Open Ends.',
+    },
+    {
+      id: 'heal',
+      kind: 'number',
+      label: 'Heal fragments (µm)',
+      default: SEAM_TIP_RULE.healUm,
+      min: 0,
+      step: 0.5,
+      advanced: true,
+      help: 'Join a piece’s skeleton fragments whose loose ends are this close before its tips are taken, as in Find Open Ends.',
+    },
+    chunkCacheParam(),
+    caveDatastackParam(
+      'The datastack to search, as `datastack:materialization`. Only the datastack is used: when each orphan is searched is set by `Searched at`.',
+    ),
+    searchedAtParam(),
+  ],
+
+  inferOutputs: () => ({
+    chains: T.table(schemaOf(CHAIN_FIELDS)),
+    links: T.table(schemaOf(LINK_FIELDS)),
+    candidates: T.table(schemaOf(candidateFields(true))),
+  }),
+
+  validate: (ctx) => {
+    const issues: string[] = []
+    for (const chosen of [chosenRanker(ctx.params), chosenAssessor(ctx.params)]) {
+      if (chosen.issue) issues.push(chosen.issue)
+    }
+    const assessed = chosenAssessor(ctx.params)
+    if (!assessed.model && !assessed.issue) issues.push(NEEDS_ASSESSOR)
+    issues.push(...caveDatastackIssues(ctx.inputs.dataset, ctx.params))
+    const cache = chunkCacheIssue(ctx.params)
+    if (cache) issues.push(cache)
+    return issues
+  },
+
+  evaluate: async (ctx) => {
+    const target = caveTargetOfValue(ctx.input('dataset'), ctx.params)
+    if (!target) throw new Error('No datastack. Wire the CAVE Dataset the orphans come from.')
+    const dataset = requireDataset(ctx.input('dataset'))
+    const source = ctx.resolveSource(dataset.sourceId)
+    const neurons = ctx.input('neurons')
+    // An empty table is an answer (nothing to search), not the error `neuronIdsFrom` makes of it.
+    // Each orphan once: a repeat would be walked, and its candidates published, twice.
+    const orphans =
+      isTableValue(neurons) && neurons.length === 0
+        ? []
+        : distinctStrings(
+            neuronIdsFrom(
+              ctx,
+              neurons,
+              Number.POSITIVE_INFINITY,
+              'Each orphan is a search of up to `Pieces searched per orphan` pieces.',
+            ),
+          )
+    const ranked = chosenRanker(ctx.params)
+    if (!ranked.model) throw new Error(ranked.issue)
+    const assessed = chosenAssessor(ctx.params)
+    if (assessed.issue) throw new Error(assessed.issue)
+    if (!assessed.model) {
+      throw new Error(NEEDS_ASSESSOR)
+    }
+    const options: CaveRequestOptions = { deployment: target.deployment, signal: ctx.signal }
+    const where = `${target.deployment}|${target.datastack}`
+    if (ctx.refresh) clearedAt.set(where, Date.now())
+    /**
+     * The card's lifetime, shortened to the last Clear Cache: what `heldFor` and the piece memo
+     * age by, so this run and every later one forget what came before it.
+     */
+    const cleared = clearedAt.get(where)
+    const aging: Pick<EvalContext, 'refresh' | 'maxAgeMs'> = {
+      refresh: false,
+      maxAgeMs:
+        cleared === undefined
+          ? ctx.maxAgeMs
+          : Math.min(ctx.maxAgeMs ?? Infinity, Date.now() - cleared),
+    }
+    const top = assessTopOf(ctx.params)
+    const limits = limitsOf(ctx.params)
+    /** The chains the reader rejected on Review Orphans, by orphan: each walk passes over them. */
+    const rejected = rejectedByOrphan(ctx.input('review'))
+    const download = ctx.params.download === true
+
+    /** Where each orphan stands, in input order: what `Chains` lists. */
+    const states = new Map<string, OrphanState>()
+    /**
+     * `Candidates`, one table per finished orphan, built once. **Published as each orphan
+     * finishes, never between**: `Chains` and `Links` change only then, so a publish per piece
+     * would repaint every card with nothing new, and stack every finished orphan's candidates
+     * each time — a large run's publishes would grow with the square of the run.
+     */
+    const doneCandidates: TableValue[] = []
+    const answer = () => {
+      const list = [...states.values()]
+      return {
+        chains: chainsTable(list),
+        links: linksTable(list),
+        candidates:
+          doneCandidates.length === 0
+            ? candidatesTable([], [], true)
+            : doneCandidates.length === 1
+              ? doneCandidates[0]!
+              : stackTables(doneCandidates),
+      }
+    }
+    if (orphans.length === 0) return answer()
+
+    ctx.progress(0, 'reading the models')
+    const rankerManifest = await readRankerManifest(ranked.model, ctx.signal)
+    const assessorManifest = await readAssessorManifest(assessed.model, ctx.signal)
+    const moments = await momentsOf(ctx, target, orphans, options, 'Neurons')
+    for (const orphan of orphans) {
+      states.set(
+        orphan,
+        moments.has(orphan)
+          ? { orphan, waiting: true }
+          : { orphan, never: 'not a root at any moment' },
+      )
+    }
+    const live = orphans.filter((id) => moments.has(id))
+    if (live.length === 0) return answer()
+    const identityOf = (orphan: string): RunIdentity =>
+      runIdentity(
+        rankerManifest.loaded,
+        assessorManifest.loaded,
+        top,
+        target,
+        moments.get(orphan)!,
+      )
+
+    const plan = rankerManifest.config
+    const ranker = await openTreeRanker(ranked.model, rankerManifest, {
+      signal: ctx.signal,
+      progress: (fraction, note) => ctx.progress(fraction * RANKER_SHARE, note),
+    })
+
+    /** Where the bar is, so a model opened late can say what it is doing without moving it. */
+    let bar = MODEL_SHARE
+    const late = (_fraction: number, note?: string) => ctx.progress(bar, note)
+    // Both GPU models open on first need: a run the memory answers whole needs neither.
+    const assessor = assessorOpener({
+      model: assessed.model,
+      manifest: assessorManifest,
+      download,
+      downloadShare: MODEL_SHARE,
+      signal: ctx.signal,
+      progress: late,
+    })
+    const recipe = recipeOf(ctx.params)
+    let endModel: Promise<OpenEndModel> | undefined
+    /** Why the open-end model would not open: a refusal about the run, as the assessor's is. */
+    let endModelRefused = false
+    const openEndModel = () =>
+      (endModel ??= openOpenEndModel(recipe.model, {
+        download,
+        downloadShare: MODEL_SHARE,
+        signal: ctx.signal,
+        progress: late,
+      }).catch((error: unknown) => {
+        endModelRefused = true
+        throw error
+      }))
+
+    /** Stops the tables read ahead where the run ends by throwing (`NucleusReader.close`). */
+    let closeNuclei = () => {}
+    let failedPieces = 0
+    let outside = 0
+    /** Ends this run searched itself, and the patches the assessor scored for them (the report's). */
+    let measured = 0
+    let patches = 0
+    /** Orphans that were searched at all: the report's divisor. */
+    let walked = 0
+    let timing: TimingReport | undefined
+    let publishedAt = performance.now()
+    try {
+      if (download) void readyAssessorPatches().catch(() => {})
+      ctx.progress(MODEL_SHARE, 'opening the segmentation')
+      const volume = await openSearchVolume(
+        target.datastack,
+        plan.xyNm,
+        moments.get(live[0]!)!,
+        options,
+        { chunkBytes: chunkBytesOf(ctx.params) },
+      )
+      const searcher = endSearcher({
+        volume,
+        plan,
+        ranker,
+        top,
+        options,
+        signal: ctx.signal,
+        assessor: assessor.open,
+        says: (note) => late(0, note),
+      })
+      const nuclei = nucleusReader(ctx, target, options, limits)
+      closeNuclei = nuclei.close
+      const factsOf = await orphanFacts(ctx, volume.graphene, options, live, limits, nuclei)
+      const endsOf = pieceEnds({
+        ctx,
+        aging,
+        source,
+        dataset,
+        target,
+        recipe,
+        model: openEndModel,
+        halfWidthNm: searcher.halfWidthNm,
+        clock: searcher.clock,
+      })
+      const markNuclei = searcher.clock.around('looking up nuclei', nuclei.mark)
+
+      /** The orphan after `done` that will be walked: one already a parent asks the table nothing. */
+      const walkedAfter = (done: number) =>
+        live.slice(done + 1).find((one) => !isParent(factsOf(one), limits.parentChunks))
+      for (const [done, orphan] of live.entries()) {
+        throwIfAborted(ctx.signal)
+        forgetRoots(volume, moments.get(orphan)!)
+        // This orphan's table first (kept the most recent: a read is a use), then the next
+        // one's, read while this one is searched.
+        nuclei.prepare(moments.get(orphan)!)
+        const next = walkedAfter(done)
+        if (next !== undefined) nuclei.prepare(moments.get(next)!)
+        const walk = new ChainWalk<LinkContact>(
+          orphan,
+          factsOf(orphan),
+          limits,
+          rejected.get(orphan),
+        )
+        /** Each piece's tips as searched, for the own-tip rule of the pieces beyond it. */
+        const tipsOf = new Map<string, readonly TipRow[]>()
+        /** The orphan's searched ends, for its `Candidates` rows. */
+        const searched: { end: PublishedEnd; tip: TipRow }[] = []
+        /** Why the orphan's own search failed, where it did: then it has no chains to give. */
+        let orphanFailed: string | undefined
+        let searchedAny = false
+        for (let chain = walk.next(); chain; chain = walk.next()) {
+          searchedAny = true
+          bar = afterShare(MODEL_SHARE, done / live.length)
+          ctx.progress(
+            bar,
+            `orphan ${done + 1} of ${live.length}: ` +
+              (chain.links.length === 0 ? 'its own ends' : `piece ${chain.links.length} out`),
+          )
+          let found: LinkCandidate<LinkContact>[] = []
+          try {
+            const piece = await searchPiece({
+              ctx,
+              aging,
+              chain,
+              identity: identityOf(orphan),
+              tipsOf,
+              ends: await endsOf(chain.path.at(-1)!),
+              volume,
+              searcher,
+              plan,
+            })
+            searched.push(...piece.ends)
+            outside += piece.outside
+            measured += piece.measured
+            patches += piece.patches
+            found = await markNuclei(
+              piece.ends.flatMap(({ end, tip }) => linkCandidates(end, tip)),
+              moments.get(orphan)!,
+            )
+          } catch (error) {
+            throwIfAborted(ctx.signal)
+            // A refusal about the run (no GPU, no download) ends it; one piece's failure does not.
+            if (searcher.unscorable() !== undefined || endModelRefused || nuclei.refused()) {
+              throw error
+            }
+            failedPieces += 1
+            if (chain.links.length === 0) orphanFailed = errorMessage(error)
+            ctx.warn(
+              `Piece ${chain.path.at(-1)} of orphan ${orphan} could not be searched: ` +
+                errorMessage(error),
+            )
+          }
+          walk.offer(chain, found)
+        }
+        // An orphan whose own ends could not be searched has not answered "no candidates".
+        if (searchedAny) walked += 1
+        states.set(
+          orphan,
+          orphanFailed === undefined
+            ? { orphan, result: walk.result() }
+            : { orphan, never: `could not be searched: ${orphanFailed}` },
+        )
+        doneCandidates.push(
+          candidatesTable(
+            searched.map(({ end }, at) => ({ ...end, end: { ...end.end, tip: at } })),
+            searched.map(({ tip }) => tip),
+            true,
+          ),
+        )
+        /*
+         * At most every `PUBLISH_INTERVAL_MS`, and the browser let in each time: a re-run the
+         * memory answers finishes orphans in a tick each. By hand rather than `sliced`, as Find
+         * Merge Candidates' loop is: the walk awaits a search per piece, and `sliced` is for a
+         * synchronous loop of known length.
+         */
+        if (performance.now() - publishedAt >= PUBLISH_INTERVAL_MS) {
+          ctx.publish(answer())
+          publishedAt = performance.now()
+        }
+        await yieldToBrowser()
+      }
+      timing = searcher.clock.report({
+        ends: measured,
+        patches,
+        reads: volume.chunks,
+        // The orphans walked: one already a parent is listed, not searched, and costs nothing.
+        per: { noun: 'orphan', count: walked },
+        // The cache only where something was read through it.
+        levers:
+          measured > 0
+            ? 'raise `Chunk cache`, or lower `Pieces searched per orphan`.'
+            : 'lower `Pieces searched per orphan`.',
+      })
+    } finally {
+      closeNuclei()
+      await assessor.close()
+      await (await endModel?.catch(() => undefined))?.close()
+    }
+    if (outside > 0) ctx.warn(outsideVolume(outside))
+    sayTiming(ctx, 'Find Parent Neurons', timing)
+    if (failedPieces > 0) {
+      ctx.warn(
+        `${plural(failedPieces, 'piece')} could not be searched; the chains go on without them.`,
+      )
+    }
+    return answer()
+  },
+})
+
+/**
+ * The one end a fragment too small to skeletonize is searched from: the vertex nearest the
+ * middle of its bounds, where the whole fragment fits inside one search box (half-width
+ * `halfWidthNm` on every side of that vertex). Undefined for a bigger one, or no vertices: its
+ * ends are the skeleton's, and a skeleton that found none found none.
+ *
+ * `e_tip` is unknown here, so `decideTip` takes the fit's floor for it (`TipRow.eTip`).
+ */
+export function centreEnd(
+  positions: Float32Array,
+  halfWidthNm: number,
+): readonly [number, number, number] | undefined {
+  if (positions.length < 3) return undefined
+  const { min, max } = boundsOf([positions])
+  const mid = [0, 1, 2].map((axis) => (min[axis]! + max[axis]!) / 2)
+  const at = nearestNode(positions, mid, Infinity)
+  if (at < 0) return undefined
+  const end = [0, 1, 2].map((axis) => positions[at * 3 + axis]!) as [number, number, number]
+  const fits = [0, 1, 2].every(
+    (axis) => end[axis]! - min[axis]! <= halfWidthNm && max[axis]! - end[axis]! <= halfWidthNm,
+  )
+  return fits ? end : undefined
+}
+
+/** What `pieceEnds` finds a piece's ends with. */
+interface PieceEndsOptions {
+  readonly ctx: EvalContext
+  /** How old a kept piece may be (`clearedAt`). */
+  readonly aging: Pick<EvalContext, 'maxAgeMs'>
+  readonly source: DataSource
+  readonly dataset: DatasetValue
+  readonly target: CaveTarget
+  readonly recipe: Recipe
+  /** The open-end model, opened on first call. */
+  readonly model: () => Promise<OpenEndModel>
+  /** The search box's half-width, which decides whether a tiny fragment's middle covers it. */
+  readonly halfWidthNm: number
+  /** The run's clock, which the finding of ends is charged to (`runClock.ts`). */
+  readonly clock: RunClock
+}
+
+/**
+ * Pieces' open ends: from the session's memo, or the recipe run on the piece's mesh now — Clean
+ * Meshes' passes (`cleanMeshesPass`), then Find Open Ends' work (`meshOpenEnds`), and a tiny
+ * fragment's one end at its middle (`centreEnd`).
+ *
+ * **Read by root id, at no moment**, as the meshes are: a root id names one set of supervoxels
+ * for ever, so its mesh — and its ends — never change. That is why the moment an orphan is
+ * searched at is not in the key, while where the mesh comes from is: one root id can be met in
+ * two datastacks.
+ *
+ * A piece that fails is tried once per run: every chain through it would otherwise fetch and
+ * clean its mesh again. A failure is not kept past the run.
+ */
+function pieceEnds(o: PieceEndsOptions): (piece: string) => Promise<readonly EndFound[]> {
+  const { ctx } = o
+  const where = hashValue({
+    deployment: o.target.deployment,
+    datastack: o.target.datastack,
+    source: o.dataset.sourceId,
+    recipe: o.recipe,
+    halfWidthNm: o.halfWidthNm,
+  })
+  const failed = new Map<string, unknown>()
+  const { clock } = o
+  const fetchMeshes = clock.around('fetching meshes', fetchMeshesFor)
+  const clean = clock.around('cleaning meshes', cleanMeshesPass)
+  const openModel = clock.around('opening the open-end model', o.model)
+  const findEnds = clock.around('finding open ends', meshOpenEnds)
+  /** A piece's ends, and whether its mesh arrived whole — only then are they kept. */
+  const find = async (piece: string): Promise<{ ends: EndFound[]; whole: boolean }> => {
+    let meshes: MeshesValue = await fetchMeshes(o.source, {
+      ...datasetRequest(o.dataset),
+      neuronIds: [piece],
+      onWarn: ctx.warn,
+      onFetched: ctx.reportFetched,
+      ...(ctx.refresh ? { refresh: true } : {}),
+      signal: ctx.signal,
+    })
+    const fetched = meshes.items[0]
+    /*
+     * A mesh missing fragments, or none at all, is not an answer to keep: a transient failure
+     * would be the piece's ends for the session, with the warning said only the first time.
+     */
+    const whole = fetched !== undefined && (meshes.detail?.fragments?.missing ?? 0) === 0
+    if (!fetched?.indices.length) return { ends: [], whole: false }
+    for (const params of o.recipe.passes) {
+      // No internals-size guard rail: its remedy names Clean Meshes' controls, which this node
+      // does not have, and a piece below the parent size is small by construction.
+      meshes = (await clean(meshes, params, { signal: ctx.signal })).meshes
+    }
+    const item = meshes.items[0]
+    // A clean-up can empty a small or inside-out mesh; then its middle is all there is to go on.
+    if (item?.indices.length) {
+      const model = await openModel()
+      const { ends } = await findEnds({
+        meshes,
+        rule: o.recipe.rule,
+        kinks: false,
+        firstUid: 0,
+        session: model.session,
+        config: model.config,
+        reduceUm: model.reduceUm,
+        signal: ctx.signal,
+      })
+      if (ends.length > 0) {
+        return {
+          whole,
+          ends: ends.map((end) => ({
+            endUid: end.endUid,
+            nm: [end.x, end.y, end.z],
+            eTip: end.eTip ?? undefined,
+          })),
+        }
+      }
+    }
+    // Too small to skeletonize: one end at its middle, where the box covers it all. From the
+    // mesh as fetched: decimation can consume a fragment this small entirely.
+    const at = centreEnd(fetched.positions, o.halfWidthNm)
+    return { whole, ends: at ? [{ endUid: 0, nm: at, eTip: undefined, centre: true }] : [] }
+  }
+  return async (piece) => {
+    const key = `${where}|${piece}`
+    if (failed.has(key)) throw failed.get(key)
+    const kept = endsMemo.get(key)
+    if (kept && !pastLifetime(o.aging, kept.at)) {
+      // The age of a piece's ends counts towards the card's, as a remembered end's does.
+      ctx.reportFetched(kept.at)
+      return kept.ends
+    }
+    try {
+      const { ends, whole } = await find(piece)
+      if (whole) endsMemo.set(key, { ends, at: Date.now() })
+      return ends
+    } catch (error) {
+      throwIfAborted(ctx.signal)
+      failed.set(key, error)
+      throw error
+    }
+  }
+}
+
+/** What `searchPiece` is given. */
+interface PieceSearchRequest {
+  readonly ctx: EvalContext
+  /** How old a remembered end may be (`clearedAt`). */
+  readonly aging: Pick<EvalContext, 'refresh' | 'maxAgeMs'>
+  /** The partial chain whose last piece is searched. */
+  readonly chain: PartialChain<LinkContact>
+  readonly identity: RunIdentity
+  /** Each piece's tips as searched so far in this orphan; the piece's own are added. */
+  readonly tipsOf: Map<string, readonly TipRow[]>
+  readonly ends: readonly EndFound[]
+  readonly volume: SearchVolume
+  readonly searcher: EndSearcher
+  readonly plan: RankerConfig
+}
+
+/**
+ * One piece's ends searched, with the chain's path read as one object — Find Merge Candidates'
+ * keys, memory and searcher, as it searches an accepted piece. The end the piece joins the chain
+ * by is not searched: its contact is where the piece was found.
+ */
+async function searchPiece(request: PieceSearchRequest): Promise<{
+  ends: { end: PublishedEnd; tip: TipRow }[]
+  outside: number
+  /** Ends searched now rather than remembered, and the patches scored for them. */
+  measured: number
+  patches: number
+}> {
+  const { ctx, chain, tipsOf, volume, searcher } = request
+  const orphan = chain.orphan
+  const id = chain.path.at(-1)!
+  const extending = chain.links.length > 0
+  const mine: TipRow[] = request.ends.map((end) => ({
+    neuronId: id,
+    endUid: end.endUid,
+    nm: end.nm,
+    eTip: end.eTip,
+    row: end.endUid,
+    ...(extending ? { seed: orphan } : {}),
+  }))
+  tipsOf.set(id, mine)
+  // The orphan's own ends keyed as a neuron's (no path), exactly as Find Merge Candidates keys
+  // one, so an end either node searched answers for both; a piece's as an accepted piece's.
+  const { competing, keys } = extending
+    ? pieceKeys(request.identity, { id, path: chain.path }, mine, tipsOf)
+    : neuronKeys(request.identity, id, mine)
+  const alias = extending ? aliasOf({ seed: orphan, path: chain.path }) : undefined
+  /*
+   * The end the piece joins the chain by is not searched — unless it is a tiny fragment's one
+   * end at its middle, which is near every contact and is the only way on from the piece.
+   */
+  const joining = chain.links.at(-1)?.refs[0]?.contactNm ?? undefined
+  const centreOnly = request.ends.length === 1 && request.ends[0]!.centre === true
+  const junction = centreOnly ? undefined : junctionOf(mine, joining, request.plan.ownUm)
+  const at: number[] = []
+  let outside = 0
+  mine.forEach((tip, i) => {
+    if (i === junction) return
+    if (boxFits(volume, tip, searcher.halfWidthNm)) at.push(i)
+    else outside += 1
+  })
+  const toSearch = searcher.ends(mine, at, alias, ctx.signal)
+  const root = { keys, held: heldFor(request.aging, keys), competing, alias }
+  const ends: { end: PublishedEnd; tip: TipRow }[] = []
+  let measured = 0
+  let patches = 0
+  for await (const got of searcher.recall(toSearch, root, ctx.signal)) {
+    ctx.reportFetched(got.at)
+    const tip = competing[got.end.end.tip]!
+    ends.push({ end: got.end, tip })
+    if (!got.fresh) continue
+    measured += 1
+    // `''` is a candidate really scored, as Find Merge Candidates counts them.
+    for (const why of got.end.scores?.filled ?? []) if (why === '') patches += 1
+  }
+  return { ends, outside, measured, patches }
+}
+
+/** The parent rule's nucleus lookup, made once per run (`nucleusReader`). */
+export interface NucleusReader {
+  /** Which of these pieces hold a nucleus, asking only of those worth asking about. */
+  holding(
+    pieces: readonly { id: string; l2Chunks: number | null | undefined }[],
+  ): Promise<ReadonlySet<string>>
+  /**
+   * Start reading the whole table at `at`, an orphan's moment, so it is in hand by the time that
+   * orphan's candidates are asked about (`nucleusTableAt`). Nothing to await.
+   */
+  prepare(at: number): void
+  /** Stop the tables `prepare` started: the run is over, however it ended. */
+  close(): void
+  /**
+   * The candidates, with `nucleus` set on those worth asking about: true or false as the table
+   * stood at `at`, the moment the search read them (`nucleiHeldAt`).
+   */
+  mark(found: LinkCandidate<LinkContact>[], at: number): Promise<LinkCandidate<LinkContact>[]>
+  /**
+   * Whether the table could not be read: a refusal about the run (a mistyped table, a server
+   * error), since every piece after would fail the same way, its search thrown away.
+   */
+  refused(): boolean
+}
+
+/**
+ * Which roots hold a nucleus in `Nucleus table`, asked only of pieces of at least `Nucleus
+ * lookup from (chunks)` and below the parent size (a bigger one is a parent already), and each
+ * root once per run: the pieces of one orphan list the same neighbours again and again.
+ */
+export function nucleusReader(
+  ctx: EvalContext,
+  target: CaveTarget,
+  options: CaveRequestOptions,
+  limits: ChainLimits,
+): NucleusReader {
+  const table = String(ctx.params.nucleusTable).trim()
+  const min = Number(ctx.params.nucleusMinChunks)
+  const known = new Map<string, boolean>()
+  let refused = false
+  const worthOf = (pieces: readonly { id: string; l2Chunks: number | null | undefined }[]) =>
+    pieces
+      .filter(
+        (one) =>
+          table !== '' &&
+          typeof one.l2Chunks === 'number' &&
+          one.l2Chunks >= min &&
+          one.l2Chunks < limits.parentChunks,
+      )
+      .map((one) => one.id)
+  const holding: NucleusReader['holding'] = async (pieces) => {
+    const worth = worthOf(pieces)
+    const ask = [...new Set(worth)].filter((root) => !known.has(root))
+    if (ask.length > 0) {
+      // A root replaced since is read as it last stood, which is what the search read too.
+      const somata = await readNuclei(target, table, ask, options).then(
+        (read) => read.somata,
+        (error: unknown) => {
+          refused = true
+          throw error
+        },
+      )
+      for (const root of ask) known.set(root, somata.has(root))
+    }
+    return new Set(worth.filter((root) => known.get(root) === true))
+  }
+  /** Candidates' answers, by moment and root (`mark`). */
+  const markedAt = new Map<string, boolean>()
+  /** `Nucleus table`'s server, looked up once a run; a failed lookup is not kept. */
+  let server: Promise<string> | undefined
+  const serverOf = () =>
+    (server ??= caveServerFor(target.datastack, options).catch((error: unknown) => {
+      server = undefined
+      throw error
+    }))
+  /** What the tables read ahead wait on: the run's Cancel, or the run ending (`close`). */
+  const ahead = new AbortController()
+  const stopAhead = () => ahead.abort()
+  options.signal?.addEventListener('abort', stopAhead, { once: true })
+  return {
+    holding,
+    prepare: (at) => {
+      if (table === '') return
+      void serverOf()
+        .then((on) =>
+          nucleusTableAt(on, target.datastack, table, at, { ...options, signal: ahead.signal }),
+        )
+        .catch(() => {})
+    },
+    close: () => {
+      options.signal?.removeEventListener('abort', stopAhead)
+      ahead.abort()
+    },
+    refused: () => refused,
+    mark: async (found, at) => {
+      // By moment too: orphans at different moments may see a nucleus row come or go between them.
+      const keyOf = (root: string) => `${at}|${root}`
+      const ask = [...new Set(worthOf(found))].filter((root) => !markedAt.has(keyOf(root)))
+      if (ask.length > 0) {
+        try {
+          const held = await nucleiHeldAt(
+            await serverOf(),
+            target.datastack,
+            table,
+            ask,
+            at,
+            options,
+          )
+          for (const root of ask) markedAt.set(keyOf(root), held.has(root))
+        } catch (error) {
+          refused = true
+          throw await nucleusReadFailure(error, table, target, options)
+        }
+      }
+      // True or false where the table was asked; left out where it was not.
+      return found.map((one) => {
+        const nucleus = markedAt.get(keyOf(one.id))
+        return nucleus === undefined ? one : { ...one, nucleus, ref: { ...one.ref, nucleus } }
+      })
+    },
+  }
+}
+
+/**
+ * The orphans' facts for the parent rule: each one's size, and a nucleus where the table is set.
+ * An orphan that is already a parent is listed, not searched (`ChainWalk`), and said here.
+ */
+async function orphanFacts(
+  ctx: EvalContext,
+  graphene: GrapheneSource,
+  options: CaveRequestOptions,
+  orphans: readonly string[],
+  limits: ChainLimits,
+  nuclei: NucleusReader,
+): Promise<(orphan: string) => ParentFacts> {
+  const sizes = await l2ChunkCounts(graphene, orphans, options)
+  const held = await nuclei.holding(orphans.map((id) => ({ id, l2Chunks: sizes.get(id) })))
+  const factsOf = (orphan: string): ParentFacts => ({
+    l2Chunks: sizes.get(orphan),
+    nucleus: held.has(orphan),
+  })
+  const already = orphans.filter((id) => isParent(factsOf(id), limits.parentChunks)).length
+  if (already > 0) {
+    ctx.warn(
+      `${plural(already, 'orphan')} already ${already === 1 ? 'counts' : 'count'} as a parent ` +
+        `(a nucleus, or at least ${limits.parentChunks} chunks), so ` +
+        `${already === 1 ? 'it was' : 'they were'} not searched.`,
+    )
+  }
+  return factsOf
+}

@@ -729,6 +729,27 @@ describe('a reference to a node that answers from its params', () => {
     expect(handed[0]).toBeUndefined()
   })
 
+  it('keys a reader the same whether the card is wired with nothing to say or not wired', async () => {
+    ran = []
+    const sched = scheduler()
+    // The follower alone, its reference unwired, run once.
+    let alone = emptyGraph('alone')
+    alone = addNode(alone, node('fw', 'test.ref.follower'))
+    alone = addNode(alone, node('cd', 'test.ref.card', { picked: '' }))
+    alone = addEdge(alone, {
+      source: 'fw',
+      sourceHandle: 'out',
+      target: 'cd',
+      targetHandle: 'in',
+    })
+    await sched.run(alone, { mode: 'full' })
+    // Wiring the card back, while it has nothing to say, must not re-run the expensive reader.
+    ran = []
+    await sched.run(loop({ picked: '' }), { mode: 'full' })
+    expect(ran).not.toContain('follower')
+    expect(sched.info('fw').state).toBe('ok')
+  })
+
   it('reads a hook that throws as nothing, rather than losing every key in the graph', async () => {
     ran = []
     handed.length = 0

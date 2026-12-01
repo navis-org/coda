@@ -52,6 +52,9 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   // ends, merge candidates and the review card, wired (`seam/workflows.ts`). CAVE for its Dataset
   // card, whose pack a reader may have switched off.
   { id: 'seam-aedes', packs: ['seam', 'cave'], workflow: true },
+  // Joining orphan fragments of the Aedes brain to their neurons: Find Parent Neurons and Review
+  // Orphans, wired (`seam/workflows.ts`, `docs/seam-deorphan-plan.md`). CAVE as above.
+  { id: 'seam-orphans', packs: ['seam', 'cave'], workflow: true },
 ]
 
 export function shortcut(id: string): ShortcutDefinition | undefined {

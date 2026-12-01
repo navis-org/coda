@@ -40,6 +40,7 @@
  * skips it and keeps it, as `appendEntry` keeps any entry it cannot read.
  */
 
+import type { ParamDef } from '../../core/node'
 import { ID_COLUMN_NAME } from '../../core/ids'
 import { column, tableSchema } from '../../core/types'
 import type { TableSchema } from '../../core/types'
@@ -96,7 +97,11 @@ export interface EntryBase {
   /** The neuron as the queue names it — the record is read per reviewed neuron. */
   readonly reviewedRoot: string
   readonly candidateRoot: string
-  /** The tip whose contact the merge was made at. */
+  /**
+   * The tip whose contact the merge was made at. **Review Orphans' merges are the exception**: a
+   * chain turned around, its end is the candidate's (`candidateRoot`'s), as Find Parent Neurons'
+   * `Links` number it, not `parentRoot`'s (`orphanSubmit.ts`).
+   */
   readonly endUid: number
   /**
    * The accepted piece that tip is on, where it is not the neuron itself: the merge was of a
@@ -918,4 +923,20 @@ export function mergesTable(record: MergeRecord): TableValue {
     at: full((e) => e.at),
     message: full((e) => e.message ?? null),
   })
+}
+
+/**
+ * The `merges` param every card with a Submit declares — **the param the session writes the
+ * record to**, by this id. `unrecorded` is the guarantee: undo cannot erase a merge the server
+ * still holds. One definition, so a card cannot declare it without that.
+ */
+export const MERGE_RECORD_PARAM: ParamDef = {
+  id: 'merges',
+  advanced: true,
+  kind: 'string',
+  label: 'Merge record',
+  default: '',
+  internal: true,
+  unrecorded: true,
+  help: 'Every merge Submit has made or tried from this card, saved with the workflow. Written only by Submit, and not an undo step: undoing cannot erase a merge the server still holds.',
 }

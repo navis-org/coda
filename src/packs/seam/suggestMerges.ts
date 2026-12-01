@@ -83,7 +83,8 @@
  * 7 — made by `seam:proofreadMerges`'s Submit, which this module does not import (`importGraph.test.ts`).
  */
 
-import type { EvalContext, ParamValues } from '../../core/node'
+import type { EvalContext } from '../../core/node'
+import { sayTiming } from './runClock'
 import { packNode } from '../../core/registry'
 import { T } from '../../core/types'
 import { errorMessage } from '../../core/errors'
@@ -91,52 +92,36 @@ import { LruMap } from '../../core/lruMap'
 import type { TableValue } from '../../core/values'
 import { isTableValue } from '../../core/values'
 import { agree, plural } from '../../style/format'
-import type { CaveTarget } from '../../nodes/lib/caveParams'
 import {
   CAVE_DATASET_INPUT,
   caveDatastackIssues,
   caveDatastackParam,
   caveTargetOfValue,
 } from '../../nodes/lib/caveParams'
-import { NM_PER_UM } from '../../data/units'
-import type { CandidatePoolRequest, PoolSizesRequest } from '../../pyodide/cutoutSummary'
-import { runCandidatePool, runPoolSizes } from '../../pyodide/cutoutSummary'
-import { grapheneFor, instantOf, l2ChunkCounts, rootLives } from '../../data/cave/rootIds'
-import { distinctStrings } from '../../core/collections'
-import { namedFew } from '../../core/prose'
 import {
-  noLongerCurrent,
-  momentsFrom,
-  notRoots,
-  readSearchedAt,
-  writeSearchedAt,
-} from './rootMoment'
+  chosenAssessor,
+  chosenRanker,
+  chunkCacheIssue,
+  chunkCacheParam,
+  assessTopOf,
+  assessTopParam,
+  chunkBytesOf,
+  momentsOf,
+  outsideVolume,
+  rankerParam,
+  runIdentity,
+  searchedAtParam,
+} from './searchShared'
 
-import { readyAssessorPatches, useAssessorBox } from '../../pyodide/assessorPatches'
+import { readyAssessorPatches } from '../../pyodide/assessorPatches'
 import type { TreeRanker } from './treeRanker'
 
-import { assessEnd, startPatchBox } from './assessEnds'
-import type { AssessSteps } from './assessEnds'
-import { ASSESSOR_RUNTIME, parseAssessorConfig } from './assessorModel'
-import type { AssessorConfig } from './assessorModel'
-import { scoreCandidates } from './assessorRun'
-import type { AffinityModel } from './models'
-import {
-  CURRENT_ASSESSOR,
-  MERGE_ASSESSOR_MODELS,
-  MERGE_ASSESSOR_TASK,
-  MERGE_RANKER_MODELS,
-  NO_ASSESSOR,
-  mergeAssessorModel,
-  mergeRankerModel,
-} from './models'
-import { DOWNLOAD_PARAM, loadSeamManifest, openSeamModel } from './openWindowModel'
-import type { OpenedSeamModel } from './openWindowModel'
-import { patchBoxFor, patchScaleFrom, widestPatchReach } from './patchBox'
+import { CURRENT_ASSESSOR, MERGE_ASSESSOR_MODELS, NO_ASSESSOR } from './models'
+import { DOWNLOAD_PARAM } from './openWindowModel'
 import { afterShare } from './progress'
 import type { RunIdentity } from './endMemory'
 import type { RecalledEnd, Remembered } from './endMemory'
-import { endKey, forgetStale, heldEnds, neuronKey, recalled, sessionEnds } from './endMemory'
+import { heldFor, neuronKeys, pastLifetime, pieceKeys } from './endMemory'
 import { PUBLISH_INTERVAL_MS } from '../../data/geometryCache'
 import { throwIfAborted, yieldToBrowser } from '../../core/slice'
 import type { Piece } from './pieces'
@@ -155,87 +140,29 @@ import {
 } from './pieces'
 import { openTreeRanker, readRankerManifest } from './rankerConfig'
 import type { RankerConfig } from './rankerConfig'
-import { contactsOf, publishedEnd, reportOnRun } from './scoreEnds'
-import type { EndToSearch, SearchedEnd } from './searchRun'
-import { oneAhead, searchEnds } from './searchRun'
+import { reportOnRun } from './scoreEnds'
+import { assessorOpener, endSearcher, readAssessorManifest } from './endSearch'
+import type { OpenAssessor } from './endSearch'
 import type { PublishedEnd, TipRow } from './searchTips'
 import {
   candidateFields,
   candidatesTable,
-  modelVersion,
   runSource,
   searchCell,
-  searchOnly,
-  tipPositions,
   tipsByNeuron,
   tipsFromTable,
   tipsSchema,
   tipsWithFirsts,
 } from './searchTips'
 import { schemaOf } from './suggestionTables'
-import { boxFits, endToSearch, openSearchVolume, unlistedMaterialization } from './searchVolume'
+import { boxFits, openSearchVolume } from './searchVolume'
 import { openEndsNode } from './openEnds'
-import { forgetRoots, labelledBox } from './rootedBox'
+import { forgetRoots } from './rootedBox'
 import type { SearchVolume } from './searchVolume'
-import { runClock } from './runClock'
-import type { RunClock } from './runClock'
-import type { GraphRunner, RunRequest } from '../../ml/session'
-import type { Triple, VolumeScale } from '../../data/precomputed/volume'
 import type { CaveRequestOptions } from '../../data/cave/client'
-import { formatBytes } from '../../core/limits'
-import { DEFAULT_CHUNK_BUDGET } from '../../data/precomputed/chunkCache'
-
-/**
- * How far behind this browser's clock a new neuron's moment is taken. A browser clock ahead of
- * the chunkedgraph's would otherwise name a moment a current root has not reached, and the run
- * would be capped at the server's now while the record said otherwise. A clock kept by NTP is
- * well within a second of a server's; five is a margin, not a measurement.
- */
-const FILL_BEHIND_MS = 5_000
 
 /** How much of the progress bar the ranker gets before the search starts. It is 1.3 MB. */
 const MODEL_SHARE = 0.02
-
-/**
- * The `Chunk cache` param's default, in the megabytes a reader sets it in.
- *
- * Derived from `DEFAULT_CHUNK_BUDGET` rather than typed out beside it: the measurement and the
- * reasoning behind the number live in `chunkCache.ts`, and a second literal here is how a
- * default comes to disagree with the documentation of itself.
- */
-const DEFAULT_CHUNK_MB = DEFAULT_CHUNK_BUDGET / (1024 * 1024)
-
-/**
- * How many ends are searched at once (`SearchOptions.depth`), ahead of the one being scored.
- *
- * The search was the run's pace — box, pool and counts in a row, ~3.1 s an end against ~1.8 s
- * of scoring, the GPU idle ~1.5 s an end (`pnpm probe:suggest-merges`, 2026-11-19). Replaying
- * that run's own step times through a search this deep put an end at ~2.0 s at 3 and ~1.9 at
- * 4, against a floor of 1.79 for scoring alone, so 3 holds one box less for a tenth of a
- * second. It rests on the chunkedgraph keeping up, which was measured: three or four ends'
- * lookups and counts at once took 0.4-0.7 s of its time an end against 1.0-1.7 one at a time,
- * inside the tab's budget at that server (`rootIds.ts`' `CHUNKEDGRAPH_BUDGET`).
- *
- * That was before the network got quicker. At ~13 ms a patch Chrome's GPU waited on the search
- * again, and 60 ends run live took 91 s at 3 and 69 s at 4, twice each, with no more at 5 or 6;
- * Firefox, at ~18 ms a patch, took 92-105 s at every depth (2026-11-21). The answer was the
- * same at all of them.
- *
- * The cost is memory: each end under way holds its box (~19 MB) until it is measured.
- */
-const SEARCH_DEPTH = 4
-
-/**
- * Where `Chunk cache` stops being an ordinary number and starts being a decision about a
- * machine, in the megabytes the param is set in.
- *
- * Twice the default, and the threshold is a round number rather than a measured one on purpose:
- * what it guards is how much memory *this* computer has free, which nothing here can read. The
- * measurement that does exist says the other side — a neuron's whole working set was 2.8 GB, and
- * a cache that holds it reads a tenth of what no cache does — so the warning is written to be
- * acted on in either direction.
- */
-const BIG_CHUNK_CACHE_MB = 1024
 
 /**
  * And the assessor's share, where one is picked. It is 133 MB.
@@ -249,52 +176,6 @@ const BIG_CHUNK_CACHE_MB = 1024
  * it is the download.
  */
 const ASSESSOR_SHARE = 0.1
-
-/**
- * Which assessor a run is to use, from the param — the **one** derivation of it.
- *
- * `undefined` for none, and a sentence for an id this build does not carry; a saved graph keeps
- * a param it no longer has a row for (`core/persistence`), so falling back to the first row
- * would score with a different checkpoint under a different set of fits and say nothing. The
- * three readers — `inferOutputs`, `validate` and `evaluate` — ask this rather than each
- * re-deriving it, which is also where the arm B row will arrive.
- *
- * It reads `params.assessor` **plainly**, with no `?? NO_ASSESSOR`: `withDefaults` has already
- * put the declared default in, and invariant 4 names that exact spelling as the one that drifts
- * from the declaration it is copying.
- */
-function chosenAssessor(params: ParamValues): { model?: AffinityModel; issue?: string } {
-  const id = String(params.assessor)
-  if (id === NO_ASSESSOR) return {}
-  const model = mergeAssessorModel(id)
-  return model ? { model } : { issue: unknownModel('an assessor', id, 'Assessor') }
-}
-
-/**
- * The same question about the forest, and it has the same readers.
- *
- * It was written out twice before this — once in `validate`, once in `evaluate` — and the two
- * sentences had already drifted: only one of them said which control to fix. That is exactly
- * the drift `chosenAssessor` above exists to prevent, so the node's other model param gets it
- * too rather than the helper being applied to one of the two.
- */
-function chosenRanker(params: ParamValues): { model?: AffinityModel; issue?: string } {
-  const id = String(params.model)
-  const model = mergeRankerModel(id)
-  return model ? { model } : { issue: unknownModel('a ranker', id, 'Ranker') }
-}
-
-/**
- * One sentence for "a saved graph names a model this build no longer carries".
- *
- * An ordinary thing rather than an error — a graph keeps the param it was saved with
- * (`core/persistence`) — and the only useful answer names **which** model and **which** control.
- * The alternative a node could take is to fall back to the first row of its list and rank, or
- * score, with a different pipeline under the same heading.
- */
-function unknownModel(what: string, id: string, param: string): string {
-  return `This build does not have ${what} called \`${id}\`. Pick one in \`${param}\`.`
-}
 
 export const suggestMergesNode = packNode({
   type: 'seam:findMergeCandidates',
@@ -344,14 +225,7 @@ export const suggestMergesNode = packNode({
     { id: 'candidates', label: 'Candidates', type: T.table() },
   ],
   params: [
-    {
-      id: 'model',
-      kind: 'enum',
-      label: 'Ranker',
-      default: MERGE_RANKER_MODELS[0]!.id,
-      options: MERGE_RANKER_MODELS.map((model) => ({ value: model.id, label: model.label })),
-      help: 'The forest that ranks each end’s candidates. It comes with the box size, pool radius and cutoff it was fitted with, so changing the ranker changes those too.',
-    },
+    rankerParam(),
     {
       id: 'assessor',
       kind: 'enum',
@@ -381,66 +255,12 @@ export const suggestMergesNode = packNode({
       visibleIf: (params) => params.assessor !== NO_ASSESSOR,
       help: 'The assessor is a 133 MB download, kept in this browser after the first time. Tick this to allow it.',
     },
-    {
-      id: 'assessTop',
-      kind: 'number',
-      label: 'Assess top',
-      default: 0,
-      min: 0,
-      step: 5,
-      absentMeans: 0,
-      visibleIf: (params) => params.assessor !== NO_ASSESSOR,
-      help: 'How many of each end’s top-ranked candidates to assess. 0 assesses all of them, as SEAM does. A cap rarely saves much time and it changes some answers: on SEAM’s 2,708 tips, a cap of 25 changes the verdict on 5 and a cap of 10 on 21. To make a run shorter, filter the ends above this node instead.',
-    },
-    {
-      id: 'chunkCacheMb',
-      kind: 'int',
-      label: 'Chunk cache (MB)',
-      default: DEFAULT_CHUNK_MB,
-      min: 0,
-      step: 128,
-      advanced: true,
-      absentMeans: DEFAULT_CHUNK_MB,
-      /*
-       * **Presentational, and that is not a slip.** Invariant 4's rule is that a param is
-       * presentational only where it cannot change what `evaluate` returns, and this one cannot:
-       * the same chunks are read either way, and a cache decides whether they arrive over the
-       * wire or out of a map. Keyed, every change to it would invalidate a run that would come
-       * back byte-for-byte identical, which on a node of this cost is the expensive kind of
-       * wrong.
-       */
-      presentational: true,
-      help: 'Memory for segmentation this run has already fetched. Neighbouring ends share most of their chunks, so a bigger cache means less downloading: on one neuron, an end read 72 MB with no cache, 13 MB at the default and 7 MB at 1.5 GB. Running out of memory ends the run, so leave room to spare. 0 turns the cache off. It never changes the results.',
-    },
+    assessTopParam((params) => params.assessor !== NO_ASSESSOR),
+    chunkCacheParam(),
     caveDatastackParam(
       'The datastack to search, as `datastack:materialization`. Only the datastack is used: when each neuron is searched is set by `Searched at`, not by the materialization.',
     ),
-    {
-      id: 'at',
-      kind: 'string',
-      label: 'Searched at',
-      placeholder: 'kept by the node as it runs',
-      default: '',
-      absentMeans: '',
-      /*
-       * **A record the run keeps, not a setting** (`ParamBase.runRecord`): the moment each
-       * neuron was first searched at, as `root=moment` entries (`readSearchedAt`). The search
-       * reads the live segmentation and the review card below saves verdicts naming what it
-       * found; searched again at a new "now" after a reload, those could name nothing. A neuron
-       * is only known once the run is under way, so the run writes the record (`ctx.record`),
-       * and it is out of the key so that writing it re-runs nothing — the same key means the
-       * same neurons, and an entry is what the run that wrote it used. Internal, so the card does
-       * not offer it for editing; unrecorded, so undo does not take it back
-       * (`docs/seam-live-plan.md`); advanced, so it is drawn in the inspector only — a list of
-       * eighteen-digit roots and timestamps has no place on the card (user, 2026-11-26).
-       */
-      runRecord: true,
-      advanced: true,
-      presentational: true,
-      unrecorded: true,
-      internal: true,
-      help: 'When each neuron was searched, as `root=moment` entries (UTC). The node fills this in: the first run searches a neuron at the present, and later runs use the same moment, so you get the same suggestions after a reload. The card’s ⟳ clears it, and the next run searches at the present.',
-    },
+    searchedAtParam(),
   ],
 
   /*
@@ -466,23 +286,8 @@ export const suggestMergesNode = packNode({
       if (chosen.issue) issues.push(chosen.issue)
     }
     issues.push(...caveDatastackIssues(ctx.inputs.dataset, ctx.params))
-    /*
-     * **A guard rail warns; it does not refuse** (`docs/limits.md`), and it says its number in
-     * the units of the thing it protects. A chunk cache is held outside the JavaScript heap,
-     * where neither `CRASH_FLOOR_BYTES` nor the browser itself refuses it, so the first sign of
-     * a budget past what the machine has is the tab going down and taking several hundred ends
-     * of work with it. Which number is too large is a fact about a machine this node cannot
-     * read, so the sentence says what it costs rather than naming a ceiling.
-     */
-    if (Number(ctx.params.chunkCacheMb) > BIG_CHUNK_CACHE_MB) {
-      issues.push(
-        `\`Chunk cache\` is ${formatBytes(Number(ctx.params.chunkCacheMb) * 1024 * 1024)}, ` +
-          'held for the whole run and outside the memory the browser will refuse. It is worth ' +
-          'it on a machine with the room to spare — a cache the size of a neuron’s working ' +
-          'set makes the search read about a tenth of what it otherwise would — but a tab that ' +
-          'runs out of memory loses the run rather than slowing it.',
-      )
-    }
+    const cache = chunkCacheIssue(ctx.params)
+    if (cache) issues.push(cache)
     return issues
   },
 
@@ -518,7 +323,7 @@ export const suggestMergesNode = packNode({
           `${agree(parsed.dropped, 'is', 'are')} passed through unsearched.`,
       )
     }
-    const top = assessing ? Math.max(0, Math.floor(Number(ctx.params.assessTop) || 0)) : 0
+    const top = assessing ? assessTopOf(ctx.params) : 0
 
     /*
      * Through `tipsWithFirsts` rather than handing back `table`, so the empty answer is the shape
@@ -545,13 +350,7 @@ export const suggestMergesNode = packNode({
     ctx.progress(0, 'reading the models')
     const rankerManifest = await readRankerManifest(model, ctx.signal)
     const assessorManifest =
-      assessorModel &&
-      (await loadSeamManifest({
-        model: assessorModel,
-        task: MERGE_ASSESSOR_TASK,
-        parse: parseAssessorConfig,
-        signal: ctx.signal,
-      }))
+      assessorModel && (await readAssessorManifest(assessorModel, ctx.signal))
 
     /*
      * **When each neuron is read** — its own moment, not the Dataset's materialization
@@ -559,7 +358,13 @@ export const suggestMergesNode = packNode({
      * is in every end's key. A neuron the chunkedgraph never made is passed through unsearched,
      * as a row with no position is.
      */
-    const moments = await momentsOf(ctx, target, parsed.rows, options)
+    const moments = await momentsOf(
+      ctx,
+      target,
+      parsed.rows.map((tip) => tip.neuronId),
+      options,
+      'Tips',
+    )
     const rows = parsed.rows.filter((tip) => moments.has(tip.neuronId))
     if (rows.length === 0) return nothing()
     /*
@@ -568,14 +373,14 @@ export const suggestMergesNode = packNode({
      * neuron. Built before anything is opened, because it also decides whether the assessor is
      * opened up front: an end already answered needs none.
      */
-    const identityOf = (neuron: string): RunIdentity => ({
-      ranker: modelVersion(rankerManifest.loaded),
-      assessor: assessorManifest ? modelVersion(assessorManifest.loaded) : NO_ASSESSOR,
-      top,
-      deployment: target.deployment,
-      datastack: target.datastack,
-      moment: moments.get(neuron)!,
-    })
+    const identityOf = (neuron: string): RunIdentity =>
+      runIdentity(
+        rankerManifest.loaded,
+        assessorManifest?.loaded,
+        top,
+        target,
+        moments.get(neuron)!,
+      )
     const neurons = neuronsOf(rows, identityOf)
     const keys = neurons.flatMap((neuron) => neuron.keys)
     const held = heldFor(ctx, keys)
@@ -651,33 +456,23 @@ export const suggestMergesNode = packNode({
      * **The session is open from the first call**, so everything that can throw is inside the
      * `finally` below. A session left open holds a worker and a GPU device.
      */
-    let session: OpenedSeamModel<AssessorConfig> | undefined
     let upFront = true
-    const openAssessor =
+    const assessor =
       assessorModel &&
-      (async (says?: (note?: string) => void) =>
-        (session ??= await openSeamModel({
-          model: assessorModel,
-          task: MERGE_ASSESSOR_TASK,
-          parse: parseAssessorConfig,
-          ...(assessorManifest ? { manifest: assessorManifest } : {}),
-          download: ctx.params.download === true,
-          downloadShare: ASSESSOR_SHARE,
-          signal: ctx.signal,
-          // Opened later, the bar is already past where a download would put it: the caller
-          // says what is happening and leaves the bar where it is.
-          progress: (fraction, note) => {
-            if (upFront) ctx.progress(MODEL_SHARE + fraction, note)
-            else says?.(note)
-          },
-          /*
-           * **Coda's own WGSL, not ONNX Runtime.** `ASSESSOR_RUNTIME` hands back the same
-           * `ModelSession`, so nothing below this line knows the difference — but it is 27 ms
-           * a patch against 136, because ORT's WebGPU backend runs 3D `Conv` through a
-           * per-element shader (`docs/seam-assessor-speed.md` §14).
-           */
-          runtime: ASSESSOR_RUNTIME,
-        })))
+      assessorOpener({
+        model: assessorModel,
+        ...(assessorManifest ? { manifest: assessorManifest } : {}),
+        download: ctx.params.download === true,
+        downloadShare: ASSESSOR_SHARE,
+        signal: ctx.signal,
+        // Opened later, the bar is already past where a download would put it: the caller
+        // says what is happening and leaves the bar where it is.
+        progress: (fraction, note, says) => {
+          if (upFront) ctx.progress(MODEL_SHARE + fraction, note)
+          else says?.(note)
+        },
+      })
+    const openAssessor = assessor?.open
     try {
       // A piece nothing is known of yet has ends to score too, as far as anyone can tell.
       if (openAssessor && toMeasure + foreseen.unknown > 0) {
@@ -694,7 +489,7 @@ export const suggestMergesNode = packNode({
         await openAssessor()
       }
       upFront = false
-      const head = MODEL_SHARE + (session ? ASSESSOR_SHARE : 0)
+      const head = MODEL_SHARE + (assessor?.isOpen() ? ASSESSOR_SHARE : 0)
       ctx.progress(head, 'opening the segmentation')
       return await searchAndScore(ctx, {
         table,
@@ -714,7 +509,7 @@ export const suggestMergesNode = packNode({
         volume: await openSearchVolume(target.datastack, plan.xyNm, openedAt, options, {
           // Megabytes at the param, bytes inside: a reader thinks in the first and a budget is
           // spent in the second.
-          chunkBytes: Math.max(0, Number(ctx.params.chunkCacheMb)) * 1024 * 1024,
+          chunkBytes: chunkBytesOf(ctx.params),
         }),
         options,
       })
@@ -722,7 +517,7 @@ export const suggestMergesNode = packNode({
       // Without the signal and swallowing its own failure, `useAssessorBox`' reasoning: the
       // commonest way to get here is a Cancel, and a close that refuses leaves the worker and
       // its GPU device held for the rest of the session.
-      await session?.session.close().catch(() => undefined)
+      await assessor?.close()
     }
   },
 })
@@ -756,8 +551,7 @@ interface RunPlan {
    * The assessor's session, **opened by the call** if it is not already — or `undefined` where
    * none is picked, which is also what decides the tables' columns.
    */
-  readonly assessor:
-    ((says?: (note?: string) => void) => Promise<OpenedSeamModel<AssessorConfig>>) | undefined
+  readonly assessor: OpenAssessor | undefined
   readonly top: number
   readonly volume: SearchVolume
   readonly options: CaveRequestOptions
@@ -780,82 +574,21 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
   const { foreseen, extendPlan } = run
 
   /*
-   * **Timed at the seam the sequences already have.** Every expensive step is injected — which
-   * is what makes `searchRun.ts` and `assessEnds.ts` drivable without a token or a GPU — so
-   * wrapping each one here charges the stage it belongs to and nothing inside those files knows
-   * a clock exists. `runClock.ts` says why a run of this cost has to be able to answer "where
-   * did the time go" on the reader's machine rather than on the one the headers were measured
-   * on.
+   * The end searcher (`endSearch.ts`): the search's steps, timed on the run's clock, the assessor
+   * opened on the first end that is to be scored, and one root's missing ends searched and scored.
+   * Shared with `seam:findParents`. Said on the bar while a late assessor downloads.
    */
-  const clock = runClock()
-  const steps = {
-    measure: clock.around(
-      'measuring the pool',
-      (request: CandidatePoolRequest, onPool?: (candRoot: BigUint64Array) => void) =>
-        runCandidatePool(request, { signal: ctx.signal, onPool }),
-    ),
-    sizes: clock.around('pool sizes', (request: PoolSizesRequest) =>
-      runPoolSizes(request, { signal: ctx.signal }),
-    ),
-    counts: clock.around('chunk counts', (roots: readonly string[]) =>
-      l2ChunkCounts(volume.graphene, roots, options),
-    ),
-  }
-  const halfWidthNm = plan.halfWidthUm * NM_PER_UM
-
-  /*
-   * **Asked once**, which is what makes a dataset with no 32 nm scale one sentence rather than
-   * a refusal on every end of every neuron — and only where an assessor runs, since a
-   * geometry-only search reads no patch box and must not be refused for the want of a scale it
-   * never reads. Why the two steps are built per run rather than per end is on
-   * `patchSteps` itself.
-   */
-  type Assess = {
-    scale: VolumeScale
-    floor: number
-    fits: AssessorConfig['fits']
-    steps: AssessSteps
-  }
-  let assess: Assess | undefined
-  /**
-   * What scoring an end needs, made on the first end that is to be scored and kept.
-   *
-   * **One record, not an `assess` and an `assessSteps` beside it.** Built apart they were two
-   * optionals that are always both set or both unset, which the type system cannot know.
-   * `patchSteps` is handed the clock and charges its own stages from inside; `box` is the one
-   * it cannot, being the caller's to name.
-   *
-   * On first need rather than before the loop, because a run answered from memory scores
-   * nothing and must not open a GPU session to find that out (`evaluate` says when it is
-   * already open). The patch scale is still asked once, and before that end reads a box.
-   */
-  const assessFor = async (): Promise<Assess | undefined> => {
-    if (!run.assessor || assess) return assess
-    try {
-      const assessor = await run.assessor((says) => ctx.progress(afterShare(head, shown), says))
-      const scale = patchScaleFrom(volume.info)
-      const made = patchSteps(assessor, scale, volume, options, ctx.signal, clock)
-      assess = {
-        scale,
-        floor: assessor.config.missingPatchScore,
-        fits: assessor.config.fits,
-        steps: { ...made, box: clock.around('reading the patch box', made.box) },
-      }
-    } catch (error) {
-      unscorable = error
-      throw error
-    }
-    return assess
-  }
-  /**
-   * Why nothing can be scored in this run, once that is known: no usable GPU, a download nobody
-   * ticked, a volume with no scale to cut a patch at.
-   *
-   * A refusal about the **run**, however late it is found. Met on the first end of a piece, it
-   * would otherwise be that piece's failure — said, passed over, and met again at the next,
-   * fifty times, under a node that ends green. The piece loop reads this and stops.
-   */
-  let unscorable: unknown
+  const searcher = endSearcher({
+    volume,
+    plan,
+    ranker,
+    top,
+    options,
+    signal: ctx.signal,
+    assessor: run.assessor,
+    says: (note) => ctx.progress(afterShare(head, shown), note),
+  })
+  const { clock, halfWidthNm } = searcher
 
   /*
    * **Which ends can be searched, not which tips exist.** A box that clamps to nothing throws,
@@ -879,10 +612,7 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
   )
   if (seedAttempting.size < rows.length) {
     const outside = rows.length - seedAttempting.size
-    ctx.warn(
-      `${plural(outside, 'open end')} ${agree(outside, 'lies', 'lie')} outside the ` +
-        'segmentation volume and could not be searched.',
-    )
+    ctx.warn(outsideVolume(outside))
   }
   /**
    * What the run has found so far, a record per root, from which the tables are put together in
@@ -993,134 +723,6 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
   }
 
   /**
-   * One neuron's ends that the memory does not hold, searched and scored — each yielded once it
-   * is wholly finished, in the order given, which is `recalled`'s contract.
-   *
-   * **One list, because two would put the plan's order in a comment.** The chunk plan and the
-   * search are both built from `missing`, so the cache cannot evict confidently against a
-   * future the search is not going to have. Remembered ends are in neither: they read nothing.
-   *
-   * An end leaves here numbered within its root, as `searchEnds` numbers it, and is kept under
-   * that number; where it sits in the published table is the run book's to say.
-   *
-   * `competing` is every tip the own-tip rule measures against, the ends to search first: a
-   * neuron's own tips, or an accepted piece's followed by those of its path (`pieces.ts`).
-   */
-  const measure = async function* (
-    competing: readonly TipRow[],
-    missing: readonly EndToSearch[],
-    alias: ReadonlyMap<bigint, bigint> | undefined,
-    signal: AbortSignal,
-  ) {
-    const assess = await assessFor()
-    /*
-     * **What this neuron is about to read, before it reads any of it.** Both of an end's boxes
-     * are functions of its tip position, so the whole sequence is knowable — and with it the
-     * cache evicts what is wanted furthest away rather than what was read longest ago, which
-     * on one neuron at the default budget is 9.3 MB a tip against 13.7. `chunkPlan.ts` holds
-     * the measurement and why the patch box is bounded rather than predicted.
-     */
-    volume.planEnds(
-      missing.map((end) => [...competing[end.tip]!.nm] as Triple),
-      {
-        halfWidthNm,
-        // No assessor, no patch box — so the plan is the search boxes alone.
-        ...(assess
-          ? {
-              patchScale: assess.scale,
-              patchReachNm: widestPatchReach(plan.ownUm),
-            }
-          : {}),
-      },
-    )
-    /*
-     * **Several ends are under way while this one is scored**: `searchEnds` keeps
-     * `SEARCH_DEPTH` searching, `oneAhead` asks for the next before the body scores this one, and
-     * `arriving` starts that next end's patch box as it comes. `searchRun.ts` holds the reasoning;
-     * what it rests on is settled there and in `rootedBox.ts` — a yielded end is final, and boxes
-     * read together share their supervoxel lookups (`shareInFlight`).
-     *
-     * **The eviction plan stays sound, with one caveat that is this file's to record.**
-     * `chunkPlanFor` gives both boxes of one end *one* position and `endSearched` runs below,
-     * after the assessor — so the plan sits at *p* while the reads belong to *p* (this end's
-     * scoring), *p+1* (the patch box read ahead) and up to *p+3* (the searches). None scores
-     * `Infinity`, so nothing still being read is dropped in preference to dead bytes. But
-     * `nextUse` answers the nearest end at or after the cursor, so a chunk only the furthest
-     * end wants scores highest of the finite ones: at a budget too small for every end in
-     * flight, the cache can evict what a read has just fetched, and it is fetched again —
-     * wasted bytes, never a wrong box. At the default budget the ends in flight want ~70 chunks
-     * against 170 held; a reader who sets `Chunk cache` low meets it sooner, which is one more
-     * reason the timing report gives the cache's hit rate.
-     *
-     * What it costs is boxes alive: up to three search boxes and two patch boxes at once — not
-     * yet measured as a peak.
-     */
-    /*
-     * **Each end's patch box starts as the end arrives from the search**, and `oneAhead` asks for
-     * the next end before the body scores this one — so the next box is read while the GPU
-     * scores, rather than between two scorings with the GPU idle. Only the read runs ahead: the
-     * cutter still holds one box at a time (`useAssessorBox`), and each end is scored, finished
-     * and yielded in order.
-     */
-    /*
-     * **The search's own stop, aborted the moment this loop ends** — scoring failed, or the
-     * consumer stopped. Closing the generators is not enough: `oneAhead`'s `return()` waits
-     * behind the `next()` it has pending, so the ends `searchEnds` has under way would go on to
-     * measure, and `arriving` read one more patch box, before the close arrived.
-     */
-    const stop = new AbortController()
-    const searching = AbortSignal.any([signal, stop.signal])
-    const arriving = async function* (stream: AsyncGenerator<SearchedEnd>) {
-      for await (const end of stream) {
-        // Thrown, not returned: a stream that just ended would read as one that came up short.
-        throwIfAborted(searching)
-        const tip = competing[end.tip]!
-        // A piece's ends are asked about as the neuron's: its path is read as one with it.
-        const toAssess = assess && {
-          queryRoot: BigInt(tip.seed ?? tip.neuronId),
-          candRoot: end.candRoot,
-          contactsNm: contactsOf(end),
-          alias,
-        }
-        const box = assess && toAssess && startPatchBox(toAssess, assess.steps, { signal, top })
-        yield { end, tip, toAssess, box }
-      }
-    }
-    try {
-      for await (const { end, tip, toAssess, box } of oneAhead(
-        arriving(
-          searchEnds(
-            tipPositions(competing),
-            missing,
-            { ranker, topK: plan.topK, ownUm: plan.ownUm },
-            steps,
-            { signal: searching, depth: SEARCH_DEPTH },
-          ),
-        ),
-      )) {
-        let finished: PublishedEnd
-        if (assess && toAssess) {
-          const scored = await assessEnd(
-            toAssess,
-            assess.floor,
-            assess.steps,
-            { signal, top },
-            box,
-          )
-          finished = publishedEnd(end, scored, tip.eTip, assess.fits)
-        } else {
-          finished = searchOnly(end)
-        }
-        // One end off the plan, so the chunks only it wanted stop being worth keeping.
-        volume.endSearched()
-        yield finished
-      }
-    } finally {
-      stop.abort()
-    }
-  }
-
-  /**
    * Take one root's ends as they come — remembered or measured — into the run's answer.
    *
    * One body for a neuron's ends and an accepted piece's, because what happens to a finished end
@@ -1190,22 +792,14 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
    * ends the memory holds — so nothing is measured, and `take` never builds the tables.
    */
   const searchRoot = async (root: Root) => {
-    const toSearch: EndToSearch[] = []
     // A tip outside the volume, or the end a piece joins by, is a competitor and never an end —
     // and an end the book already has is not asked for again.
-    for (const i of book.wanted(root.id)) {
-      const tip = root.mine[i]!
-      if (fromMemory && !root.held.has(root.keys[i]!)) continue
-      const end = endToSearch(
-        volume,
-        tip,
-        i,
-        halfWidthNm,
-        { ...options, signal: root.signal },
-        root.alias,
-      )
-      toSearch.push({ ...end, box: clock.around('reading the search box', end.box) })
-    }
+    const toSearch = searcher.ends(
+      root.mine,
+      book.wanted(root.id).filter((i) => !fromMemory || root.held.has(root.keys[i]!)),
+      root.alias,
+      root.signal,
+    )
     if (toSearch.length === 0) return
     // One neuron's ends overlap, and so do its pieces'; two neurons' do not, and may be read at
     // different moments. See `forgetRoots`, which moves the reader to this neuron's.
@@ -1213,17 +807,8 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
     lastSeed = root.seed
     // `thenWaits` looks ahead within a root; this is the same look across the boundary.
     if (behind && !root.held.has(root.keys[toSearch[0]!.tip]!)) build()
-    await take(
-      recalled(toSearch, {
-        memory: sessionEnds,
-        held: root.held,
-        keyOf: (end) => root.keys[end.tip]!,
-        // Numbered within the root, as `searchEnds` numbers them and the book keeps them.
-        rowOf: (end) => end.tip,
-        measure: (missing) => measure(root.competing, missing, root.alias, root.signal),
-      }),
-      root.id,
-      (end) => book.put(root.id, end),
+    await take(searcher.recall(toSearch, root, root.signal), root.id, (end) =>
+      book.put(root.id, end),
     )
   }
 
@@ -1384,6 +969,7 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
     } catch (error) {
       throwIfAborted(ctx.signal)
       // Not this piece's failure but the run's: nothing after it could be scored either.
+      const unscorable = searcher.unscorable()
       if (unscorable !== undefined) throw unscorable
       /*
        * The same promise as for its tips: this piece is said and passed over, and the rest go
@@ -1542,11 +1128,7 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
 
   const piecesOutside = book.piecesOutside()
   if (piecesOutside > 0) {
-    ctx.warn(
-      `${plural(piecesOutside, 'open end')} of extended pieces ` +
-        `${agree(piecesOutside, 'lies', 'lie')} outside the segmentation volume and could not ` +
-        'be searched.',
-    )
+    ctx.warn(outsideVolume(piecesOutside, 'of extended pieces'))
   }
 
   // The answer has to hold the last ends recalled, shown yet or not.
@@ -1556,12 +1138,7 @@ async function searchAndScore(ctx: EvalContext, run: RunPlan) {
   // The rate is the one number in the report that compares against another machine — and both
   // halves of it are this run's own work, so a run answered from memory says nothing about time.
   const timing = clock.report({ ends: measured, patches, reads: volume.chunks })
-  if (timing) {
-    ctx.warn(timing.said)
-    // The whole split, for a reader comparing machines or browsers (`TimingReport`).
-    // eslint-disable-next-line no-console
-    console.info(`Find Merge Candidates: ${timing.detail}`)
-  }
+  sayTiming(ctx, 'Find Merge Candidates', timing)
   return answer
 }
 
@@ -1638,8 +1215,7 @@ function keptOf(ctx: EvalContext, piece: Piece): Kept | undefined {
   if (!kept || key === undefined) return undefined
   const age = Date.now() - kept.at
   const stale =
-    ctx.refresh ||
-    ('failed' in kept ? age >= FAILED_FOR_MS : ctx.maxAgeMs !== undefined && age > ctx.maxAgeMs)
+    ctx.refresh || ('failed' in kept ? age >= FAILED_FOR_MS : pastLifetime(ctx, kept.at))
   if (stale) pieceTipsMemo.delete(key)
   return stale ? undefined : kept
 }
@@ -1714,26 +1290,6 @@ function ownTips(tips: TableValue, piece: Piece, assessing: boolean): TipRow[] {
 }
 
 /**
- * A piece's ends in the memory of finished ends: every tip the own-tip rule measures them
- * against — the piece's own, then its path's — and each of its tips' key.
- *
- * **One derivation, read twice**, for `neuronsOf`'s reason: by `foreseePieces`, which decides on the
- * assessor and takes a Clear Cache to every piece before anything is measured, and by the loop. A
- * key those two spelled apart would be a Clear Cache that forgot nothing, or an assessor opened
- * for ends the run never asks for.
- */
-function pieceKeys(
-  identity: RunIdentity,
-  piece: Piece,
-  mine: readonly TipRow[],
-  tipsOf: ReadonlyMap<string, readonly TipRow[]>,
-): { competing: TipRow[]; keys: string[] } {
-  const competing = [...mine, ...piece.path.slice(0, -1).flatMap((id) => tipsOf.get(id) ?? [])]
-  const inNeuron = neuronKey(identity, piece.id, competing, piece.path)
-  return { competing, keys: mine.map((tip) => endKey(inNeuron, tip)) }
-}
-
-/**
  * What can be said of the pieces before the run reaches any of them — and, on a Clear Cache,
  * everything about them forgotten here.
  *
@@ -1801,139 +1357,6 @@ function foreseePieces(
   return { unremembered, unknown, held }
 }
 
-/**
- * The moment each neuron of the run is read at, by its root id — or no entry for a root the
- * chunkedgraph never made, which is said and not searched.
- *
- * **Each neuron's own moment, kept in `Searched at`** (`ParamBase.runRecord`): the moment the
- * first run that met it searched it at. A neuron with no entry is searched at the present —
- * `FILL_BEHIND_MS` behind this browser's clock — and its moment is written back at once, before
- * anything is measured, so a run cancelled half way and run again searches it at the same moment
- * and the memory of finished ends answers what was done. A run outside the store writes nothing
- * (`EvalContext.record`), and meets the neuron as new each time.
- *
- * **The moment moved into the root's life** (`momentWithin`): where the root was edited before
- * its moment, as it last stood; where the record names a moment before the root was made (only
- * by hand), from when it was made. Both are said, and so is a root edited *after* its moment:
- * the answer is the recorded one, but the neuron has moved on since.
- *
- * **The record is enough without the chunkedgraph.** An entry the node wrote is already inside
- * the root's life, and stays there: a root's life only grows until it is replaced, and an entry
- * is written at or before the moment it was asked. So where the chunkedgraph cannot be asked and
- * every neuron has an entry — a run the memory may answer whole, after a reload too — the run
- * goes on at the record's moments, and says so. A neuron with no entry has no moment to go on at.
- *
- * Without a chunkedgraph root ids never move, and the materialization's moment is as good as any.
- */
-export async function momentsOf(
-  ctx: EvalContext,
-  target: CaveTarget,
-  rows: readonly TipRow[],
-  options: CaveRequestOptions,
-): Promise<Map<string, number>> {
-  // Plainly: `withDefaults` has put `absentMeans` in (invariant 4).
-  const { moments: record, unread } = readSearchedAt(String(ctx.params.at))
-  if (unread.length > 0) {
-    ctx.warn(
-      `Ignored ${namedFew(unread.map((entry) => `“${entry}”`))} in \`Searched at\`: not ` +
-        `${agree(unread.length, 'a `root=moment` entry', '`root=moment` entries')}. ` +
-        'The node rewrites the field without ' +
-        `${agree(unread.length, 'it', 'them')}.`,
-    )
-  }
-  // On the paths that write nothing else, so a set-aside entry is not said again every run.
-  const healed = () => {
-    if (unread.length > 0) ctx.record?.('at', writeSearchedAt(record))
-  }
-  const neurons = distinctStrings(rows.map((tip) => tip.neuronId))
-  const graphene = await grapheneFor(target.datastack, options)
-  if (!graphene) {
-    const frozen = await instantOf(target.datastack, { version: target.version }, options)
-    if (frozen === undefined) {
-      throw new Error(unlistedMaterialization(target.datastack, target.version))
-    }
-    healed()
-    return new Map(neurons.map((neuron) => [neuron, frozen]))
-  }
-
-  const now = Date.now() - FILL_BEHIND_MS
-  const wantedOf = (root: string) => record.get(root) ?? now
-  let asked: Awaited<ReturnType<typeof rootLives>>
-  try {
-    asked = await rootLives(graphene, neurons, options)
-  } catch (error) {
-    throwIfAborted(ctx.signal)
-    if (neurons.some((root) => !record.has(root))) throw error
-    ctx.warn(
-      `Could not check whether ${agree(neurons.length, 'this neuron was', 'these neurons were')} ` +
-        `edited (${errorMessage(error)}), so the moments in \`Searched at\` were used.`,
-    )
-    healed()
-    return new Map(neurons.map((root) => [root, record.get(root)!]))
-  }
-  const { lives, unknown } = asked
-  if (unknown.length > 0) {
-    ctx.warn(
-      `${notRoots(unknown, target.datastack)}, so ${agree(unknown.length, 'its', 'their')} ` +
-        'ends were not searched.',
-    )
-  }
-  const { moments, edited, later } = momentsFrom(lives, wantedOf)
-  /*
-   * The moment each neuron is searched at, kept — written before anything is measured. Written
-   * back where an entry is new, or names a moment outside its root's life (typed by hand: the
-   * node writes only moments inside one), so the record always holds the moment used and the
-   * run that cannot ask the chunkedgraph goes on at the same one. Or where one was set aside.
-   */
-  const fresh = [...moments].filter(([root, moment]) => record.get(root) !== moment)
-  if (fresh.length > 0 || unread.length > 0) {
-    ctx.record?.('at', writeSearchedAt(new Map([...record, ...fresh])))
-  }
-
-  /*
-   * **One sentence, and Update Root IDs its only remedy** (user, 2026-11-18). Whether the root was
-   * replaced before its moment or after it, the suggestions predate the neuron as it is now. The
-   * ⟳ is not a remedy: a replaced root is read at its last moment at best, the same answer again.
-   */
-  if (edited.size > 0) {
-    ctx.warn(
-      `${noLongerCurrent(edited, {
-        one: 'its suggestions are from before that edit',
-        many: 'their suggestions are from before those edits',
-      })} To search the neuron as it is now, run Update Root IDs above \`Tips\`.`,
-    )
-  }
-  /*
-   * Only a neuron the record held a moment for. A new one's moment is the present a few seconds
-   * back (`FILL_BEHIND_MS`), and a root made in those seconds — the neuron just merged and its
-   * new root brought in by Update Root IDs — is not one to tell about, and the ⟳ the warning
-   * names would answer the same.
-   */
-  const madeLater = later.filter((root) => record.has(root))
-  if (madeLater.length > 0) {
-    ctx.warn(
-      `${namedFew(madeLater)} ${agree(madeLater.length, 'was', 'were')} made after ` +
-        `${agree(madeLater.length, 'its', 'their')} moment in \`Searched at\`, so ` +
-        `${agree(madeLater.length, 'it was', 'each was')} searched as first made. ` +
-        'The card’s ⟳ searches at the present.',
-    )
-  }
-  return moments
-}
-
-/**
- * What the memory holds of these ends, once what the run may not answer from is forgotten.
- *
- * `forgetStale` then `heldEnds`, in that order and always together: for a neuron's own ends
- * before anything is opened, and for a piece's where its tips are first known.
- */
-function heldFor(ctx: EvalContext, keys: readonly string[]): Map<string, Remembered> {
-  // Clear Cache, and a lifetime chosen on the card.
-  forgetStale(sessionEnds, keys, { refresh: ctx.refresh, maxAgeMs: ctx.maxAgeMs })
-  // Then what is left, taken once — the run decides on this and answers from this.
-  return heldEnds(sessionEnds, keys)
-}
-
 /** One neuron of a run: its tips, where they sit in the table, and its part of an end's key. */
 interface RunNeuron {
   readonly neuron: string
@@ -1957,92 +1380,8 @@ function neuronsOf(
 ): RunNeuron[] {
   return [...tipsByNeuron(rows)].map(([neuron, at]) => {
     const mine = at.map((i) => rows[i]!)
-    const inNeuron = neuronKey(identityOf(neuron), neuron, mine)
-    return { neuron, at, mine, keys: mine.map((tip) => endKey(inNeuron, tip)) }
+    return { neuron, at, mine, keys: neuronKeys(identityOf(neuron), neuron, mine).keys }
   })
-}
-
-/**
- * The assessor's two expensive steps, bound to one run.
- *
- * A module-level factory, so the two closures hold the four things they read and not whatever
- * scope the loop happened to be in — CLAUDE.md's rule for a closure kept past its build, and the
- * same arrangement `endToSearch` makes one file along for the same reason.
- *
- * They are handed to `assessEnd` rather than reached for inside it, which is `searchRun.ts`'
- * arrangement: one needs a volume and a credential, the other a GPU session, and neither is a
- * thing a test — or a probe — can give.
- */
-function patchSteps(
-  assessor: OpenedSeamModel<AssessorConfig>,
-  /**
-   * The scale a patch is cut at, resolved by the caller.
-   *
-   * **Handed over rather than asked for here**, because the run needs the same answer one step
-   * earlier: it tells the chunk cache which boxes are coming, and a patch box is at this scale.
-   * Two `patchScaleFrom` calls would be two chances for a run to plan one scale and read
-   * another, which is the quiet kind of wrong — the plan would simply never match a key.
-   */
-  scale: VolumeScale,
-  volume: SearchVolume,
-  options: CaveRequestOptions,
-  signal: AbortSignal | undefined,
-  clock: RunClock,
-): AssessSteps {
-  /*
-   * The session with its one expensive call timed. A wrapper rather than a timer inside
-   * `scoreCandidates`, which takes a `GraphRunner` precisely so it can be driven by something
-   * that is not a GPU — `assessorRun.test.ts` hands it a fake, and a clock in there would be a
-   * second thing that fake has to satisfy.
-   */
-  const timed: GraphRunner = {
-    loaded: assessor.session.loaded,
-    run: clock.aroundQueue('running the network', (request: RunRequest) =>
-      assessor.session.run(request),
-    ),
-  }
-  return {
-    box: async (cut) => {
-      const box = patchBoxFor(scale, cut.centresNm)
-      const read = await labelledBox(volume, scale, box, options, cut.alias)
-      return {
-        ...read,
-        queryRoot: cut.queryRoot,
-        candRoots: cut.candRoots,
-        // Flat and freshly built, because `callPython` transfers whatever it is given.
-        centresNm: Float64Array.from(cut.centresNm.flat()),
-      }
-    },
-    /*
-     * `useAssessorBox` rather than the three calls: the bridge holds **one** labelled box, and
-     * an end that throws or is cancelled with its box still open leaves 11 MB held in a heap
-     * that never shrinks — and the next end's `open` would replace its labels, so a late close
-     * would drop the wrong tip's.
-     *
-     * **Timed as three stages**, because that is how many different things it is and how many
-     * different controls they answer to — see `STAGES`. The open is the time before the
-     * callback's first line, since that is what `useAssessorBox` does in between; the network
-     * is a queue-timed wrapper on `session.run`; and the cutting is a wrapper on the box's
-     * `cut`, each call the Pyodide work for one group.
-     */
-    score: async (request) => {
-      const askedAt = performance.now()
-      return useAssessorBox(
-        request,
-        async (open) => {
-          clock.spend('handing the patch box to Python', performance.now() - askedAt)
-          // The cut timed as its own calls: with runs in flight the network's queue is busy
-          // while the loop waits for a cut, so "the loop minus the network" would hide it.
-          const timedOpen = { ...open, cut: clock.around('cutting patches', open.cut) }
-          return scoreCandidates(timed, assessor.config, timedOpen, {
-            signal,
-            inFlight: assessor.inFlight,
-          })
-        },
-        { signal },
-      )
-    },
-  }
 }
 
 /**

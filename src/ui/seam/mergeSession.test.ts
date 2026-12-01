@@ -23,6 +23,7 @@ import type {
 } from '../../packs/seam/mergePlan'
 import type { MergeRecordEntry } from '../../packs/seam/mergeRecord'
 import type { QueueTip } from '../../packs/seam/reviewQueue'
+import { reviewStateOf } from '../../packs/seam/reviewQueue'
 import { decodeRecord, mergeEntries, settledEntry } from '../../packs/seam/mergeRecord'
 import { useGraphStore } from '../../store/graphStore'
 import { node } from '../../test/graph'
@@ -90,6 +91,11 @@ let REQUEST = {
     },
   ] as unknown as QueueTip[],
   reviewedRoot: '100',
+  // Proofread Merges' own reading, as its card passes it (`submitPress`).
+  stateOf: (params: Readonly<Record<string, unknown>>) => ({
+    queue: REQUEST.queue,
+    ...reviewStateOf(params, REQUEST.queue),
+  }),
 }
 
 const MERGE = {

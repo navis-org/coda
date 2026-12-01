@@ -1,0 +1,393 @@
+# De-orphaning — a fragment extended until it reaches its neuron
+
+Status: **phases 1–5 built (2026-11-30)**: the walk (`chains.ts`), the node `seam:findParents` (`findParents.ts`, `parentTables.ts`) and the card `seam:reviewOrphans` (`reviewOrphans.ts`, `orphanReview.ts`, `ui/seam/OrphanBody.tsx`). Not yet run against a live datastack. Ready-made workflow: `coda.science/seam-orphans`. Builds on [seam-extend-plan.md](seam-extend-plan.md)
+and [seam-auto-extend-plan.md](seam-auto-extend-plan.md), whose Extend and Auto-extend are the
+step this repeats, and [seam-merge-plan.md](seam-merge-plan.md), whose Submit sends the result.
+
+The ask (user, 2026-11-29):
+
+1. The reader gives the IDs of a set of small to medium "orphan" fragments.
+2. Coda extends each one until the chain of pieces reaches its parent neuron, the first large
+   body it meets.
+3. The reader reviews each chain, orphan → … → parent, and accepts or rejects it.
+4. The accepted chains are submitted as merges.
+
+## What exists already, and why it is not enough
+
+Most of this can be done by hand today. Put an orphan's ID into Input IDs above Find Merge
+Candidates, then press Auto-extend on it in Proofread Merges. Auto-extend grows the tree outwards
+from the orphan, and Submit merges what was accepted. Four things get in the way:
+
+| Gap | Today |
+| --- | --- |
+| **The goal is the stop condition.** | `autoTakes` refuses a candidate of `LARGE_PIECE_CHUNKS` (41) or more and marks the row `!`. In a neuron's tree that is a guard against false merges. Here, reaching a large body is what we are trying to do. |
+| **It grows a tree, not a path.** | Auto-extend takes every candidate at every end that clears the cutoff, up to `AUTO_DEPTH` (10) layers. To de-orphan we want the *best route* to *one* parent, and want to stop as soon as we reach it. Everything else is search cost and noise in the review. |
+| **Review is per tip.** | The card asks "is this candidate right at this tip?". Here the question is "is this chain right?", one row per orphan. |
+| **Submit is per neuron, and the parent gets edited.** | Submit plans one `reviewedRoot` at a time. With 100 orphans that is 100 Submits. Worse, when two orphans reach the same parent, the first merge gives the parent a new root. The second orphan's plan then finds its last piece (the parent) `outdated` and refuses it (`mergePlan.ts`, step 3). |
+
+So the plan below keeps the search core and the write chain, and adds three things: the stop
+condition, a path search, and a review grain per orphan.
+
+## Terms
+
+- **Orphan**: a root ID the reader lists. It is the seed of its own search.
+- **Link**: one accepted step, a pair (piece, candidate) with the contact the search measured.
+- **Chain**: orphan → piece₁ → … → parent, with the links between them.
+- **Parent**: the first piece on a chain that counts as a neuron, under the rule in decision D1.
+  A chain ends there. The parent is never searched itself.
+- **Chain score**: how good the whole chain is. Proposed: the **product** of the links' `conf`,
+  which is roughly the chance that every link is right if the links are independent. The weakest
+  link (the **minimum**) is shown beside it, because one bad link is what makes a chain wrong.
+
+## Design
+
+### Search: best-first, per orphan
+
+For each orphan, keep a list of open partial chains ordered by chain score, starting with the
+orphan alone:
+
+1. Take the best partial chain. Find the open ends of its last piece with the node's own
+   **ends recipe** (below). Then search those ends with the whole chain read as one object
+   (`aliasOf`), so earlier pieces never come back as candidates.
+2. For each candidate at those ends (organelles and non-objects refused, as in `autoTakes`):
+   - if it counts as a parent (D1), record a **finished chain**;
+   - otherwise, add a new partial chain that ends in that candidate, scored by multiplying in
+     the candidate's `conf`.
+3. Stop when K chains have finished, the best open chain scores below the floor, the chain
+   reaches its maximum length, or the per-orphan budget of pieces searched runs out.
+
+Rules that carry over unchanged:
+
+- One rule on both sides (the search and the card), as `autoTakenAt` is today, so the card's
+  tree and the search's tree cannot disagree.
+- Each piece is searched at its neuron's moment (`Searched at`, run record).
+- The run book publishes rows in a plain order, whatever order the work happened in.
+- A piece already on the chain is never taken again, so a chain can never loop.
+- Per orphan, **each piece is searched once and each parent gets one chain**, by its best route
+  (best-first takes that route first). So the budget counts distinct pieces, and the chains to
+  page through end at different parents rather than repeating one route with a different middle
+  piece (code review, 2026-11-30).
+
+What is new is ranking candidates **across** ends and pieces by chain score, instead of taking
+everything above the cutoff. Each orphan is independent of the others, so orphans are searched
+side by side, like ends are now (four at once).
+
+#### The input, and the ends recipe (D5)
+
+The node's input is a plain **`Neurons`** port, so the orphans can come from anything that
+publishes neurons: Input IDs, a CAVE query, Find Neurons, a filtered table.
+
+That rules out how Find Merge Candidates gets a piece's ends. It takes `Tips` and calls
+`ctx.rerunInput` over the chain above them (Meshes → Clean Meshes → Find Open Ends) with the piece
+in place of the neuron. A `Neurons` input has no ends chain above it to re-run. So **the node finds
+ends itself**, for the orphans and for every piece after them, with one fixed recipe that calls
+the same code the cards run:
+
+1. fetch the piece's mesh through the Dataset (the Meshes node's fetch);
+2. clean it: decimate, then drop internal membranes (`neuron.cleanMeshes`' operation, twice, as
+   in the Aedes workflow);
+3. find and score its tips (`runOpenEnds`, `openEndRun.ts`), with the nucleus table read only
+   for a piece large enough to hold a nucleus (`askedForNucleus`).
+
+The recipe's settings are params on the node, defaulting to the Aedes workflow's values
+(`seam/workflows.ts`): decimation ratio, drop internals, prune, nucleus table, and the tip
+model's `Allow model download`. This drops `rerunInput`'s refusals (no neuron wire, two neuron
+sources, a loop), since nothing upstream is re-run. What is lost is being able to put an arbitrary
+Sort or Sample between the ends and the search; a per-piece "top N ends" param covers the common
+case.
+
+#### A fragment with no usable ends
+
+A one- or two-chunk orphan may skeletonise to almost nothing. Proposed: an orphan that fits in one
+search box (6 µm) is searched as **one end at its centre**, which needs no skeleton. With no
+benchmark (D6), check on the first real runs how often the recipe finds no tips on an orphan.
+
+An orphan that already counts as a parent under D1 is not searched. It is listed in `Chains` with
+the reason `already a parent`, and the node warns how many there were.
+
+### What the search publishes
+
+The `Tips` and `Candidates` tables the search publishes today (an orphan is just a seed), plus a
+third output, **`Chains`**: one row per finished chain, with
+`orphan, rank, parent, parent_l2, length, score, weakest, pieces` (the path as text), and the
+reason a search stopped without finding a parent (`no candidates`, `budget`, `too long`,
+`below floor`, `already a parent`). Every finished chain, not only the best, so the card can page through the
+alternatives the way it pages through candidates now.
+
+### Review: one row per orphan
+
+Each row shows the orphan, the best chain's length, `score` and weakest link, and the parent's ID
+and size. Clicking a row shows the scene in the wired Neuroglancer card:
+
+- the orphan in one colour, the pieces between in a second, the parent in a third (see-through,
+  since it is large);
+- each link's contact point as an annotation;
+- the camera on the orphan; the row's links are a strip of small chips, and clicking one moves
+  the camera to that contact.
+
+`‹ ›` on the row pages through that orphan's alternative chains.
+
+Verdicts are about the **whole chain** (D4): there is no partial accept and no per-link verdict.
+
+- **Accept** merges every link, orphan to parent;
+- **Reject**;
+- Unsure and Ignore keep their meanings.
+
+A chain that is right except for one link is rejected. The orphan stays in the list for another
+run, and the next run's alternatives may route around the bad link.
+
+Keys follow the review card's (Q accept, W reject, G move on). A chain whose parent is also the
+parent of other accepted chains is tagged with how many, because a wrong large body attracts many
+orphans.
+
+### Submit: grouped by parent, through the existing chain
+
+**Turn each accepted chain around**, so the parent is the root and the orphan is its farthest
+piece: P ← piece_k ← … ← orphan. Then **group the chains by parent**. One parent with all its
+orphans is then exactly the tree today's Submit already handles:
+
+- merges go from the outer pieces inwards (`waitsFor`);
+- merges onto the root go one at a time, and the plan follows the root as it changes
+  (`MergedSoFar`, `rootNow`);
+- unticking a piece unticks everything beyond it.
+
+So the second orphan on a parent is not refused for the first one's merge. A contact is the same
+contact whichever side is called the neuron, so the anchors carry over. What changes:
+
+- `PlanRequest` gets a reversed tree. `acceptedTree` today builds it from the queue's tips by
+  `piecesOf`, rooted at the seed.
+- The dialog shows **every parent in one overlay**, one group per parent, and sends one batch.
+  The batch already runs parallel branches (`MERGES_IN_FLIGHT`). Independent parents are
+  independent branches.
+
+**No new write chain.** The card that opens Submit must be listed as an opener of the merge chain
+in `CHAINS` (`src/test/importGraph.test.ts`). The batch (`mergeBatch.ts`) and the session
+(`mergeSession.ts`) stay the only path to `cave/edits.ts`. As code that writes, it gets /simplify
+then /code-review. Tests never write, and a live run is `fanc_sandbox` only, asked of the user
+each time.
+
+**Parents get edited by other people.** A popular parent is a neuron somebody may be proofreading
+right now. The pre-merge check already stops a batch on the first such edit. The overlay should
+say which parent moved, and Re-check should plan against its new root. A parent that was *split*
+is followed the way the review card follows a split neuron today, by the supervoxel at the
+contact (`cand_sv`).
+
+## Risks (unmeasured, since there is no benchmark — D6)
+
+1. **The models were trained the other way round.** SEAM's ranker and assessor saw a large neuron
+   as the seed and small pieces as candidates. Here the seed is small and the candidate we want
+   most is large. The ranker's size features and the assessor's patch (seed channel against
+   candidate channel) may both be out of range, so `conf` may mean little on these steps. This is
+   the main unknown.
+2. **The cutoff is uncalibrated here**, as it is for lower ranks (`Auto-extend any rank`).
+3. **Large is not the same as right.** The `!` note says a large piece at the end of a chain is
+   often a false merge. Under D1 "first large body", a big glia or a merged blob nearby wins.
+
+### Phase 0: a benchmark from edit history (reads only) — not run (D6)
+
+Find orphans that were really de-orphaned. These are chunkedgraph merges on Aedes
+(`wclee_aedes_brain`) where a small root was joined into a large one, through one or more small
+roots on the way, read from the operation log. Take the root IDs as they were *before* the merge
+as orphans, and the large root as the answer. Then run today's Find Merge Candidates with
+orphans as seeds (Auto-extend, large pieces allowed) at the moment before the edit, and measure:
+
+- how often the right parent is reached, and in how many steps;
+- the rank of each correct link, and its `conf`;
+- whether the product or the minimum separates right chains from wrong ones;
+- time per orphan.
+
+This reads only, and decides whether the chain score and the stop rule above are worth building,
+or whether the search needs its own model first.
+
+## Phases
+
+0. ~~Benchmark~~: dropped (D6).
+1. **Pure core**, `src/packs/seam/chains.ts`: the best-first walk over a "candidates of this
+   piece" function (no fetching); the parent rule; the chain score; reversing chains and grouping
+   them by parent. Tests over fixtures, including two orphans sharing a parent and a chain that
+   would loop.
+2. **The search node**: the `Neurons` input and the ends recipe (mesh → clean → `runOpenEnds`,
+   called, not copied); the walk on top of the search's run book; the `Chains` output; partial
+   results published as they arrive; the single-centre fallback for tiny orphans.
+3. **The review card**: one row per orphan, the scene, verdicts, keys. A verdict is about a chain
+   (orphan + path), and is kept across re-runs while no root on the chain has been edited.
+4. **Submit**: the reversed tree in `PlanRequest`, grouped by parent. `parentTrees` hands over
+   joins by piece (`Join`: `onto` and every contact), not placed pieces: `acceptedTree` places
+   them with `piecesOf`, as for every tree Submit merges. To settle there: a turned-around link's
+   tip is on the *piece* while the merge is onto `onto`, but `AcceptedRow.neuronId` means both
+   "the root the tip is on" and "the root merged onto", so it needs splitting (or `onto` passed
+   beside it). Also, an overlay with many
+   parents, `CHAINS` updated; /simplify + /code-review; one sandbox run with the user.
+5. **Help pages and a ready-made workflow** (a `shortcutWorkflow`, like `seam-aedes`).
+
+## Benchmark: proofread orphans replayed (2026-11-30)
+
+`scripts/probe-seam-deorphan.mjs`, reads only: 62 Aedes antennal-lobe orphans a team proofread
+by hand (42 recorded "merged to an existing neuron", 20 "couldn't extend further"), 5–25 µm³,
+stratified by volume. Each was searched at the last moment its root stood (`momentWithin`), so
+before the proofreaders' edit, with the defaults (`Parent from (chunks)` 200, 3 chains, 6 links,
+20 searches). **Right** = the chain's parent and the orphan are in one root today (a vote over
+chunks; 181 of 183 votes ≥ 0.9). Answerable = the orphan's root today is ≥ 200 chunks: 41 of 42
+"merged", 15 of 20 "couldn't extend" (people joined those later — one was easy to trace by hand).
+
+| | best chain right | any of 3 right |
+|---|---|---|
+| merged (41) | 24 (59%) | 27 (66%) |
+| couldn't extend (15) | 3 (20%) | 3 (20%) |
+
+- **The chain score separates right from wrong**: median 0.77 for right chains, 0.11 for wrong.
+  Best chain at score ≥ 0.5: 26 orphans, 22 right (85%); ≥ 0.8: 13, all right. Below 0.4 it is
+  mostly wrong.
+- **Parent size does not**: right and wrong parents both have a median of ~1,300 chunks, and
+  only one wrong chain ended under 200. Raising `Parent from (chunks)` would not help.
+- **Short chains are right more often**: one link 21/31, two 5/15, three or more 1/9.
+- **No chain ended at a nucleus** — antennal-lobe neurons' cell bodies are elsewhere; every
+  parent was by size.
+- One large body (3,216 chunks when searched) took two orphans' best chains, both wrong — the
+  case `N accepted into it` is there for.
+- Time: median 107 s an orphan (21–217), one at a time, in Chrome on the development machine's GPU. One
+  orphan failed on a CAVE 502 (`is_latest_roots`), not retried.
+- 1 of 42 "merged" orphans is in a root of 70 chunks today, so it was not scored.
+
+## Speed: where an orphan's time goes (2026-12-01)
+
+Find Parent Neurons now prints Find Merge Candidates' timing report (`runClock.ts`, four stages of
+its own: meshes, cleaning, the open-end model, nuclei). Measured with `probe-seam-deorphan.mjs
+--together` on six orphans in one run, after a warm-up, in Chrome:
+
+| Version | s an orphan | nucleus lookup, share of the work |
+|---|---|---|
+| one lookup per piece, a live query per root's own moment, waited for | 113 | 15% |
+| a lookup per end, alongside the search | 87 | 35% (queued behind each other) |
+| batched, one query at the orphan's moment | 76 | 16% |
+| **the whole table read once per moment** (user, 2026-12-01) | **70** | under 5% |
+
+- **Finding a piece's ends was never the cost**: meshes, cleaning and the open-end model were each
+  under 5%, so reading the next orphan's ends ahead would buy at most ~13 s.
+- **A live query's cost is its overhead, not its rows**, so the lookup reads the whole nucleus
+  table at the orphan's moment, the next orphan's ahead (`nucleusTableAt`, checked against a
+  `count=true` query), and answers every candidate locally; one root-by-root query a piece is the
+  fallback (`nucleiHeldAt`).
+- **Not done**: `remembered` (`nuclei.ts`) still queues callers one query each, which is what the
+  35% row measured; Find Open Ends reads through it. Find Parent Neurons no longer does — it asks
+  once a piece, from the whole table — so it was left alone.
+- What remains is the search Find Merge Candidates shares: measuring the pool 21%, the search box
+  17%, the assessor 15%, already 58% overlapped, with the chunk cache answering 88% of reads.
+
+## Phase 5 as built (2026-11-30)
+
+- **`coda.science/seam-orphans`** (user, 2026-11-30): a shortcut with a workflow of its own
+  (`aedesOrphans`, `seam/workflows.ts`), switching SEAM and CAVE on. Input IDs → Find Parent
+  Neurons (Aedes' nucleus table, model download allowed) → Review Orphans, with the dotted
+  `Rejected` wire back, and a Neuroglancer card on `Current` and `Layers`, sharing a dashboard tab
+  with the review card — the review end is `seam-aedes`' own (`viewerCard`, `reviewLayout`).
+- **Input IDs opens empty** (user): there is no known set of Aedes orphans to show, and the
+  orphans are the reader's. `shortcutWorkflows.test.ts` already excuses the `ids` card's error.
+- The help pages were written with phases 2–4; both now name the link.
+
+## Phase 4 as built (2026-11-30)
+
+- **One parent at a time** (user, 2026-11-30): Submit opens Proofread Merges' own session for
+  the first parent with merges left; the button then names the next. Once a parent's overlay
+  has been shown, it goes to the back of the line (per card, for the session; a check cancelled
+  before the overlay moves nothing), so a parent that cannot be finished never holds up the rest. The plan, anchors, batch, record and overlay are
+  unchanged, on the one write chain; the card and the shared button (`SubmitControls.tsx`) are
+  openers in `CHAINS`, and the gate is one function (`pressSubmit`).
+- **The chains turned around are a Proofread queue** (`orphanSubmit.ts`): per piece `P` merged
+  onto `O`, a tip on `O` (seeded with the parent) whose candidate is `P`, Accept on
+  `verdictKey(O, P)`. The tip is not really on `O`, but nothing on Submit's path reads where a
+  tip is; the contact's two supervoxels are swapped to match, and `endUid` is the real end on
+  `P` that found the contact, so a `Merges` row traces back to `Links`. **So `AcceptedRow.neuronId` did
+  not need splitting.**
+- **`SubmitRequest.stateOf`** (required): the one change to the session. It reads the card's
+  queue and verdicts live, at every plan, in one reading — for both cards.
+- The card declares `merges` (unrecorded) and publishes `Merges`; one record for every parent,
+  each entry naming its own, readable even with the chains unwired. A chain whose pieces are all
+  merged *into its parent* (`mergedAs === 'merged'`) reads `✓ merged`, one with some
+  (`merged` or `joined`: the batch sends from the tips in) `part merged`. Either way its accept is
+  fixed, and no other chain of its orphan can be accepted; with the Dataset away, the record is
+  read for the datastack its last entry names, so the locks hold. `Chains` and `Links` are
+  optional inputs, so `Merges` publishes with them unwired. Undo can still take it off (`verdicts` is an
+  undo step); Submit would then plan nothing for it, since its pieces are merged.
+- **Not built**: following a parent somebody else edited (Submit refuses `neuron-outdated`); the
+  overlay still says `tip` and `rank` for a turned-around row. A contact found on an earlier
+  piece of the chain (the search read the chain as one object) can be refused
+  `candidate-absent` rather than merged — never merged in the wrong place.
+
+## Phase 3 as built (2026-11-30)
+
+- **Verdicts are Accept, Reject and Unsure** on the whole chain (D4), keyed by the chain's path
+  (`pathKey`). Ignore and Ends, Proofread Merges' other two, have no meaning for a chain. **One
+  accepted chain per orphan**: accepting another clears the first.
+- **`Rejected` is read by reference** by Find Parent Neurons' new `Review` input
+  (`producedBy: seam:reviewOrphans`), answered from the params alone (`asReference`) and holding
+  the rejects only, so an accept or an unsure re-runs nothing upstream. Each orphan's walk gets
+  its rejected paths (`ChainWalk`'s `rejected`).
+- **`Current`** reuses Proofread Merges' schema and the Neuroglancer card's parts: the orphan
+  `candidate` (orange), the pieces `accepted` (green), the parent `neuron` (blue), the camera on
+  link `step`'s best contact (`controlSchema`, `data/neuroglancer/control.ts`). **`Layers`** is
+  every link of every listed chain (`scene.ts`' `chainContactLayer`), coloured by rank and
+  never by verdict — the whole set, so neither a click nor a verdict rebuilds the scene.
+- **Accepted chains are checked before Submit** (`acceptedSummary`, over `parentTrees`): a row
+  says `joins two parents` where Submit would refuse it, and how many accepted chains reach its
+  parent.
+- A `Dataset` input is declared now, unread, for phase 4's Submit.
+- **Rejects are handed over, not written straight in** (`sent`, unrecorded): the card copies
+  the rejects into `sent` — which `Rejected` publishes — only while Find Parent Neurons is not
+  running, then runs it. A reject mid-search would otherwise move its key and restart the walk;
+  and an undo of a reject is handed on the same way. A reference that answers nothing is keyed
+  as no wire (`scheduler.ts`), so wiring `Rejected` with nothing rejected re-runs nothing.
+- A rejected chain the search passes over is no longer listed; its row offers **↺ N rejected**
+  to take the rejects back.
+- **The card** borrows Proofread Merges' list styles, keys (`useReviewKeys`: Q, W, Y, G) and hover;
+  no embedded viewer (it asks for a Neuroglancer card on `Current`), no filters, no windowing.
+- **Not yet**: the verdicts do not follow an edited root (a different root makes a different
+  path, so the verdict simply stops applying); Submit is phase 4.
+
+## Phase 2 as built (2026-11-30)
+
+What changed from the design above, and why:
+
+- **Orphans one after another, a piece's ends four at once**, not orphans side by side. The search
+  volume reads at one moment at a time (`forgetRoots`), and each orphan has its own (`Searched
+  at`). The walk still has one search in flight per orphan.
+- **Called, not copied.** Find Open Ends' per-mesh work is `meshOpenEnds` / `openOpenEndModel` /
+  `tipRuleFrom` (`openEnds.ts`), and Find Merge Candidates' end searcher is `endSearcher`
+  (`endSearch.ts`), moved out of `searchAndScore` unchanged. Both nodes now call them.
+- **The recipe**: mesh (`fetchMeshesFor`) → Clean Meshes' decimation (8 rays, `Decimate to` 0.2) →
+  Clean Meshes' `Drop internal membrane` → `meshOpenEnds`, prune 2 µm, no soma mask (no orphan or
+  piece below the parent size has a soma to mask). A piece's ends are kept for the session
+  (`endsMemo`), and a searched end goes into Find Merge Candidates' memory of finished ends, keyed
+  the same way.
+- **Outputs are `Chains`, `Links` and `Candidates`**, not the `Tips` table: the review card reads
+  chains, and `Links` carries every contact Submit will need (`end_uid`, contact, `cand_sv`,
+  `tip_sv`). `Candidates` is every searched end's list, as Find Merge Candidates publishes it.
+  Both tables name a chain by its path (`pathKey`, `/`-joined), the spelling the walk's rejected
+  set uses; `chainsFromTables` reads them back into chains for the card and `parentTrees`.
+- **Published per orphan**, as each one finishes (throttled to `PUBLISH_INTERVAL_MS`): `Chains`
+  and `Links` change only then, and a publish per piece would re-stack every orphan's
+  `Candidates` each time.
+- **Clear Cache is a moment** (`clearedAt`, per datastack): nothing the node kept from before it
+  is read again, whether or not the clearing run reached it, since the walk cannot forget pieces
+  up front the way Find Merge Candidates does. A piece whose mesh arrived short is not kept.
+- An orphan whose own search failed is listed `could not be searched`, never "no candidates".
+- **Shared, not copied** (first review round): the search params, model choice, `momentsOf` and
+  `runIdentity` (`searchShared.ts`), `heldFor`/`pieceKeys` (`endMemory.ts`), the assessor opener
+  and the searcher's `ends`/`recall` (`endSearch.ts`), `readNuclei` and `tipRuleOf`
+  (`openEnds.ts`), and Clean Meshes' one pass and typed defaults (`cleanMeshesPass`,
+  `MESH_CLEAN_DEFAULTS`). Find Merge Candidates calls the same ones.
+- **An assessor is required** (no "None"): a link is scored by its `conf`.
+- **Nucleus lookup for candidates** of at least `Nucleus lookup from (chunks)` (default 10, a guess)
+  and below the parent size, through `somataLive`.
+
+## Decisions (user, 2026-11-29)
+
+| # | Question | Decision |
+| --- | --- | --- |
+| D1 | What counts as the parent? | **A piece with a nucleus in the dataset's nucleus table, or at least N level-2 chunks.** N is a param, well above 41, since a "medium" orphan can be over 41. Its default is to be chosen by eye on the first real runs, since there is no benchmark (D6). |
+| D2 | Search strategy | **Best-first by chain product.** Up to 3 finished chains kept per orphan for paging, at most 6 links, a budget of 20 pieces searched per orphan. |
+| D3 | New nodes, or a mode of the existing two? | **Two new nodes: Find Parent Neurons (`seam:findParents`) and Review Orphans (`seam:reviewOrphans`).** They share the search core, `pieces.ts`, the merge plan and the write chain, but not the tip-based card. |
+| D6 | Benchmark from edit history first? | **No.** Build, and judge the chains by eye while reviewing. Phase 0 is dropped, so the risks above stay open: the chain score, the floor and N are first guesses, made params so they can be changed without a release. |
+
+| D4 | Accept granularity | **Whole chain only** (user, 2026-11-30: "we want to be efficient"). No "cut here", no per-link verdicts. |
+| D5 | Where the orphan list comes from | **Any `Neurons` input** (user, 2026-11-30). So the node finds every piece's ends itself, with one recipe whose settings are params, rather than re-running an ends chain above it (see "The input, and the ends recipe"). An orphan that is already a parent is listed, not searched, and warned about. |

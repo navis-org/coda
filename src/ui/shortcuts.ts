@@ -293,8 +293,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
      * `seam/reviewKeys.ts`) — listed here so the dialog shows them. They work with the pointer in
      * a neuroglancer frame too, which hands them back (`REVIEW_KEY_CODES`).
      */
-    title: 'Proofread Merges',
-    note: 'With a Proofread Merges card open, in Neuroglancer too. A verdict key moves on to the next row without one.',
+    title: 'Review cards',
+    note: 'With a Proofread Merges or Review Orphans card open, in Neuroglancer too. A verdict key moves on to the next row without one. Ends and Ignore are Proofread Merges’ alone.',
     items: [
       { id: 'review-accept', chords: reviewChord('accept'), label: 'Accept' },
       { id: 'review-reject', chords: reviewChord('reject'), label: 'Reject' },

@@ -90,15 +90,14 @@ vi.mock('../../packs/seam/followEdit', async (importOriginal) => ({
   followEdit: (...args: unknown[]) => followEditFake(...args),
   followPieces: (...args: unknown[]) => followPiecesFake(...args),
 }))
+// The record's held append, the gate, the label and the hold are pure: the real ones. Only what
+// opens or watches a session is faked.
 vi.mock('./mergeSession', async (importOriginal) => ({
-  // The record's held append is the real one: a follow writes through it.
-  appendHeld: (await importOriginal<typeof MergeSession>()).appendHeld,
-  STILL_OUT_NOTICE: 'A merge sent earlier has not answered yet.',
+  ...(await importOriginal<typeof MergeSession>()),
   openSubmit: (...args: unknown[]) => openSubmit(...args),
   closeSubmit: () => closeSubmit(),
   useSubmitState: () => submitState,
   submitStateOf: () => submitState,
-  verdictsHeld: (await importOriginal<typeof MergeSession>()).verdictsHeld,
   useSubmitChecked: () => submitChecked,
 }))
 
@@ -1582,6 +1581,7 @@ describe('submitPress', () => {
         datasetId: 'test_stack:1',
         queue: [],
         reviewedRoot: '720575940621522189',
+        stateOf: expect.any(Function),
       },
     })
   })

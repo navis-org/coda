@@ -20,7 +20,8 @@ import { NOT_ACCEPT, faceOf } from '../../packs/seam/reviewQueue'
 import { shortcutKeys } from '../shortcuts'
 import { SplitMenu, useSplitMenu } from './splitMenu'
 
-const VERDICT_LABEL: Record<Verdict, string> = {
+/** Each verdict's name on a button, shared with Review Orphans' card. */
+export const VERDICT_LABEL: Record<Verdict, string> = {
   accept: 'Accept',
   reject: 'Reject',
   ends: 'Ends',
@@ -28,7 +29,8 @@ const VERDICT_LABEL: Record<Verdict, string> = {
   ignore: 'Ignore',
 }
 
-const keyOf = (verdict: Verdict) => shortcutKeys(`review-${verdict}`)
+/** A verdict's key, as the shortcuts dialog spells it. */
+export const keyOf = (verdict: Verdict) => shortcutKeys(`review-${verdict}`)
 
 /** The ▾'s title: the verdicts behind it, each with its key. */
 const MORE_TITLE = (() => {

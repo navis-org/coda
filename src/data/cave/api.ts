@@ -585,31 +585,86 @@ export async function queryTableLive(
   options: CaveRequestOptions,
 ): Promise<CaveRow[]> {
   const { table } = query
+  if (!Number.isFinite(at)) throw new CaveError(`${at} is not a moment to read "${table}" at.`)
   const filters = Object.entries(query.idsIn)
   if (filters.length === 0) {
     throw new CaveError(`A live read of "${table}" must name the root ids it is about.`)
   }
-  if (!Number.isFinite(at)) throw new CaveError(`${at} is not a moment to read "${table}" at.`)
   if (filters.some(([, ids]) => ids.length === 0)) return []
-  const columns = filters.map(([column, ids]) => {
+  const filter = filters.map(([column, ids]) => {
     const bad = ids.find((id) => !isSegmentId(id))
     if (bad !== undefined) throw new CaveError(`"${bad}" is not a root id.`)
     return `${JSON.stringify(column)}:[${ids.join(',')}]`
   })
+  const rows = await liveQuery(server, datastack, at, table, { ...query, filter }, options)
+  refuseIfCapped(rows.length, undefined, table, refusal.consequence)
+  return rows
+}
+
+/**
+ * The live endpoint's request, the traps above written once: ids spliced in bare (`filter`, each
+ * `"column":[…]` already checked), `select_columns` keyed by table, an ISO timestamp.
+ */
+async function liveQuery(
+  server: string,
+  datastack: string,
+  at: number,
+  table: string,
+  parts: {
+    filter?: readonly string[]
+    columns?: readonly string[]
+    resolution?: readonly number[]
+  },
+  options: CaveRequestOptions,
+): Promise<CaveRow[]> {
   const body =
     `{"table":${JSON.stringify(table)},` +
-    `"timestamp":${JSON.stringify(new Date(at).toISOString())},` +
-    `"filter_in_dict":{${JSON.stringify(table)}:{${columns.join(',')}}}` +
-    (query.columns ? `,"select_columns":${JSON.stringify({ [table]: query.columns })}` : '') +
-    (query.resolution ? `,"desired_resolution":${JSON.stringify(query.resolution)}` : '') +
+    `"timestamp":${JSON.stringify(new Date(at).toISOString())}` +
+    (parts.filter
+      ? `,"filter_in_dict":{${JSON.stringify(table)}:{${parts.filter.join(',')}}}`
+      : '') +
+    (parts.columns ? `,"select_columns":${JSON.stringify({ [table]: parts.columns })}` : '') +
+    (parts.resolution ? `,"desired_resolution":${JSON.stringify(parts.resolution)}` : '') +
     '}'
-  const rows = await cavePostRaw<CaveRow[]>(
+  return cavePostRaw<CaveRow[]>(
     `${server}/materialize/api/v3/datastack/${enc(datastack)}/query?${LIVE_QUERY_ARGS}`,
     body,
     options,
   )
-  refuseIfCapped(rows.length, undefined, table, refusal.consequence)
-  return rows
+}
+
+/**
+ * **A whole table** as it stood at a moment — what `queryTableLive` refuses, since the live
+ * endpoint answers no count. Here the caller hands one in, `counted`, which runs alongside the
+ * read: a `count=true` query of the last materialization at or before `at` (`countBefore`,
+ * `nuclei.ts`).
+ * The rows are trusted only where there are at least that many — fewer may be the deployment's
+ * row cap cutting the answer short, or rows deleted since — and `undefined` sends the caller to
+ * its slower road, never to a wrong answer. A table that grew past the deployment's cap between
+ * that materialization and `at` is the one case it cannot see, which is why this is for small
+ * tables.
+ *
+ * Measured on `nuclei_v1_aedes` (2026-12-01): 73,274 rows of `id` and `pt_root_id` at a past
+ * moment in 4.7 s, against ~1 s for each root-by-root query it replaces. The server answers a 500
+ * naming `id` unless it is among `columns`.
+ */
+export async function queryWholeTableLive(
+  server: string,
+  datastack: string,
+  at: number,
+  query: { table: string; columns: readonly string[] },
+  counted: Promise<number>,
+  options: CaveRequestOptions,
+): Promise<CaveRow[] | undefined> {
+  if (!Number.isFinite(at)) {
+    counted.catch(() => undefined)
+    throw new CaveError(`${at} is not a moment to read "${query.table}" at.`)
+  }
+  const [rows, expected] = await Promise.all([
+    liveQuery(server, datastack, at, query.table, { columns: query.columns }, options),
+    counted,
+  ])
+  return rows.length < expected ? undefined : rows
 }
 
 export function queryView(

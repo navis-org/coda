@@ -43,16 +43,8 @@
 import { registerNode } from '../../core/registry'
 import { T, attributeSchema } from '../../core/types'
 import { isMeshesValue, meshTriangleCount } from '../../core/values'
-import { runCleanMeshes } from '../../pyodide/meshes'
-import {
-  changesFaces,
-  checkDropInternalsSize,
-  emptiedItems,
-  isMeshNoOp,
-  meshCleanParamsFrom,
-  meshRequestFrom,
-  meshesFromResult,
-} from '../lib/cleanOps'
+import { MESH_CLEAN_DEFAULTS, isMeshNoOp, meshCleanParamsFrom } from '../lib/cleanOps'
+import { cleanMeshesPass } from '../lib/meshCleanRun'
 
 registerNode({
   type: 'neuron.cleanMeshes',
@@ -73,14 +65,14 @@ registerNode({
       id: 'dropInternals',
       kind: 'boolean',
       label: 'Drop internal membrane',
-      default: false,
+      default: MESH_CLEAN_DEFAULTS.dropInternals,
       help: 'Remove membrane folded inside the cell and cap the openings. Needed for a meaningful surface area or volume. Slow.',
     },
     {
       id: 'openness',
       kind: 'number',
       label: 'Openness cutoff',
-      default: 0.05,
+      default: MESH_CLEAN_DEFAULTS.openness,
       min: 0.01,
       max: 0.5,
       step: 0.01,
@@ -92,7 +84,7 @@ registerNode({
       id: 'rays',
       kind: 'int',
       label: 'Rays per face',
-      default: 16,
+      default: MESH_CLEAN_DEFAULTS.rays,
       min: 4,
       max: 64,
       step: 4,
@@ -104,7 +96,7 @@ registerNode({
       id: 'passes',
       kind: 'int',
       label: 'Passes',
-      default: 3,
+      default: MESH_CLEAN_DEFAULTS.passes,
       min: 1,
       max: 6,
       step: 1,
@@ -116,14 +108,14 @@ registerNode({
       id: 'fillHoles',
       kind: 'boolean',
       label: 'Fill holes',
-      default: false,
+      default: MESH_CLEAN_DEFAULTS.fillHoles,
       help: 'Close every hole in the mesh, including any it arrived with. Needed before measuring an enclosed volume.',
     },
     {
       id: 'ratio',
       kind: 'number',
       label: 'Keep faces',
-      default: 1,
+      default: MESH_CLEAN_DEFAULTS.ratio,
       min: 0.01,
       max: 1,
       step: 0.05,
@@ -133,7 +125,7 @@ registerNode({
       id: 'smooth',
       kind: 'int',
       label: 'Smoothing passes',
-      default: 0,
+      default: MESH_CLEAN_DEFAULTS.smooth,
       min: 0,
       max: 50,
       step: 1,
@@ -143,7 +135,7 @@ registerNode({
       id: 'method',
       kind: 'enum',
       label: 'Filter',
-      default: 'taubin',
+      default: MESH_CLEAN_DEFAULTS.method,
       options: [
         { value: 'taubin', label: 'Taubin — does not shrink' },
         { value: 'laplacian', label: 'Laplacian — plain, shrinks' },
@@ -157,7 +149,7 @@ registerNode({
       id: 'volumeCorrection',
       kind: 'boolean',
       label: 'Correct volume',
-      default: false,
+      default: MESH_CLEAN_DEFAULTS.volumeCorrection,
       advanced: true,
       visibleIf: (params) => Number(params.smooth) > 0,
       help: 'Rescale the smoothed mesh so its volume matches the original. Worth turning on with Laplacian, rarely needed with Taubin.',
@@ -192,25 +184,22 @@ registerNode({
     // defaults to off, so a freshly wired node is the ordinary state rather than an error.
     if (isMeshNoOp(params)) return { out: value }
 
-    checkDropInternalsSize(ctx, value, params)
-
     ctx.progress(
       0.01,
       `${value.items.length} meshes · ${meshTriangleCount(value).toLocaleString()} tris`,
     )
-    const result = await runCleanMeshes(meshRequestFrom(value, params), {
-      onProgress: ctx.progress,
+    const { meshes, emptied } = await cleanMeshesPass(value, params, {
+      warn: ctx.warn,
       signal: ctx.signal,
+      onProgress: ctx.progress,
     })
-
-    const empty = emptiedItems(result.faceOffsets)
-    if (empty > 0) {
+    if (emptied > 0) {
       ctx.warn(
-        `${empty} of ${value.items.length} meshes came back with no faces. They stay in ` +
+        `${emptied} of ${value.items.length} meshes came back with no faces. They stay in ` +
           `the collection so the attribute table lines up. The usual cause is a mesh wound ` +
           `inside out, which \`Drop internal membrane\` removes as entirely internal.`,
       )
     }
-    return { out: meshesFromResult(value, result, !changesFaces(params)) }
+    return { out: meshes }
   },
 })

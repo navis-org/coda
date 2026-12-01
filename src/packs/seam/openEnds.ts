@@ -79,6 +79,7 @@ import type { NeuronId } from '../../core/ids'
 import { idText, isSegmentId } from '../../core/ids'
 import { caveServerFor } from '../../data/cave/datastack'
 import { somataFor, somataLive } from '../../data/cave/nuclei'
+import type { LiveSomata } from '../../data/cave/nuclei'
 import { grapheneFor } from '../../data/cave/rootIds'
 import { noLongerCurrent, notRoots } from './rootMoment'
 import {
@@ -264,28 +265,12 @@ export const openEndsNode = packNode({
       const refusal = notNanometres(what, units)
       if (refusal) throw new Error(refusal)
     }
-    const id = String(ctx.params.model)
-    const model = openEndModel(id)
-    if (!model) throw new Error(unknownModel(id))
-
-    const { session, config } = await openWindowModel({
-      model,
-      task: OPEN_END_TASK,
+    const model = await openOpenEndModel(String(ctx.params.model), {
       download: ctx.params.download === true,
       downloadShare: DOWNLOAD_SHARE,
       signal: ctx.signal,
       progress: (fraction, note) => ctx.progress(fraction, note),
-      // `e_tip` is defined over pooled cells, so the cell size is part of the question and not a
-      // default this node may pick. A checkpoint that does not publish one was not scored this
-      // way, and guessing 0.5 µm would be answering with a number nobody fitted.
-      check: (parsed) =>
-        parsed.scan
-          ? undefined
-          : `${model.label} publishes no \`scan\` block, so there is no cell size to pool its ` +
-            'scores at. This node needs a checkpoint scored over a whole neuron.',
     })
-    // Narrowed by `check`, which refused before the weights were fetched.
-    const scan = config.scan!
 
     const bySkeletonId = new Map<string, SkeletonGeometry>()
     for (const item of given?.items ?? []) bySkeletonId.set(String(item.id), item)
@@ -294,12 +279,11 @@ export const openEndsNode = packNode({
      * SEAM's numbers with the card's three laid over them: the kink constants have no field of
      * their own, so spreading is what keeps them from being three more numbers to keep in step.
      */
-    const rule: TipRule = {
-      ...SEAM_TIP_RULE,
-      pruneUm: Math.max(0, Number(ctx.params.prune)),
-      healUm: Math.max(0, Number(ctx.params.heal)),
-      somaUm: Math.max(0, Number(ctx.params.somaMask)),
-    }
+    const rule = tipRuleOf({
+      pruneUm: Number(ctx.params.prune),
+      healUm: Number(ctx.params.heal),
+      somaUm: Number(ctx.params.somaMask),
+    })
     const kinks = Boolean(ctx.params.kinks)
     const ends: OpenEnd[] = []
     const items = meshes.items
@@ -351,34 +335,20 @@ export const openEndsNode = packNode({
 
         ctx.progress(share(0), `${neuronId}: the skeleton (${i + 1} of ${items.length})`)
         const wired = bySkeletonId.get(neuronId)
-        const made = await tipSkeletons(
-          { ...meshes, items: [item] },
-          wired ? { ...(given as SkeletonsValue), items: [wired] } : undefined,
-          rule,
-          ctx.signal,
-        )
         // The table first where there is one, else whatever the source published with the mesh.
         // Looked up by the spelling the read was asked in (`idText`), never `String` (invariant 8).
         const soma =
           somata.get(idText(item.id) ?? '') ?? (item.soma ? somaPoint(item) : undefined)
-        const tips = tipsOf(made.items[0]!, item, {
+        const found = await meshOpenEnds({
+          meshes: { ...meshes, items: [item] },
+          skeletons: wired ? { ...(given as SkeletonsValue), items: [wired] } : undefined,
           rule,
           kinks,
           ...(soma ? { somaNm: soma } : {}),
-        })
-        unsnapped += tips.unsnapped
-        nearSoma += tips.nearSoma
-        kinkCount += tips.kinks
-        if (tips.positions.length === 0) continue
-
-        const firstUid = endUid
-        endUid += tips.positions.length / 3
-        await scoreTips({
-          mesh: item,
-          tips,
-          session,
-          config,
-          reduceUm: scan.reduceUm,
+          firstUid: endUid,
+          session: model.session,
+          config: model.config,
+          reduceUm: model.reduceUm,
           signal: ctx.signal,
           progress: (done, total) => {
             ctx.progress(
@@ -386,31 +356,19 @@ export const openEndsNode = packNode({
               `${neuronId}: window ${done} of ${total}`,
             )
           },
-          onSettled: (settled, best) => {
-            for (const t of settled) {
-              ends.push({
-                neuronId,
-                endUid: firstUid + t,
-                kind: tips.kinds[t]!,
-                x: tips.positions[t * 3]!,
-                y: tips.positions[t * 3 + 1]!,
-                z: tips.positions[t * 3 + 2]!,
-                eTip: best[t]! === -Infinity ? null : best[t]!,
-              })
-            }
+          onSettled: (settled) => {
+            ends.push(...settled)
             // In the order the final table uses, which is the order they settled in.
             ctx.publish({ tips: openEndsTable(ends) })
           },
         })
+        unsnapped += found.unsnapped
+        nearSoma += found.nearSoma
+        kinkCount += found.kinks
+        endUid += found.ends.length
       }
     } finally {
-      // Neither of these may mask what brought us here, and the second must run whatever the
-      // first does: a failed `close` would otherwise leave the cached tiling — on a large neuron
-      // over a hundred megabytes of float64 mesh — in a heap that never gives it back.
-      await session.close().catch(() => undefined)
-      // The tiling holds the mesh as float64 — on a large neuron, over a hundred megabytes in a
-      // heap that never gives it back. Nothing follows this run, so it goes.
-      await forgetSeamScan().catch(() => undefined)
+      await model.close()
     }
 
     if (skipped > 0) ctx.warn(`${skipped} of ${items.length} meshes have no faces, so no tips.`)
@@ -446,6 +404,153 @@ export const openEndsNode = packNode({
     return { tips: openEndsTable(ends) }
   },
 })
+
+/**
+ * SEAM's tip rule with a caller's three numbers laid over it (the kink constants have no field of
+ * their own, so spreading is what keeps them in step). Negative numbers are 0.
+ */
+export function tipRuleOf(over: {
+  readonly pruneUm: number
+  readonly healUm: number
+  readonly somaUm: number
+}): TipRule {
+  return {
+    ...SEAM_TIP_RULE,
+    pruneUm: Math.max(0, over.pruneUm),
+    healUm: Math.max(0, over.healUm),
+    somaUm: Math.max(0, over.somaUm),
+  }
+}
+
+/**
+ * The open-end model, opened: its session, its config, the cell size its scores are pooled at,
+ * and `close`, which the caller calls in a `finally`.
+ *
+ * Shared with `seam:findParents`, which finds the ends of every piece it meets with it.
+ */
+export async function openOpenEndModel(
+  id: string,
+  options: {
+    readonly download: boolean
+    readonly downloadShare: number
+    readonly signal?: AbortSignal | undefined
+    readonly progress: (fraction: number, note?: string) => void
+  },
+): Promise<OpenEndModel> {
+  const model = openEndModel(id)
+  if (!model) throw new Error(unknownModel(id))
+  const { session, config } = await openWindowModel({
+    model,
+    task: OPEN_END_TASK,
+    download: options.download,
+    downloadShare: options.downloadShare,
+    signal: options.signal,
+    progress: options.progress,
+    // `e_tip` is defined over pooled cells, so the cell size is part of the question and not a
+    // default this node may pick. A checkpoint that does not publish one was not scored this
+    // way, and guessing 0.5 µm would be answering with a number nobody fitted.
+    check: (parsed) =>
+      parsed.scan
+        ? undefined
+        : `${model.label} publishes no \`scan\` block, so there is no cell size to pool its ` +
+          'scores at. This node needs a checkpoint scored over a whole neuron.',
+  })
+  // Narrowed by `check`, which refused before the weights were fetched.
+  return {
+    session,
+    config,
+    reduceUm: config.scan!.reduceUm,
+    close: async () => {
+      // Neither of these may mask what brought us here, and the second must run whatever the
+      // first does: a failed `close` would otherwise leave the cached tiling — on a large neuron
+      // over a hundred megabytes of float64 mesh — in a heap that never gives it back.
+      await session.close().catch(() => undefined)
+      await forgetSeamScan().catch(() => undefined)
+    },
+  }
+}
+
+/** The open-end model as `openOpenEndModel` opens it. */
+export interface OpenEndModel {
+  readonly session: ModelSession
+  readonly config: WindowConfig
+  readonly reduceUm: number
+  /** Closes the session and drops the cached tiling. Never throws. */
+  close(): Promise<void>
+}
+
+/** What `meshOpenEnds` is asked: one neuron's mesh, and the model and rule to find its ends with. */
+export interface MeshOpenEndsOptions {
+  /** One item: the neuron's mesh. */
+  readonly meshes: MeshesValue
+  /** One item, where a skeleton is wired: what decides a tip. Else the mesh is skeletonized. */
+  readonly skeletons?: SkeletonsValue | undefined
+  readonly rule: TipRule
+  readonly kinks: boolean
+  readonly somaNm?: readonly [number, number, number]
+  /** The `end_uid` of the first end found here; the rest follow on. */
+  readonly firstUid: number
+  readonly session: ModelSession
+  readonly config: WindowConfig
+  readonly reduceUm: number
+  readonly signal?: AbortSignal | undefined
+  readonly progress?: ((done: number, total: number) => void) | undefined
+  /** The ends settled by one page, in the order they settled. */
+  readonly onSettled?: (ends: readonly OpenEnd[]) => void
+}
+
+/**
+ * One neuron's open ends, found and scored — `seam:openEnds`' work for one mesh, and what
+ * `seam:findParents` runs for every piece of a chain. Called by both, never copied, so a piece's
+ * ends are the ends Find Open Ends would have found for it.
+ */
+export async function meshOpenEnds(options: MeshOpenEndsOptions): Promise<{
+  /** Every tip found, scored: `scoreTips` settles each one or throws. */
+  ends: OpenEnd[]
+  unsnapped: number
+  nearSoma: number
+  kinks: number
+}> {
+  const item = options.meshes.items[0]!
+  const neuronId = String(item.id)
+  const made = await tipSkeletons(
+    options.meshes,
+    options.skeletons,
+    options.rule,
+    options.signal,
+  )
+  const tips = tipsOf(made.items[0]!, item, {
+    rule: options.rule,
+    kinks: options.kinks,
+    ...(options.somaNm ? { somaNm: options.somaNm } : {}),
+  })
+  const counts = { unsnapped: tips.unsnapped, nearSoma: tips.nearSoma, kinks: tips.kinks }
+  const ends: OpenEnd[] = []
+  if (tips.positions.length === 0) return { ends, ...counts }
+  await scoreTips({
+    mesh: item,
+    tips,
+    session: options.session,
+    config: options.config,
+    reduceUm: options.reduceUm,
+    signal: options.signal,
+    progress: options.progress ?? (() => {}),
+    onSettled: (settled, best) => {
+      const now = settled.map((t): OpenEnd => ({
+        neuronId,
+        endUid: options.firstUid + t,
+        kind: tips.kinds[t]!,
+        x: tips.positions[t * 3]!,
+        y: tips.positions[t * 3 + 1]!,
+        z: tips.positions[t * 3 + 2]!,
+        eTip: best[t]! === -Infinity ? null : best[t]!,
+      }))
+      ends.push(...now)
+      options.onSettled?.(now)
+    },
+  })
+  return { ends, ...counts }
+}
 
 interface ScoreTipsOptions {
   readonly mesh: MeshGeometry
@@ -542,6 +647,33 @@ async function scoreTips(options: ScoreTipsOptions): Promise<void> {
 }
 
 /**
+ * Each id's soma from a CAVE nucleus table, in nanometres: read live where the datastack has a
+ * chunkedgraph (`somataLive`), at the materialization where it has none; a failed read named by
+ * `nucleusReadFailure`. What the reader is told of `replaced` and `unknown` is the caller's —
+ * Find Open Ends and Find Parent Neurons say it in their own words.
+ */
+export async function readNuclei(
+  target: CaveTarget,
+  table: string,
+  ids: readonly NeuronId[],
+  options: CaveRequestOptions,
+): Promise<LiveSomata> {
+  try {
+    const server = await caveServerFor(target.datastack, options)
+    const graphene = await grapheneFor(target.datastack, options)
+    if (graphene)
+      return await somataLive(server, graphene, target.datastack, table, ids, options)
+    return {
+      somata: await somataFor(server, target.datastack, target.version, table, ids, options),
+      replaced: new Map<NeuronId, number>(),
+      unknown: [],
+    }
+  } catch (error) {
+    throw await nucleusReadFailure(error, table, target, options)
+  }
+}
+
+/**
  * The neurons worth asking the nucleus table about: each once — a neuron can arrive as several
  * items, and the counts are of neurons — in the chunkedgraph's grammar, since an id it could not
  * parse is not a root to ask about, and with at least `minAreaUm2` of mesh surface (summed over
@@ -600,32 +732,9 @@ async function nucleiFor(
     )
   }
   const options = { deployment: target.deployment, signal: ctx.signal }
-  const server = await caveServerFor(target.datastack, options)
   const ids = askedForNucleus(meshes, Number(ctx.params.nucleusMinAreaUm2))
   if (ids.length === 0) return new Map()
-  const graphene = await grapheneFor(target.datastack, options)
-  const read = async () =>
-    graphene
-      ? await somataLive(server, graphene, target.datastack, table, ids, options)
-      : {
-          somata: await somataFor(
-            server,
-            target.datastack,
-            target.version,
-            table,
-            ids,
-            options,
-          ),
-          replaced: new Map<NeuronId, number>(),
-          unknown: [],
-        }
-  let answer: Awaited<ReturnType<typeof read>>
-  try {
-    answer = await read()
-  } catch (error) {
-    throw await nucleusReadFailure(error, table, target, options)
-  }
-  const { somata, replaced, unknown } = answer
+  const { somata, replaced, unknown } = await readNuclei(target, table, ids, options)
   if (replaced.size > 0) {
     ctx.warn(
       `${noLongerCurrent(replaced, {

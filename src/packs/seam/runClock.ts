@@ -33,7 +33,8 @@
 import { plural } from '../../style/format'
 
 /**
- * The stages, in the order one end meets them.
+ * The stages, in the order one end meets them; Find Parent Neurons' own, which come before an end
+ * is searched, last.
  *
  * Named for what a reader would call them rather than for the function that does them: the
  * report is read by somebody deciding which control to reach for, and `coda_candidate_pool`
@@ -57,6 +58,16 @@ export const STAGES = [
   'cutting patches',
   'running the network',
   'rebuilding the published tables',
+  /*
+   * **Find Parent Neurons' own stages**: before a piece's ends can be searched they have to be
+   * found, on its mesh, as Find Open Ends finds them. Find Merge Candidates is handed its ends and
+   * never charges these.
+   */
+  'fetching meshes',
+  'cleaning meshes',
+  'opening the open-end model',
+  'finding open ends',
+  'looking up nuclei',
 ] as const
 
 export type Stage = (typeof STAGES)[number]
@@ -112,6 +123,13 @@ export interface RunClock {
     patches: number
     /** The chunk cache's counters, where the run had one (`ChunkCache`). */
     reads?: ChunkReads
+    /**
+     * What the wait is divided by, where it is not the ends: Find Parent Neurons' reader waits
+     * for orphans, and an orphan is a dozen ends or one.
+     */
+    per?: { readonly noun: string; readonly count: number }
+    /** The sentence's remedies, where they are not Find Merge Candidates' controls. */
+    levers?: string
   }): TimingReport | undefined
 }
 
@@ -289,7 +307,7 @@ export function runClock(now: () => number = () => performance.now()): RunClock 
     },
     spend: add,
     spent: (stage) => spent.get(stage) ?? 0,
-    report({ ends, patches, reads }) {
+    report({ ends, patches, reads, per, levers }) {
       const elapsed = now() - startedAt
       let total = 0
       for (const ms of spent.values()) total += ms
@@ -298,7 +316,12 @@ export function runClock(now: () => number = () => performance.now()): RunClock 
        * through, and under overlap the sum is the larger of the two and would let a run speak
        * about half a minute it never spent.
        */
-      if (elapsed < TIMING_WORTH_REPORTING_SECONDS * 1000 || ends === 0 || total === 0) {
+      // A run divided by something else (`per`) can be worth a word with no end searched fresh.
+      if (
+        elapsed < TIMING_WORTH_REPORTING_SECONDS * 1000 ||
+        (per?.count ?? ends) === 0 ||
+        total === 0
+      ) {
         return undefined
       }
       const named = [...spent]
@@ -336,7 +359,10 @@ export function runClock(now: () => number = () => performance.now()): RunClock 
         overlap >= OVERLAP_WORTH_SAYING
           ? `, ${Math.round(100 * overlap)}% of it alongside something else`
           : ''
-      const each = `${plural(ends, 'end')} took ${(elapsed / 1000 / ends).toFixed(1)} s each`
+      const unit = per ?? { noun: 'end', count: ends }
+      const each =
+        `${plural(unit.count, unit.noun)} took ${(elapsed / 1000 / unit.count).toFixed(1)} s each` +
+        (per ? ` (${plural(ends, 'end')} searched)` : '')
       const most = [...spent]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 2)
@@ -345,15 +371,32 @@ export function runClock(now: () => number = () => performance.now()): RunClock 
       return {
         said:
           `${each}, mostly ${most.join(' and ')}${cacheClause(reads)}. To speed this up, ` +
-          // `Assess top` only where something was assessed: it is hidden otherwise.
-          (patches > 0
-            ? 'raise `Chunk cache`, lower `Assess top`, or filter the ends above this node.'
-            : 'raise `Chunk cache`, or filter the ends above this node.'),
+          (levers ??
+            // `Assess top` only where something was assessed: it is hidden otherwise.
+            (patches > 0
+              ? 'raise `Chunk cache`, lower `Assess top`, or filter the ends above this node.'
+              : 'raise `Chunk cache`, or filter the ends above this node.')),
         detail:
           `${each}. The stages this node times come to ` +
-          `${(total / 1000 / ends).toFixed(1)} s of work an end${alongside}, in ms: ` +
+          `${(total / 1000 / unit.count).toFixed(1)} s of work an ${unit.noun}${alongside}, in ms: ` +
           `${named.join(', ')}.`,
       }
     },
   }
+}
+
+/**
+ * A run's report where its reader finds it: the sentence on the card, the whole split in the
+ * console (`TimingReport`). Nothing where the run was too short to say anything. The console
+ * line starts with the node's name, which `probe-seam-deorphan.mjs --together` reads it by.
+ */
+export function sayTiming(
+  ctx: { warn(message: string): void },
+  node: string,
+  timing: TimingReport | undefined,
+): void {
+  if (!timing) return
+  ctx.warn(timing.said)
+  // eslint-disable-next-line no-console
+  console.info(`${node}: ${timing.detail}`)
 }

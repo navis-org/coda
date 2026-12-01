@@ -30,6 +30,13 @@ const groups: readonly (readonly string[])[] = [
   ['seam:findMergeCandidates', 'core.filterTable'],
   // Which datastack's segmentation the boxes are read out of.
   ['seam:findMergeCandidates', 'dataset.cave'],
+  // De-orphaning: the same two searches, run piece by piece from a fragment to its neuron.
+  ['seam:findParents', 'seam:findMergeCandidates'],
+  ['seam:findParents', 'seam:openEnds'],
+  ['seam:findParents', 'dataset.cave'],
+  // The pair: chains found by one, judged on the other.
+  ['seam:findParents', 'seam:reviewOrphans'],
+  ['seam:reviewOrphans', 'out.neuroglancer'],
 ]
 
 export default groups

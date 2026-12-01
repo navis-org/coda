@@ -29,6 +29,7 @@
  * the input did not have is looked up in the dataset for its columns — see `lookupNeurons`.
  */
 
+import type { ControlPart } from '../../data/neuroglancer/control'
 import type { Warner } from '../../core/limits'
 import { warnOverThreshold } from '../../core/limits'
 import { warnAboveParam } from '../lib/limitParams'
@@ -557,6 +558,13 @@ registerNode({
   },
 })
 
+/** Each part's categorical slot (`ControlPart`, the review cards' contract); `focus` is apart. */
+const CONTROL_SLOT: Readonly<Record<Exclude<ControlPart, 'focus'>, number>> = {
+  neuron: 0,
+  candidate: 1,
+  accepted: 2,
+}
+
 /**
  * The hue a `Control` row takes, by its `part`.
  *
@@ -572,7 +580,11 @@ registerNode({
 export function controlPartColor(part: unknown): string {
   // An accepted piece in focus: a lighter step of the accepted green (`FOCUS_GREEN`).
   if (part === 'focus') return FOCUS_GREEN
-  const slot = part === 'candidate' ? 1 : part === 'accepted' ? 2 : 0
+  // Own keys only: an inherited name (`constructor`) is no part, and takes the first slot.
+  const slot =
+    typeof part === 'string' && Object.hasOwn(CONTROL_SLOT, part)
+      ? CONTROL_SLOT[part as keyof typeof CONTROL_SLOT]
+      : 0
   return cycleColor(slot, VIEWER_MODE)
 }
 

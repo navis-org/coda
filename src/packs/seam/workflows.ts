@@ -1,6 +1,7 @@
 /**
  * The SEAM pack's ready-made workflows, opened by a shortcut (`packs/shortcuts.ts`, `workflow:
- * true`): `coda.science/seam-aedes` switches the pack on and opens the Aedes one.
+ * true`): `coda.science/seam-aedes` switches the pack on and opens the Aedes proofreading one,
+ * `coda.science/seam-orphans` the de-orphaning one (`docs/seam-deorphan-plan.md`).
  *
  * **Built from the node definitions, not stored as a file.** Every node starts from
  * `defaultParams`, so a param added later is there with its default, and a type, port or param
@@ -26,6 +27,7 @@ import type {
 import { GRAPH_FORMAT_VERSION } from '../../core/graph'
 import type { ParamValues } from '../../core/node'
 import { requireNodeDef } from '../../core/registry'
+import { BIG_CHUNK_CACHE_MB } from './searchShared'
 
 interface Card {
   id: string
@@ -213,7 +215,7 @@ export function aedesProofreading(): CodaGraph {
         id: 'search',
         type: 'seam:findMergeCandidates',
         at: [2411, -287],
-        params: { download: true, chunkCacheMb: 1024 },
+        params: { download: true, chunkCacheMb: BIG_CHUNK_CACHE_MB },
         hints: [
           {
             text: 'Run the assessor to find and rank potential continuations at each tip.',
@@ -260,6 +262,92 @@ export function aedesProofreading(): CodaGraph {
       ['dataset', 'dataset', 'review', 'dataset'],
       // The dotted wire: which accepted pieces to extend. A reference, so not a cycle.
       ['review', 'extended', 'search', 'review'],
+      ...VIEWER_WIRES,
+    ],
+    reviewLayout(),
+  )
+}
+
+/**
+ * Joining Aedes orphans to their neurons (`docs/seam-deorphan-plan.md`, phase 5): Input IDs →
+ * Find Parent Neurons, with the nucleus table that tells it a parent → Review Orphans, with a
+ * Neuroglancer card the review card drives and the dotted wire back that hands rejects to the
+ * search. The review card and the viewer share a dashboard tab, as in the proofreading workflow.
+ *
+ * **Input IDs opens empty** (user, 2026-11-30): the orphans are the reader's, and there is no
+ * example set to show. Nothing runs on opening, so an empty list costs nothing; the hint says
+ * where they go. `Allow model download` is ticked, as in the proofreading workflow.
+ */
+export function aedesOrphans(): CodaGraph {
+  return graphOf(
+    'De-orphan Aedes',
+    'Orphan fragments of the Aedes brain, the chain of merges that joins each to its neuron, and ' +
+      'the review card. Paste orphan root IDs into Input IDs and press Run, then review on the ' +
+      'dashboard.',
+    [
+      {
+        id: 'dataset',
+        type: 'dataset.cave',
+        at: [100, -700],
+        params: { datastack: AEDES_DATASTACK },
+      },
+      {
+        id: 'ids',
+        type: 'neuron.inputIds',
+        at: [100, -267],
+        hints: [
+          {
+            text: 'Paste the root IDs of the orphan fragments to join, separated by commas, spaces or new lines. Small to medium fragments: one of `Parent from (chunks)` or more counts as a parent itself.',
+            tone: 'tip',
+          },
+        ],
+      },
+      {
+        id: 'parents',
+        type: 'seam:findParents',
+        at: [470, -287],
+        params: {
+          download: true,
+          nucleusTable: AEDES_NUCLEI,
+          chunkCacheMb: BIG_CHUNK_CACHE_MB,
+        },
+        hints: [
+          {
+            text: 'Extends each orphan, piece by piece, until it reaches a body with a nucleus or a large one: its parent. Up to `Chains per orphan` chains each, best first.',
+            tone: 'tip',
+          },
+        ],
+      },
+      {
+        id: 'review',
+        type: 'seam:reviewOrphans',
+        at: [840, -645],
+        hints: [
+          {
+            text: 'Judge each orphan’s chain as a whole (accept, reject or unsure), then Submit the accepted merges, one parent at a time.',
+            tone: 'tip',
+          },
+        ],
+      },
+      viewerCard([1493, -665]),
+      {
+        id: 'note',
+        type: 'note.text',
+        at: [420, -860],
+        params: {
+          text: 'Paste your orphan IDs into "Input IDs", then press run. For reviewing the chains, open the Dashboard (grid symbol in the top left or `D` keyboard shortcut).',
+        },
+        size: { width: 380, height: 123 },
+      },
+    ],
+    [
+      ['dataset', 'dataset', 'parents', 'dataset'],
+      ['ids', 'neurons', 'parents', 'neurons'],
+      ['parents', 'chains', 'review', 'chains'],
+      ['parents', 'links', 'review', 'links'],
+      ['dataset', 'dataset', 'review', 'dataset'],
+      // The dotted wire: the rejected chains, so the search offers the next best. A reference.
+      ['review', 'rejected', 'parents', 'review'],
       ...VIEWER_WIRES,
     ],
     reviewLayout(),

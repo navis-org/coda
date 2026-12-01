@@ -46,12 +46,14 @@ import { prepareMerges } from '../../packs/seam/mergeBatch'
 import type { PlannedMerge, ReadyPlan } from '../../packs/seam/mergePlan'
 import { planMerges } from '../../packs/seam/mergePlan'
 import type { MergeProgress, MergeRecordEntry } from '../../packs/seam/mergeRecord'
-import { appendRecorded, decodeRecord } from '../../packs/seam/mergeRecord'
-import type { QueueTip } from '../../packs/seam/reviewQueue'
-import { reviewStateOf } from '../../packs/seam/reviewQueue'
+import { MERGE_RECORD_PARAM, appendRecorded, decodeRecord } from '../../packs/seam/mergeRecord'
+import type { QueueTip, Verdicts } from '../../packs/seam/reviewQueue'
 import { queueVerdict, verdictInput } from '../../packs/seam/verdictRecord'
 import type { WriteHold } from '../../store/graphStore'
 import { useGraphStore } from '../../store/graphStore'
+import { caveScopeOf } from '../../nodes/lib/caveParams'
+import { caveServerLabel } from '../../data/cave/deployments'
+import { formatNumber } from '../../style/format'
 import { isTourActive } from '../tour/tourState'
 
 /** How long a merge still out holds Submit; after it, the answer is no longer recorded. */
@@ -75,6 +77,16 @@ export interface SubmitRequest {
   readonly datasetId: string
   readonly queue: readonly QueueTip[]
   readonly reviewedRoot: string
+  /**
+   * The queue and its verdicts, read from the card's params **live**, at every plan, so a verdict
+   * changed since the press is the one merged — one reading, so the two cannot disagree. The
+   * session trusts it: it is the card's to say what was accepted.
+   */
+  readonly stateOf: (params: Readonly<Record<string, unknown>>) => {
+    readonly queue: readonly QueueTip[]
+    readonly verdicts: Verdicts
+    readonly unjudged?: ReadonlyMap<string, string> | undefined
+  }
 }
 
 export type SubmitSession =
@@ -236,17 +248,17 @@ async function plan(request: SubmitRequest): Promise<void> {
   const params = liveParams(request.nodeId)
   // Live, as the record is: a verdict changed since the press is the reader's latest word.
   // Auto-extend's accepts with them, as the card reads them (`reviewStateOf`).
-  const { verdicts, unjudged } = reviewStateOf(params, request.queue)
+  const { queue, verdicts, unjudged } = request.stateOf(params)
   let made
   try {
     made = await planMerges(
       {
         datastack: request.datastack,
-        queue: request.queue,
+        queue,
         reviewedRoot: request.reviewedRoot,
         verdicts,
         unjudged,
-        record: decodeRecord(params['merges']),
+        record: decodeRecord(params[MERGE_RECORD_PARAM.id]),
         // Only while this check is the one under way: a closed or re-asked one says nothing.
         // Drawn only on the card's button, while the check is all there is: a Re-check counts
         // under the open overlay, and says nothing.
@@ -279,7 +291,8 @@ async function plan(request: SubmitRequest): Promise<void> {
     if (refused) return endWith(`Submit was not opened: ${refused}`)
   }
   publish({
-    request,
+    // With the queue planned from: what the overlay frames, which the press's may not be.
+    request: { ...request, queue },
     phase: 'ready',
     plan: made,
     plannedAt: Date.now(),
@@ -305,7 +318,7 @@ export function appendHeld(card: Card, change: (now: unknown) => string): string
   try {
     const hold = useGraphStore.getState().holdForWrite(card.docId, card.nodeId)
     try {
-      hold.update('merges', change)
+      hold.update(MERGE_RECORD_PARAM.id, change)
     } finally {
       hold.release()
     }
@@ -463,7 +476,7 @@ export function confirmSubmit(merges: readonly PlannedMerge[]): void {
       progress: (candidateRoot, state) =>
         show({ progress: new Map(live.progress).set(candidateRoot, state) }),
       record: (entry, neuronRoot, intoNeuron) => {
-        hold.update('merges', (now) => appendRecorded(now, entry))
+        hold.update(MERGE_RECORD_PARAM.id, (now) => appendRecorded(now, entry))
         // The batch says where the neuron is: a merge onto pieces short of it moves those.
         if (neuronRoot !== live.neuronRoot) show({ neuronRoot })
         for (const id of intoNeuron) autoSent = sendAutoAccepted(id) || autoSent
@@ -550,4 +563,88 @@ export function resetSubmit(): void {
   planning?.abort()
   planning = undefined
   publish(undefined)
+}
+
+/** What every review card's Submit asks of where it stands, before and after its own reasons. */
+export interface SubmitPressAt {
+  readonly docId: string
+  readonly nodeId: string
+  readonly sourceId: string | undefined
+  readonly datasetId: string | undefined
+  /** Whether a token is held for the dataset's deployment (`getToken`, followed). */
+  readonly signedIn: boolean
+  readonly submitting: SubmitState
+}
+
+/** What a card's Submit sends, beside what the gate fills in: its queue, root and reading. */
+export type SubmitFields = Pick<SubmitRequest, 'queue' | 'reviewedRoot' | 'stateOf'>
+
+/**
+ * What pressing a review card's Submit would do: open a session, or nothing, for the reason
+ * given. **One gate for both cards** (Proofread Merges, Review Orphans), since it stands in front
+ * of a write: this card's own Submit first — it is what the button is showing — then the dataset,
+ * the deployment and the sign-in, then the card's own word (`card`: its reason, or what it
+ * sends), and another card's Submit last. One function, so the button's reason and the request
+ * it sends cannot disagree.
+ */
+export function pressSubmit(
+  at: SubmitPressAt,
+  card: string | SubmitFields,
+): { blocked: string } | { request: SubmitRequest } {
+  const blocked = (why: string) => ({ blocked: why })
+  if (at.submitting === 'planning' || at.submitting === 'open') {
+    return blocked('Submit is open.')
+  }
+  if (at.submitting === 'running') return blocked('Merges are being sent.')
+  if (at.submitting === 'waiting') return blocked(STILL_OUT_NOTICE)
+  if (!at.sourceId || !at.datasetId) {
+    return blocked('Wire a CAVE Dataset into `Dataset` to submit merges.')
+  }
+  // The scope the record is read for, so the card's count and Submit's plan read the same one.
+  const target = caveScopeOf({ sourceId: at.sourceId, datasetId: at.datasetId })
+  if (!target) return blocked('Only a CAVE dataset’s segmentation can be merged into.')
+  if (!at.signedIn) {
+    return blocked(
+      `Sign in to ${caveServerLabel(target.deployment)} (Sources) to submit merges.`,
+    )
+  }
+  if (typeof card === 'string') return blocked(card)
+  if (at.submitting === 'other')
+    return blocked('Another card’s Submit is open. Close it first.')
+  return {
+    request: {
+      queue: card.queue,
+      reviewedRoot: card.reviewedRoot,
+      stateOf: card.stateOf,
+      // The gate's own, last: where it merges is what it checked.
+      docId: at.docId,
+      nodeId: at.nodeId,
+      deployment: target.deployment,
+      datastack: target.datastack,
+      sourceId: at.sourceId,
+      datasetId: at.datasetId,
+    },
+  }
+}
+
+/** The Submit button's text while this card's Submit is under way. */
+const SUBMIT_LABEL: Partial<Record<SubmitState, string>> = {
+  planning: 'Checking… (cancel)',
+  open: 'Submit open',
+  running: 'Merging…',
+}
+
+/**
+ * A review card's Submit button text: how far its check has got (`useSubmitChecked`), where its
+ * Submit is under way, else `idle` — the card's own count.
+ */
+export function submitLabel(
+  state: SubmitState,
+  checked: SubmitChecked | undefined,
+  idle: string,
+): string {
+  if (checked) {
+    return `Checking ${formatNumber(checked.done)} of ${formatNumber(checked.total)}… (cancel)`
+  }
+  return SUBMIT_LABEL[state] ?? idle
 }

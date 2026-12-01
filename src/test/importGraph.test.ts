@@ -141,11 +141,17 @@ interface WriteChain {
 }
 
 const CHAINS: readonly WriteChain[] = [
-  // Merges: the batch, the review card's Submit session (phase 6), its overlay and card.
+  // Merges: the batch, the review cards' Submit session (phase 6), its overlay and the two
+  // cards — Proofread Merges, and Review Orphans, whose chains it submits a parent at a time.
   {
     writes: 'packs/seam/mergeBatch.ts',
     starts: 'ui/seam/mergeSession.ts',
-    opens: ['ui/seam/MergeSubmitHost.tsx', 'ui/seam/ReviewBody.tsx'],
+    opens: [
+      'ui/seam/MergeSubmitHost.tsx',
+      'ui/seam/ReviewBody.tsx',
+      'ui/seam/OrphanBody.tsx',
+      'ui/seam/SubmitControls.tsx',
+    ],
     canaries: ['packs/seam/mergeBatch.test.ts', 'ui/seam/mergeSession.test.ts'],
   },
   // Splits (`docs/split-gallery-plan.md`, phase 4): the write, Accept, the gallery's overlay.

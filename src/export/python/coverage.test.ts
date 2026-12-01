@@ -32,6 +32,14 @@ const NO_EMITTER: Record<string, string> = {
     'themselves are worth emitting and the Tips output already is them. The skeleton half *is* ' +
     'emittable \u2014 Skeletonize Meshes and Simplify Skeletons both emit \u2014 so a reader ' +
     'wanting the tips without the scores can build them on the canvas and export that.',
+  'seam:reviewOrphans':
+    'A review card: what it publishes is the reader\u2019s verdicts, which the Verdicts output ' +
+    'already is. There is nothing for a notebook to compute.',
+  'seam:findParents':
+    'Runs Find Open Ends and Find Merge Candidates on every piece of a chain, so it has neither ' +
+    'node\u2019s emitter for the same reasons: each would be a second implementation checked ' +
+    'against nothing. What is worth emitting is the answer, and the Chains and Links outputs ' +
+    'already are it.',
   'seam:findMergeCandidates':
     'The search is a 6 µm box of segmentation per open end, decoded, turned into roots at a ' +
     'materialization, and measured by a vendored numpy step running in Pyodide \u2014 then ' +

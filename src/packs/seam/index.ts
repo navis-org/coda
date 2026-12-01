@@ -39,6 +39,8 @@
  */
 
 import type { PackDefinition } from '../../core/registry'
+import { findParentsNode } from './findParents'
+import { reviewOrphansNode } from './reviewOrphans'
 import { openEndsNode } from './openEnds'
 import { reviewNode } from './review'
 import { suggestMergesNode } from './suggestMerges'
@@ -50,5 +52,12 @@ export const seam: PackDefinition = {
   description: 'Nodes that run a model over a reconstruction to look for segmentation errors.',
   defaultOn: false,
   glyph: 'seam:loadMergeCandidates',
-  nodes: [suggestionsNode, suggestMergesNode, reviewNode, openEndsNode],
+  nodes: [
+    suggestionsNode,
+    suggestMergesNode,
+    reviewNode,
+    openEndsNode,
+    findParentsNode,
+    reviewOrphansNode,
+  ],
 }

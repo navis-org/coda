@@ -65,6 +65,27 @@ const glyphs: Readonly<Record<string, readonly GlyphShape[]>> = {
     ['path', { d: 'M19.5 2.5v4' }],
     ['path', { d: 'M7 6.5h3.5M9.5 5l1.5 1.5-1.5 1.5' }],
   ],
+  /*
+   * Find Parent Neurons' chain with a tick beside it, as Proofread Merges is Load Merge
+   * Candidates' drawing with one: this is where the chain is judged.
+   */
+  'seam:reviewOrphans': [
+    ['path', { d: 'M3 21l2.5-2.5' }],
+    ['path', { d: 'M7.5 16.5l2.5-2.5' }],
+    ['path', { d: 'M12 12l2.5-2.5M16.5 7.5 21 3' }],
+    ['path', { d: 'M15 18.5l2 2 4.5-5' }],
+  ],
+  /*
+   * A small piece on its own, two more stepping up from it, and a neuron's arbour at the top:
+   * the orphan, the chain and the parent. The steps are short and apart — each is a merge still
+   * to be made — and only the arbour branches, since branching is what makes it a neuron.
+   */
+  'seam:findParents': [
+    ['path', { d: 'M3 21l2.5-2.5' }],
+    ['path', { d: 'M7.5 16.5l2.5-2.5' }],
+    ['path', { d: 'M12 12l2.5-2.5' }],
+    ['path', { d: 'M16.5 7.5 21 3M18.5 5.5H22M18.5 5.5V2' }],
+  ],
 }
 
 export default glyphs

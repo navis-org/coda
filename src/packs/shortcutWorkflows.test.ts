@@ -81,5 +81,23 @@ describe('a shortcut’s workflow', () => {
       )
       expect(errors.filter((line) => !line.startsWith('ids:'))).toEqual([])
     })
+
+    it('infers without an error once an ID is in place', () => {
+      // A workflow may open with Input IDs empty (`seam-orphans`): its error then hides the rest.
+      const filled = {
+        ...graph,
+        nodes: graph.nodes.map((node) =>
+          node.type === 'neuron.inputIds'
+            ? { ...node, params: { ...node.params, ids: '1' } }
+            : node,
+        ),
+      }
+      const errors = Object.entries(inferGraph(filled).nodes).flatMap(([node, types]) =>
+        types.issues
+          .filter((issue) => issue.severity === 'error')
+          .map((i) => `${node}: ${i.message}`),
+      )
+      expect(errors).toEqual([])
+    })
   })
 })

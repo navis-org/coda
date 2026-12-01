@@ -25,9 +25,21 @@
  */
 
 import { groupBy } from '../../core/collections'
+import { LruMap } from '../../core/lruMap'
 import type { NeuronId } from '../../core/ids'
 import { idText } from '../../core/ids'
-import { queryTableChecked, queryTableLive } from './api'
+import {
+  countTable,
+  materializedCount,
+  queryTableChecked,
+  queryTableLive,
+  queryWholeTableLive,
+} from './api'
+import { materializationsFor, versionFrozenAt } from './datastack'
+import { memoPromise, shareInFlight } from '../memoPromise'
+import type { SharedAsk } from '../memoPromise'
+import { throwIfAborted } from '../../core/slice'
+import { CaveError } from './client'
 import type { CaveRequestOptions, CaveRow } from './client'
 import { deploymentKey } from './deployments'
 import type { GrapheneSource } from './graphene'
@@ -43,6 +55,9 @@ const inFlight = new Map<string, Promise<unknown>>()
 export function resetNuclei(): void {
   known.clear()
   inFlight.clear()
+  wholeTables.clear()
+  readingWhole.clear()
+  counts.clear()
 }
 
 /** The columns and units every nucleus read asks for, and the cost of one coming back short. */
@@ -153,6 +168,161 @@ export async function somataLive(
     { keepAbsent: false },
   )
   return { somata, replaced, unknown }
+}
+
+/**
+ * The most rows a table may have to be read whole: far below any deployment's row cap (CAVE's
+ * engine default is 200,000), so a table this size cannot plausibly grow past the cap between a
+ * materialization and a moment and come back short unnoticed — the one truncation the count
+ * check cannot see. `nuclei_v1_aedes` is 73,274. A bigger table goes root by root.
+ */
+const WHOLE_TABLE_MAX_ROWS = 100_000
+
+/**
+ * Each nucleus table's roots at a moment — the current orphan's and the next one's — or `null`
+ * where the table was judged not to be read whole (too big, no materialization, fewer rows than
+ * its count). A failed request is not a judgement and is not kept.
+ */
+const wholeTables = new LruMap<string, ReadonlySet<NeuronId> | null>(2)
+/** The whole reads under way, shared between everybody who asks (`shareInFlight`). */
+const readingWhole = new Map<string, SharedAsk>()
+/** Each table's `count=true` at a materialization: it cannot change under the key. */
+const counts = new Map<string, Promise<number>>()
+
+/** The newest usable materialization frozen at or before `at`, else the oldest. */
+async function versionBefore(
+  datastack: string,
+  at: number,
+  options: CaveRequestOptions,
+): Promise<number | undefined> {
+  const versions = await materializationsFor(datastack, options)
+  return (
+    versions.find(
+      (v) => (versionFrozenAt(options.deployment, datastack, v) ?? Infinity) <= at,
+    ) ?? versions.at(-1)
+  )
+}
+
+/**
+ * One whole read at a moment, judged: the roots, or `null` where the table should not be read
+ * whole. Gated first on the materialization's own row count (cheap, precomputed — fine for a
+ * size, never for truncation), then the rows held to a `count=true` query of the materialization
+ * frozen at or before the moment, run alongside the read (`queryWholeTableLive`).
+ */
+async function readWhole(
+  server: string,
+  datastack: string,
+  table: string,
+  at: number,
+  options: CaveRequestOptions,
+): Promise<ReadonlySet<NeuronId> | null> {
+  const version = await versionBefore(datastack, at, options)
+  if (version === undefined) return null
+  // A table absent from that materialization (made after it) is a judgement, kept; any other
+  // failure is not, and the next question asks again.
+  const notThere = (error: unknown) => {
+    if (error instanceof CaveError && error.status === 404) return null
+    throw error
+  }
+  const size = await materializedCount(server, datastack, version, table, options).catch(
+    notThere,
+  )
+  if (typeof size !== 'number' || !Number.isFinite(size) || size > WHOLE_TABLE_MAX_ROWS) {
+    return null
+  }
+  // Shared between reads at several moments, so it carries none of their signals.
+  const counted = memoPromise(
+    counts,
+    deploymentKey(options.deployment, `${datastack}|${version}|${table}`),
+    () => countTable(server, datastack, version, { table }, { ...options, signal: undefined }),
+    { keep: 'resolved' },
+  )
+  const rows = await queryWholeTableLive(
+    server,
+    datastack,
+    at,
+    { table, columns: ['id', 'pt_root_id'] },
+    counted.catch(notThere).then((count) => count ?? Infinity),
+    options,
+  )
+  if (!rows) return null
+  const roots = new Set<NeuronId>()
+  for (const row of rows) {
+    const root = idText(row['pt_root_id'] ?? null)
+    if (root && root !== '0') roots.add(root)
+  }
+  return roots
+}
+
+/**
+ * **Every root holding a nucleus at `at`**, from one read of the whole live table — or
+ * `undefined` where it is not to be read whole (`readWhole`'s judgement, kept) or the read failed
+ * (not kept: the next question tries again). The two latest moments are kept.
+ *
+ * **Shared, and carrying nobody's signal** (`shareInFlight`): a Cancel stops this caller waiting,
+ * and the read stops only when nobody waits for it any more — a run cancelled mid-read leaves
+ * nothing running at the server. Asked `quiet`, since a refusal here only means the slower road.
+ */
+export async function nucleusTableAt(
+  server: string,
+  datastack: string,
+  table: string,
+  at: number,
+  options: CaveRequestOptions,
+): Promise<ReadonlySet<NeuronId> | undefined> {
+  const key = deploymentKey(options.deployment, `${datastack}|${table}|${at}`)
+  try {
+    await shareInFlight(
+      [key],
+      (one) => wholeTables.get(one) !== undefined,
+      readingWhole,
+      async (_mine, signal) => {
+        const roots = await readWhole(server, datastack, table, at, {
+          ...options,
+          signal,
+          quiet: true,
+        })
+        wholeTables.set(key, roots)
+      },
+      options.signal,
+    )
+  } catch {
+    throwIfAborted(options.signal)
+    return undefined
+  }
+  const held = wholeTables.get(key)
+  if (held === undefined) return undefined
+  // A read is a use: the current orphan's moment must not be the next one evicted.
+  wholeTables.set(key, held)
+  return held ?? undefined
+}
+
+/**
+ * Which of `ids` hold a nucleus at `at`, for roots the caller knows stand at that moment (the
+ * moment a search read them): from the whole table where it can be had (`nucleusTableAt`, user,
+ * 2026-12-01 — a live query's cost is its overhead, not its rows), else in one root-by-root
+ * query, which is also where a table that cannot be read says so.
+ */
+export async function nucleiHeldAt(
+  server: string,
+  datastack: string,
+  table: string,
+  ids: readonly NeuronId[],
+  at: number,
+  options: CaveRequestOptions,
+): Promise<ReadonlySet<NeuronId>> {
+  if (ids.length === 0) return new Set()
+  const whole = await nucleusTableAt(server, datastack, table, at, options)
+  if (whole) return new Set(ids.filter((id) => whole.has(id)))
+  const rows = await queryTableLive(
+    server,
+    datastack,
+    at,
+    { table, idsIn: { pt_root_id: ids }, columns: ['id', 'pt_root_id'] },
+    CONSEQUENCE,
+    options,
+  )
+  return new Set(rows.flatMap((row) => idText(row['pt_root_id'] ?? null) ?? []))
 }
 
 /**

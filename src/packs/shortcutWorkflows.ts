@@ -7,10 +7,11 @@
  */
 
 import type { CodaGraph } from '../core/graph'
-import { aedesProofreading } from './seam/workflows'
+import { aedesOrphans, aedesProofreading } from './seam/workflows'
 
 const WORKFLOWS: Readonly<Record<string, () => CodaGraph>> = {
   'seam-aedes': aedesProofreading,
+  'seam-orphans': aedesOrphans,
 }
 
 /** The ids with a workflow here, for `shortcutWorkflows.test.ts` to hold against `SHORTCUTS`. */

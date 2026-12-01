@@ -243,10 +243,19 @@ export interface AutoFirst {
  * object.
  */
 export function autoTakes(first: AutoFirst, minQ?: number): boolean {
-  if (first.shown !== true || first.organelle === true) return false
+  if (first.shown !== true) return false
   if (minQ !== undefined && !(typeof first.q === 'number' && first.q >= minQ)) return false
   if (typeof first.l2Chunks === 'number' && first.l2Chunks >= LARGE_PIECE_CHUNKS) return false
-  return isNodeId(first.id)
+  return takeablePiece(first)
+}
+
+/**
+ * What any automatic taking of a candidate refuses, whatever its score and size: an organelle,
+ * and anything that is not a real object. Auto-extend (`autoTakes`) and de-orphaning's walk
+ * (`chains.ts`) both call it, so a refusal added here reaches both.
+ */
+export function takeablePiece(candidate: Pick<AutoFirst, 'id' | 'organelle'>): boolean {
+  return candidate.organelle !== true && isNodeId(candidate.id)
 }
 
 /** What `autoTakesLower` asks of one of an end's lower candidates (rank 2 and down). */

@@ -222,7 +222,7 @@ export interface FrameKeysMessage {
   altDigits: boolean
   findPath?: boolean
   /**
-   * The review keys (`REVIEW_KEY_CODES`) only while a Proofread Merges card is open: `G` is also
+   * The review keys (`REVIEW_KEY_CODES`) only while a review card is open: `G` is also
    * neuroglancer's multicut swap-group (`shift?+keyg`), which a frame claiming it always took from
    * every CAVE card. Absent: off.
    */

@@ -62,13 +62,14 @@ import {
 import type { CSSProperties, ReactNode } from 'react'
 
 import type { CodaGraph } from '../../core/graph'
-import { referrerOf } from '../../core/graph'
+import { feedsFrom, referrerOf } from '../../core/graph'
 import { enumValue } from '../../core/node'
 import { errorMessage } from '../../core/errors'
 import { getNodeDef } from '../../core/registry'
 import { countStrings } from '../../core/collections'
 import { isTableValue } from '../../core/values'
 import {
+  reviewStateOf,
   acceptedElsewhere,
   acceptedPieces,
   acceptedByRoot,
@@ -149,6 +150,7 @@ import {
 import { getSource } from '../../data/source'
 import type { FollowEntry, PieceFollow } from '../../packs/seam/mergeRecord'
 import {
+  MERGE_RECORD_PARAM,
   appendEntry,
   decodeRecord,
   isFollow,
@@ -156,7 +158,6 @@ import {
   rootNow,
 } from '../../packs/seam/mergeRecord'
 import { caveScopeOf } from '../../nodes/lib/caveParams'
-import { caveServerLabel } from '../../data/cave/deployments'
 import { getToken, subscribeTokens } from '../../data/cave/credentials'
 import { rootCurrency } from '../../packs/seam/rootCurrency'
 import { onEdit } from '../../data/cave/rootEdits'
@@ -165,14 +166,12 @@ import { IssueText } from '../IssueText'
 import { ContextMenu } from '../menu/ContextMenu'
 import { copyText } from '../export'
 import { useLatest } from '../useLatest'
+import { SubmitButton } from './SubmitControls'
 import type { SubmitRequest, SubmitState } from './mergeSession'
 import {
-  STILL_OUT_NOTICE,
   appendHeld,
-  closeSubmit,
-  openSubmit,
+  pressSubmit,
   submitStateOf,
-  useSubmitChecked,
   useSubmitState,
   verdictsHeld,
 } from './mergeSession'
@@ -248,9 +247,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * compares snapshots by identity, so selecting the array would re-render on every graph change
    * (invariant 7).
    */
-  const driving = useGraphStore((s) =>
-    s.graph.edges.some((edge) => edge.source === node.id && edge.sourceHandle === 'current'),
-  )
+  const driving = useGraphStore((s) => feedsFrom(s.graph, node.id, 'current'))
   /*
    * Is the queue still filling? What arrives here while Find Merge Candidates runs is a published
    * partial, which the scheduler recomputes this card's own outputs from (`derivePreviews`), so
@@ -917,7 +914,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const recordedSo = () => {
     if (neuron === undefined) return undefined
     const held = useGraphStore.getState().graph.nodes.find((one) => one.id === node.id)
-    return mergedSoFar(decodeRecord(held?.params['merges']), neuron, target)
+    return mergedSoFar(decodeRecord(held?.params[MERGE_RECORD_PARAM.id]), neuron, target)
   }
   const recordedRoot = (): string | undefined => recordedSo()?.currentRoot
   /**
@@ -2275,30 +2272,14 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                * Submit: the accepted pieces of this neuron not yet merged, checked and listed in an
                * overlay before anything is sent. Disabled with the reason as its title.
                */}
-              <button
-                type="button"
-                className="btn btn--primary review-body__submit"
-                // While the check runs, nothing else is drawn for it: the button is its Cancel.
-                disabled={submitting !== 'planning' && 'blocked' in press}
-                title={
-                  submitting === 'planning'
-                    ? 'Stop checking, and open nothing.'
-                    : 'blocked' in press
-                      ? press.blocked
-                      : SUBMIT_HELP
-                }
-                onClick={() => {
-                  if (submitting === 'planning') closeSubmit()
-                  else if ('request' in press) openSubmit(press.request)
-                }}
-              >
-                <SubmitLabel
-                  docId={docId}
-                  nodeId={node.id}
-                  state={submitting}
-                  count={toSubmit}
-                />
-              </button>
+              <SubmitButton
+                docId={docId}
+                nodeId={node.id}
+                press={press}
+                submitting={submitting}
+                help={SUBMIT_HELP}
+                idle={`Submit (${formatNumber(toSubmit)})`}
+              />
             </>
           )}
         </div>
@@ -2398,32 +2379,6 @@ const SUBMIT_HELP =
   'Merge the accepted pieces of this neuron into it. Everything is checked and listed, with the ' +
   'neuron as the merges will make it, before anything is sent.'
 
-/** The button's text while this card's Submit is under way; otherwise it is the count. */
-const SUBMIT_LABEL: Partial<Record<SubmitState, string>> = {
-  planning: 'Checking… (cancel)',
-  open: 'Submit open',
-  running: 'Merging…',
-}
-
-/**
- * The button's text: the pieces to submit, or how far a Submit has got — with the pieces checked
- * so far once the check reaches them. Its own component, so a count re-renders the label rather
- * than the card.
- */
-function SubmitLabel(props: {
-  docId: string
-  nodeId: string
-  state: SubmitState
-  count: number
-}) {
-  const checked = useSubmitChecked(props.docId, props.nodeId)
-  // Only while this card's check runs: the state is `planning` whenever there is one.
-  if (checked) {
-    return `Checking ${formatNumber(checked.done)} of ${formatNumber(checked.total)}… (cancel)`
-  }
-  return SUBMIT_LABEL[props.state] ?? `Submit (${formatNumber(props.count)})`
-}
-
 /**
  * What pressing Submit would do: open a session with this request, or nothing, for the reason
  * given. This card's own Submit first — it is what the button is showing — then in the order a
@@ -2447,57 +2402,34 @@ export function submitPress(at: {
   count: number
   submitting: SubmitState
 }): { blocked: string } | { request: SubmitRequest } {
-  const blocked = (reason: string) => ({ blocked: reason })
-  if (at.submitting === 'planning' || at.submitting === 'open') {
-    return blocked('Submit is open.')
-  }
-  if (at.submitting === 'running') return blocked('Merges are being sent.')
-  if (at.submitting === 'waiting') return blocked(STILL_OUT_NOTICE)
-  if (!at.sourceId || !at.datasetId) {
-    return blocked('Wire a CAVE Dataset into `Dataset` to submit merges.')
-  }
-  // The scope the record is read for, so the card's count and Submit's plan read the same one.
-  const target = caveScopeOf({ sourceId: at.sourceId, datasetId: at.datasetId })
-  if (!target) return blocked('Only a CAVE dataset’s segmentation can be merged into.')
-  if (!at.signedIn) {
-    return blocked(
-      `Sign in to ${caveServerLabel(target.deployment)} (Sources) to submit merges.`,
-    )
-  }
   /*
+   * The gate both review cards share (`pressSubmit`); this card's own reasons in the middle.
+   *
    * **Not held while the search is still running** (user, 2026-11-18). The plan reads only what
    * is accepted, so a tip still to arrive cannot change what one Submit sends — a piece accepted
    * later goes in the next. And the search cannot be thrown by a merge it did not see: every
    * neuron is read at its own moment, fixed before the run reads anything (`Searched at`).
    */
-  if (at.absorbed) {
-    return blocked(
-      'This neuron has been merged into another one under review. Submit from that one.',
-    )
+  const reason = at.absorbed
+    ? 'This neuron has been merged into another one under review. Submit from that one.'
+    : at.neuronEdited
+      ? 'The query neuron has been edited since these suggestions were generated. Run them ' +
+        'again on its new root.'
+      : at.accepted === 0 || at.neuron === undefined
+        ? 'Accept a piece to submit it.'
+        : at.count === 0
+          ? 'Every accepted piece is merged.'
+          : undefined
+  if (reason !== undefined || at.neuron === undefined) {
+    return pressSubmit(at, reason ?? 'Accept a piece to submit it.')
   }
-  if (at.neuronEdited) {
-    return blocked(
-      'The query neuron has been edited since these suggestions were generated. Run them ' +
-        'again on its new root.',
-    )
-  }
-  if (at.accepted === 0 || at.neuron === undefined)
-    return blocked('Accept a piece to submit it.')
-  if (at.count === 0) return blocked('Every accepted piece is merged.')
-  if (at.submitting === 'other')
-    return blocked('Another card’s Submit is open. Close it first.')
-  return {
-    request: {
-      docId: at.docId,
-      nodeId: at.nodeId,
-      deployment: target.deployment,
-      datastack: target.datastack,
-      sourceId: at.sourceId,
-      datasetId: at.datasetId,
-      queue: at.queue,
-      reviewedRoot: at.neuron,
-    },
-  }
+  const queue = at.queue
+  return pressSubmit(at, {
+    queue,
+    reviewedRoot: at.neuron,
+    // The card's own reading of its verdicts, Auto-extend's accepts with them.
+    stateOf: (params) => ({ queue, ...reviewStateOf(params, queue) }),
+  })
 }
 
 /**

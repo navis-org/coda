@@ -411,6 +411,23 @@ export interface MeshCleanParams {
   volumeCorrection: boolean
 }
 
+/**
+ * Every control's default — the Clean Meshes card's, which reads its own defaults from here. Also
+ * what a node that runs a clean-up as one step of its own starts from (`seam:findParents`), so
+ * that node's recipe is this typed record and its own few changes, not another node's param ids.
+ */
+export const MESH_CLEAN_DEFAULTS: Readonly<MeshCleanParams> = {
+  dropInternals: false,
+  openness: 0.05,
+  rays: 16,
+  passes: 3,
+  fillHoles: false,
+  ratio: 1,
+  smooth: 0,
+  method: 'taubin',
+  volumeCorrection: false,
+}
+
 /** A context's params in, `MeshCleanParams` out. See `skeletonCleanParamsFrom`. */
 export function meshCleanParamsFrom(params: ParamValues): MeshCleanParams {
   return {

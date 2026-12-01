@@ -1,0 +1,83 @@
+## What Find Parent Neurons does
+
+Find Parent Neurons takes a set of orphan fragments, small pieces of segmentation that belong to some neuron but are not joined to it, and looks for the chain of merges that would join each one to its neuron. For each orphan it finds the fragment's open ends, searches around them for the piece that continues it, and carries on from the most likely pieces until a chain reaches a **parent**: a piece with a nucleus, or one of at least `Parent from (chunks)` level-2 chunks.
+
+```coda-graph
+caption: Orphans from a list of IDs, searched to their parents.
+dataset.cave as ds
+neuron.inputIds as ids
+seam:findParents as parents
+ids -> parents:neurons
+ds -> parents:dataset
+```
+
+For the Aedes brain, `coda.science/seam-orphans` opens this node ready-wired to [Review Orphans](#seam:reviewOrphans) and a Neuroglancer card.
+
+Wire any table of neurons into `Neurons` (Input IDs, a CAVE query, a filtered table) and the CAVE Dataset they come from into `Dataset`. Nothing is written anywhere: the node reads meshes, segmentation and root IDs.
+
+## How a chain is found
+
+Each piece is searched with the same two steps the other SEAM nodes use. Its open ends are found as [Find Open Ends](#seam:openEnds) finds them, on the piece's mesh after decimating it and dropping its internal membrane. Those ends are then searched as [Find Merge Candidates](#seam:findMergeCandidates) searches an extended piece, with the orphan and every piece already on the chain read as one object, so none of them comes back as a candidate.
+
+A chain scores the product of its links' `conf`. The node always searches the most promising chain next, so the chains come out best first. For each orphan:
+
+- each piece is searched once, by its best route;
+- each parent gets one chain, so the chains you page through end at different neurons;
+- the end a piece joins the chain by is not searched.
+
+A fragment too small to have a skeleton is searched from one end at its middle, where it fits inside one search box.
+
+The walk stops when it has `Chains per orphan` chains, or has searched `Pieces searched per orphan` pieces, or has nothing left above `Least chain score`. A chain has at most `Most links` merges.
+
+> [!WARNING]
+> **The models were trained the other way round**
+> SEAM's models saw a large neuron searched for small pieces. Here a small orphan is searched for a large parent, so `conf`, and with it the chain score, has not been checked on this use. `Parent from (chunks)` and `Least chain score` are first guesses too. Look at the chains before you trust the scores.
+
+## Reviewing the chains
+
+Wire `Chains` and `Links` into [Review Orphans](#seam:reviewOrphans), and its `Rejected` output back into this node's `Review` input. The wire is dotted and runs backwards. A chain you reject there is passed over the next time this node runs, and the orphan's next best chain takes its place.
+
+## Parents
+
+A piece is a parent if it has a nucleus in `Nucleus table`, or if it has at least `Parent from (chunks)` level-2 chunks. Set that number above the size of your largest orphan: an orphan that already counts as a parent is not searched, and the node warns how many there were. The nucleus table is only asked about pieces of at least `Nucleus lookup from (chunks)` chunks.
+
+## Which moment is searched
+
+Each orphan is searched as it stood at one moment, kept in `Searched at` as in Find Merge Candidates, so you get the same chains after a reload. The card's ⟳ forgets the moments.
+
+## What is remembered
+
+Searched ends and each piece's open ends are remembered for the session, and an end Find Merge Candidates searched is remembered for both nodes. Changing a setting and changing it back, or running again, answers what it already has straight away. `Clear Cache` forgets both, and fetches each piece's mesh again.
+
+## Time
+
+Orphans are searched one after another, and each piece's ends four at once. An orphan's chains appear in `Chains` when its search is finished. A piece of one or two chunks takes a few seconds; most of that is finding its ends. With the defaults, an orphan costs at most 20 pieces.
+
+## Outputs
+
+| Output       | Contents |
+| ------------ | -------- |
+| `Chains`     | one row per chain, best first within each orphan; one row for an orphan with none, saying why in `reason` |
+| `Links`      | one row per contact of every merge in every chain, `listing` 1 the best |
+| `Candidates` | every searched end's ranked list, as Find Merge Candidates publishes it |
+
+`Chains` columns:
+
+| Column     | Contents |
+| ---------- | -------- |
+| `neuronId` | the orphan |
+| `rank`     | 1 for the orphan's best chain |
+| `parent`   | the parent the chain reaches, and `parent_l2` its size |
+| `links`    | how many merges the chain makes |
+| `score`    | the product of its links' `conf`; `weakest` is the lowest one |
+| `path`     | the orphan, every piece and the parent, joined by `/`: the chain's name, which `Links` joins on |
+| `parent_by` | "nucleus" or "size": which half of the parent rule the parent met |
+| `searched` | true once the orphan is done, empty while it waits, false if it never will be |
+
+`reason` is one of "already a parent", "rejected" (every chain found was one you rejected), "budget" (out of searches), "too long", "below floor", "all refused" (candidates were found but none could be taken, often because their size could not be read) and "no candidates". An orphan that was never searched has `searched` false and says why: "not a root at any moment" (the chunkedgraph never made that ID), or "could not be searched" with the error, for example a mesh that would not load.
+
+A merge in `Links` is between `from` and `to`, step `step` of the chain named by `path`. The contact is on the end of `from` named by `end_uid`, at `contact_x`, `contact_y` and `contact_z`, with `cand_sv` the supervoxel of `to` nearest it.
+
+```coda-params
+seam:findParents: parentChunks, maxChains, maxLinks, maxSearches, minScore, nucleusTable, download
+```

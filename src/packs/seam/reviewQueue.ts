@@ -59,6 +59,7 @@ import type { IssueFix } from '../../core/node'
 import type { NodeRunInfo } from '../../core/scheduler'
 import type { CellValue, TableValue } from '../../core/values'
 import { formatNumber, plural } from '../../style/format'
+import type { ControlPart } from '../../data/neuroglancer/control'
 import type { MergedSoFar } from './mergeRecord'
 import { rootNow } from './mergeRecord'
 import type { AutoFirst, AutoGrowth, AutoRule, ExtendPlan, Piece } from './pieces'
@@ -1124,7 +1125,8 @@ export function currentOfQueue(
 }
 
 /**
- * What a piece in the scene is, which decides its colour (`controlPartColor` downstream).
+ * A piece in the scene, and what it is — which decides its colour (`ControlPart`,
+ * `controlPartColor` downstream).
  *
  * `neuron` and `candidate` are the pair under the cursor; `accepted` is a piece the reader already
  * said belongs, shown so the scene is the neuron as it will look once the merges are made. `focus`
@@ -1132,11 +1134,9 @@ export function currentOfQueue(
  * lighter green, so the piece being looked at stands out in a chain of green ones (user,
  * 2026-11-18).
  */
-export type ScenePart = 'neuron' | 'candidate' | 'accepted' | 'focus'
-
 export interface ScenePiece {
   readonly id: string
-  readonly part: ScenePart
+  readonly part: ControlPart
 }
 
 /**
@@ -1170,7 +1170,7 @@ export function scenePieces(
   const isAccepted = new Set(toMerge)
   const out: ScenePiece[] = []
   const seen = new Set<string>()
-  const add = (id: string | undefined, part: ScenePart) => {
+  const add = (id: string | undefined, part: ControlPart) => {
     if (!id || seen.has(id)) return
     seen.add(id)
     out.push({ id, part })
@@ -1292,7 +1292,7 @@ export function mergedAs(merged: MergedSoFar | undefined, id: string): MergedAs 
 }
 
 /** Part of a neuron's root, not drawn or asked about as itself. */
-const inAnotherRoot = (as: MergedAs | undefined) =>
+export const inAnotherRoot = (as: MergedAs | undefined) =>
   as === 'merged' || as === 'elsewhere' || as === 'split'
 
 /**

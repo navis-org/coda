@@ -378,7 +378,9 @@ this tab counts, and a closed one is rebuilt fresh. See [persistence.md](persist
 `shortcut://`. The workflow is built from the node definitions rather than stored as a file, so a
 param added later arrives with its default, and `shortcutWorkflows.test.ts` fails on a renamed
 type, port or param — and on a node from a pack the shortcut does not switch on, which is how
-`seam-aedes` came to name CAVE as well.
+`seam-aedes` came to name CAVE as well. `coda.science/seam-orphans` is the second: the de-orphaning
+chain (Find Parent Neurons → Review Orphans) on the same datastack, its Input IDs empty because
+the orphans are the reader's ([seam-deorphan-plan.md](seam-deorphan-plan.md)).
 
 ## Cortex: the first pack off by default
 

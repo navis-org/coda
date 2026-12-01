@@ -2408,9 +2408,19 @@ export class Scheduler {
          * is right, because this node never sees them.
          */
         if (edge && port.reference) {
+          const answer = referenceOf(
+            nodes.get(edge.source),
+            edge.sourceHandle,
+            inputTypes[port.id],
+          )
+          /*
+           * A node that answers nothing (`asReference` gives `undefined`, or it is muted) is keyed
+           * as no wire at all: wiring it, while it has nothing to say, must not re-key — and so
+           * re-run — the reader. Review Orphans' `Rejected` with nothing rejected is the case.
+           */
           upstream.push([
             port.id,
-            referenceOf(nodes.get(edge.source), edge.sourceHandle, inputTypes[port.id]).key,
+            answer.named && answer.value === undefined ? null : answer.key,
           ])
           continue
         }
