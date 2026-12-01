@@ -449,6 +449,52 @@ describe('opening a link somebody sent', () => {
     expect(within(gate).getByText(/core.notARealNode/)).toBeTruthy()
   })
 
+  /**
+   * `coda.science/seam-aedes`: the redirect page adds `#!shortcut://seam-aedes`, and the workflow is
+   * built from code that ships with the build. A bookmarked link is followed daily, so the second
+   * visit switches to the copy the first opened rather than stacking another.
+   */
+  it('opens a shortcut’s workflow, and switches to that copy on the next visit', async () => {
+    const mine = useGraphStore.getState().activeTabId
+    window.history.replaceState(null, '', '/#!shortcut://seam-aedes')
+    const { unmount } = render(<App />)
+    await waitFor(() =>
+      expect(useGraphStore.getState().graph.meta?.shortcut).toBe('seam-aedes'),
+    )
+    expect(useGraphStore.getState().graph.nodes.map((n) => n.type)).toContain(
+      'seam:proofreadMerges',
+    )
+    await waitFor(() => expect(window.location.hash).toBe(''))
+    const opened = useGraphStore.getState().activeTabId
+    expect(useGraphStore.getState().tabs).toHaveLength(2)
+    unmount()
+
+    act(() => useGraphStore.getState().switchDocument(mine))
+    window.history.replaceState(null, '', '/#!shortcut://seam-aedes')
+    render(<App />)
+    await waitFor(() => expect(useGraphStore.getState().activeTabId).toBe(opened))
+    expect(useGraphStore.getState().tabs).toHaveLength(2)
+    await waitFor(() => expect(window.location.hash).toBe(''))
+  })
+
+  it('keeps a sent workflow from standing in for a shortcut’s own copy', async () => {
+    const shared = emptyGraph('Their proofreading')
+    shared.meta = { ...shared.meta, shortcut: 'seam-aedes' }
+    window.history.replaceState(null, '', `/#!${encodeURIComponent(JSON.stringify(shared))}`)
+    render(<App />)
+    await waitFor(() =>
+      expect(useGraphStore.getState().graph.meta?.name).toBe('Their proofreading'),
+    )
+    expect(useGraphStore.getState().graph.meta?.shortcut).toBeUndefined()
+  })
+
+  it('says so when a shortcut link names a shortcut with no workflow', async () => {
+    window.history.replaceState(null, '', '/#!shortcut://no-such-thing')
+    render(<App />)
+    const gate = await screen.findByRole('dialog', { name: 'Shared workflow' })
+    expect(within(gate).getByText(/"no-such-thing" shortcut/)).toBeTruthy()
+  })
+
   it('names the scheme it cannot open rather than failing silently', async () => {
     window.history.replaceState(null, '', '/#!ftp://example.org/w.json')
     render(<App />)

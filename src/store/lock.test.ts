@@ -498,6 +498,8 @@ describe('every store action is on one side of the lock', () => {
     'duplicateDocument',
     'renameDocument',
     'documentGraph',
+    // A promise that this tab's documents are back: it reads, and writes nothing.
+    'sessionRestored',
     // Where the canvas was left. Not an edit to anything: it writes no store state and nothing in
     // the document moves — see `recordViewport`.
     'recordViewport',

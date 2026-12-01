@@ -33,8 +33,9 @@ mail and chat clients cut short.
 | `gs://<bucket>/<path>` | an object on Google Cloud Storage                |
 | `https://…`            | any JSON over https                              |
 | `demo://<type>[/plan]` | a workflow built around that node type           |
+| `shortcut://<id>`      | a shortcut's own workflow, built in the app      |
 
-Coda writes the second, third and sixth and reads all six. **The literal form is kept because a link
+Coda writes the second, third and sixth and reads all seven. **The literal form is kept because a link
 you can read before opening is worth 2.8×** — it is what lets the docs print one, what makes a
 hand-edited link work, and what the AI assistant would emit. Decoding is attempted and its
 failure _ignored_, so a payload that was never encoded is not refused for containing a stray `%`.
@@ -44,7 +45,18 @@ rather than an inflate error, and changing compressor later is a `c2` rather tha
 what the bytes were. **`deflate-raw`, not `gzip`**: measured 24 characters shorter, which is
 exactly the gzip container — a header, a CRC and a length, none of which a URL wants.
 
-**`demo://` is the one form that carries no document.** It names a node type and, optionally, the
+**`shortcut://<id>` is a shortcut's own workflow** (`packs/shortcuts.ts`, `workflow: true`): a
+shortcut's redirect page writes it when the address names no workflow itself, so `/seam-aedes`
+opens by this road — the start page stays shut, as for any link, and a `#!` somebody added wins.
+Built in the app from code that ships with it (`packs/shortcutWorkflows.ts`), so it never names a
+node this build lacks; `shortcutWorkflows.test.ts` holds every type, port and param. It is the
+one link that may *switch* rather than open: the document carries `meta.shortcut`, and a second
+visit goes to the copy still open, asked only after `sessionRestored()` (the open set comes back
+an IndexedDB read after the first paint). Any other link drops `meta.shortcut` from what it opens,
+so a workflow somebody *sent* never stands in for the shortcut's own copy, and Duplicate drops it
+as it drops `gist`.
+
+**`demo://` and `shortcut://` are the forms that carry no document.** It names a node type and, optionally, the
 three wizard answers and the wiring rank that say which workflow to build —
 `demo://core.filterTable/mock.opticlobe/partners/table/0`. The node guide writes it under every
 entry as "Open in a workflow", and `src/wizard/demo.ts` assembles the graph on arrival. Three

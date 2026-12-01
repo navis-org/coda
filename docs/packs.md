@@ -365,6 +365,21 @@ dataset list and changes nothing a workflow means.
   exactly what it should not be — so all of it went, and what a shortcut needs is one list and one
   function.
 
+### A shortcut that opens a workflow
+
+`coda.science/seam-aedes` switches SEAM (and CAVE) on **and opens a workflow**: Aedes' proofreading
+chain as its author proofreads with it — hand-placed, with its hints, note and dashboard tab —
+settings only, never a session's verdicts or moments. That is `workflow: true` on the entry and a
+builder in `packs/shortcutWorkflows.ts`; the redirect page adds `#!shortcut://<id>` where the
+address names no workflow, and `useShareLink` opens it in a document of its own, so it is still additive — nothing
+open is touched. **A bookmarked shortcut is followed daily, so the second visit switches to the
+copy the first opened** (`meta.shortcut`) rather than stacking another; only a copy still open in
+this tab counts, and a closed one is rebuilt fresh. See [persistence.md](persistence.md),
+`shortcut://`. The workflow is built from the node definitions rather than stored as a file, so a
+param added later arrives with its default, and `shortcutWorkflows.test.ts` fails on a renamed
+type, port or param — and on a node from a pack the shortcut does not switch on, which is how
+`seam-aedes` came to name CAVE as well.
+
 ## Cortex: the first pack off by default
 
 `packs/cortex` — the Cortex Gallery and the cortical frames it draws with ([cortex.md](cortex.md)).

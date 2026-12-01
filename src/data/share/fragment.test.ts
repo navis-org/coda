@@ -203,6 +203,15 @@ describe('references', () => {
 })
 
 describe('demo links', () => {
+  it('reads a shortcut id out of a shortcut:// payload, and refuses one that is not an id', () => {
+    expect(parseShareFragment('#!shortcut://seam-aedes')).toEqual({
+      kind: 'shortcut',
+      id: 'seam-aedes',
+    })
+    expect(() => parseShareFragment('#!shortcut://')).toThrow(/does not name a shortcut/)
+    expect(() => parseShareFragment('#!shortcut://Seam/x')).toThrow(/does not name a shortcut/)
+  })
+
   it('reads a node type out of a demo:// payload', () => {
     expect(parseShareFragment('#!demo://core.filterTable')).toEqual({
       kind: 'demo',

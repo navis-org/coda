@@ -25,8 +25,17 @@ import { SHORTCUTS } from '../src/packs/shortcuts'
  * The fragment travels, so `/<id>#!<share link>` opens that workflow with the packs on. `noindex`:
  * a redirect is not a page to rank.
  */
-export function shortcutPage(id: string): string {
+export function shortcutPage(id: string, workflow = false): string {
   const target = `../?shortcut=${encodeURIComponent(id)}`
+  /*
+   * A shortcut with a workflow of its own adds `#!shortcut://<id>` where the address names no
+   * workflow itself — here rather than in the app, so it is in the address before the app's first
+   * line runs, which is when the store decides from `#!` whether to show the start page. A `#!`
+   * somebody added wins: the shortcut's workflow is the default, not an override.
+   */
+  const hash = workflow
+    ? `(location.hash.length > 2 && location.hash.startsWith("#!") ? location.hash : ${JSON.stringify(`#!shortcut://${id}`)})`
+    : 'location.hash'
   return `<!doctype html>
 <html lang="en" data-theme="dark">
   <head>
@@ -35,11 +44,11 @@ export function shortcutPage(id: string): string {
     <meta name="robots" content="noindex" />
     <title>Coda</title>
     <script>
-      location.replace(${JSON.stringify(target)} + location.hash)
+      location.replace(${JSON.stringify(target)} + ${hash})
     </script>
   </head>
   <body>
-    <p><a href="${target}">Open Coda</a></p>
+    <p><a href="${workflow ? `${target}#!shortcut://${id}` : target}">Open Coda</a></p>
   </body>
 </html>
 `
@@ -50,8 +59,12 @@ export function shortcutPages(): Plugin {
     name: 'coda-shortcut-pages',
     apply: 'build',
     generateBundle() {
-      for (const { id } of SHORTCUTS) {
-        this.emitFile({ type: 'asset', fileName: `${id}/index.html`, source: shortcutPage(id) })
+      for (const { id, workflow } of SHORTCUTS) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `${id}/index.html`,
+          source: shortcutPage(id, workflow === true),
+        })
       }
     },
   }

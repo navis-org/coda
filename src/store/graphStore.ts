@@ -1038,6 +1038,12 @@ export interface GraphState {
    */
   openDocument(graph: CodaGraph, warnings?: string[]): void
   /**
+   * Settles once this tab's other open documents are back (`restoreSession`), which is an
+   * IndexedDB read after the first paint. What asks "is that workflow already open?" waits on it,
+   * or a document still on its way back is opened a second time. Never rejects.
+   */
+  sessionRestored(): Promise<void>
+  /**
    * Open a copy of an open workflow, beside it in the list, and switch to it.
    *
    * The copy starts with the original's **results** — it keeps the same node ids, so its
@@ -2398,7 +2404,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
    * The rest of the open set, an await later — additive, never activating, so the first paint
    * stays the autosave's. See `restoreSession`.
    */
-  void restoreSession()
+  const restoring = restoreSession().catch(() => undefined)
   const startDismissed = loadStartPageDismissed()
   const layoutPrefs = loadLayoutPrefs()
   /*
@@ -2865,6 +2871,8 @@ export const useGraphStore = create<GraphState>((set, get) => {
       get().openDocument(emptyGraph('Untitled'))
     },
 
+    sessionRestored: () => restoring,
+
     openDocument: (graph, warnings = []) => {
       if (documentHeld()) return
       beginDocument()
@@ -2891,6 +2899,7 @@ export const useGraphStore = create<GraphState>((set, get) => {
         createdAt: new Date().toISOString(),
       }
       delete meta.gist
+      delete meta.shortcut
       const copy: CodaGraph = { ...from.graph, meta }
 
       const rec = createDoc(newId('doc'))

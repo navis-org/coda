@@ -7,7 +7,7 @@
  * part of a URL a browser never sends anywhere, so nothing about a shared workflow reaches a
  * machine we run.
  *
- * **Five payload forms, one grammar**, dispatched on what the payload starts with:
+ * **Seven payload forms, one grammar**, dispatched on what the payload starts with:
  *
  *   {…}                      the graph as literal JSON, percent-decoded first
  *   c1.<base64url>           deflate-raw of the minified JSON, format 1
@@ -15,8 +15,9 @@
  *   gs://<bucket>/<path>     an object on Google Cloud Storage
  *   https://…                any JSON over https
  *   demo://<type>[/plan]     a workflow built on the spot around that node
+ *   shortcut://<id>          a shortcut's own workflow (`packs/shortcuts.ts`)
  *
- * Coda *writes* the second, third and sixth; it *reads* all six. The literal form is what keeps a
+ * Coda *writes* the second, third and sixth; it *reads* all seven. The literal form is what keeps a
  * link hand-editable and lets the docs print one, which is worth the 2.8x it costs — measured
  * on the bundled examples at 4,282–4,786 characters against 1,540–2,004 packed.
  *
@@ -71,11 +72,20 @@ export type FetchableRef =
  * and a caller that hands one to `resolveShareRef` is a compile error rather than a thrown
  * sentence nobody ever sees.
  */
-export type BuiltRef = {
-  kind: 'demo'
-  type: string
-  plan?: DemoPlanRef
-}
+export type BuiltRef =
+  | {
+      kind: 'demo'
+      type: string
+      plan?: DemoPlanRef
+    }
+  /**
+   * A shortcut's own workflow (`packs/shortcuts.ts`, `workflow: true`): `shortcut://seam-aedes`.
+   * Built in the app from code that ships with it, so it always matches the nodes it names —
+   * and `useShareLink` switches to the copy an earlier visit opened rather than opening another.
+   * Written by the shortcut's redirect page (`vite/shortcutPages.ts`) when the address names no
+   * workflow of its own.
+   */
+  | { kind: 'shortcut'; id: string }
 
 /** Everything a fragment can name — one to fetch, or the one to build. */
 export type ShareRef = FetchableRef | BuiltRef
@@ -172,6 +182,12 @@ export function parseShareFragment(hash: string): ShareRef {
       return { kind: 'https', url: payload }
     case 'demo':
       return parseDemoRef(rest)
+    case 'shortcut':
+      // The id's grammar is `packs.test.ts`' for every shortcut; which ids exist is the app's.
+      if (!/^[a-z][a-z0-9-]*$/.test(rest)) {
+        throw new ShareLinkError('This shortcut link does not name a shortcut.')
+      }
+      return { kind: 'shortcut', id: rest }
     case undefined:
       throw new ShareLinkError(
         'This workflow link is in a format this version of Coda does not recognise. It may have been made by a newer version, or cut short on the way here.',

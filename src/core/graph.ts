@@ -316,6 +316,13 @@ export interface CodaGraph {
      * nothing to explain it. See `data/share/gist.ts`.
      */
     gist?: { id: string; owner?: string }
+    /**
+     * The shortcut whose workflow this document was opened from (`packs/shortcuts.ts`,
+     * `workflow: true`), so a second visit to `coda.science/<id>` switches to it rather than
+     * opening another copy. A duplicate drops it, as it drops `gist`: the copy is not the one the
+     * link opened.
+     */
+    shortcut?: string
   }
 }
 
@@ -1187,7 +1194,10 @@ function validHints(raw: unknown): NodeHint[] {
  */
 function validMeta(raw: unknown): CodaGraph['meta'] | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const { name, description, createdAt, modifiedAt, gist } = raw as Record<string, unknown>
+  const { name, description, createdAt, modifiedAt, gist, shortcut } = raw as Record<
+    string,
+    unknown
+  >
   const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
   const id = typeof gist === 'object' && gist ? (gist as Record<string, unknown>) : undefined
   const gistId = text(id?.['id'])
@@ -1198,6 +1208,7 @@ function validMeta(raw: unknown): CodaGraph['meta'] | undefined {
     ...(text(createdAt) !== undefined ? { createdAt: text(createdAt) } : {}),
     ...(text(modifiedAt) !== undefined ? { modifiedAt: text(modifiedAt) } : {}),
     ...(gistId ? { gist: { id: gistId, ...(gistOwner ? { owner: gistOwner } : {}) } } : {}),
+    ...(text(shortcut) ? { shortcut: text(shortcut) } : {}),
   }
 }
 

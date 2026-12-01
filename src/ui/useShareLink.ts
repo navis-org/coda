@@ -34,7 +34,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { LoadResult } from '../core/graph'
+import type { CodaGraph, LoadResult } from '../core/graph'
 import { deserializeGraph, serializeGraph } from '../core/graph'
 import { errorMessage } from '../core/errors'
 import type { FetchableRef, ShareRef } from '../data/share/fragment'
@@ -58,6 +58,19 @@ export interface ShareLinkState {
   dismiss: () => void
 }
 
+/**
+ * The graph with `meta.shortcut` as the link says: kept only where a shortcut opened it. A workflow
+ * *sent* to somebody may carry the sender's mark, and it would then stand in for the shortcut's own
+ * copy on the recipient's next visit to it.
+ */
+function withShortcut(graph: CodaGraph, shortcut: string | undefined): CodaGraph {
+  if (graph.meta?.shortcut === shortcut) return graph
+  const meta = { ...graph.meta }
+  if (shortcut) meta.shortcut = shortcut
+  else delete meta.shortcut
+  return { ...graph, meta }
+}
+
 /** Take the link out of the address bar, leaving path and query alone. */
 function clearFragment(): void {
   if (typeof window === 'undefined') return
@@ -77,7 +90,7 @@ export function useShareLink(): ShareLinkState {
    * says so instead of putting a replace-confirm in front of somebody over nothing.
    */
   const receive = useCallback(
-    (json: string) => {
+    (json: string, shortcut?: string) => {
       let result: LoadResult
       try {
         result = deserializeGraph(json)
@@ -97,7 +110,7 @@ export function useShareLink(): ShareLinkState {
        * lands. `confirm-replace` is left in `ShareLoad` and unreachable rather than torn out,
        * since `SharedLinkGate` and the suite still describe the shape.
        */
-      openDocument(result.graph, result.warnings)
+      openDocument(withShortcut(result.graph, shortcut), result.warnings)
       setLoad({ state: 'idle' })
     },
     [openDocument],
@@ -163,6 +176,41 @@ export function useShareLink(): ShareLinkState {
           return
         }
         receive(serializeGraph(graph))
+      })()
+      return
+    }
+
+    if (ref.kind === 'shortcut') {
+      /*
+       * A shortcut's own workflow (`packs/shortcuts.ts`): switched to where an earlier visit's copy
+       * is still open, built and opened otherwise. Asked only once the rest of this tab's documents
+       * are back — `restoreSession` is an IndexedDB read after the first paint, and a document
+       * still on its way back would otherwise be opened a second time beside itself.
+       */
+      const { id } = ref
+      void (async () => {
+        const [{ shortcutWorkflow }] = await Promise.all([
+          import('../packs/shortcutWorkflows'),
+          useGraphStore.getState().sessionRestored(),
+        ])
+        const { tabs, activeTabId, documentGraph, switchDocument } = useGraphStore.getState()
+        const open = tabs.find((tab) => documentGraph(tab.id)?.meta?.shortcut === id)
+        if (open) {
+          clearFragment()
+          if (open.id !== activeTabId) switchDocument(open.id)
+          return
+        }
+        const graph = shortcutWorkflow(id)
+        if (!graph) {
+          clearFragment()
+          setLoad({
+            state: 'error',
+            message: `This version of Coda has no workflow for the "${id}" shortcut. It may have been renamed or retired since the link was made.`,
+          })
+          return
+        }
+        // No layout pass, unlike a starter (`loadStarter`): a shortcut's cards are placed by hand.
+        receive(serializeGraph(graph), id)
       })()
       return
     }
