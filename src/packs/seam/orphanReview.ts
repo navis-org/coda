@@ -92,7 +92,10 @@ export interface OrphanRow {
   readonly chains: readonly Chain<LinkContact>[]
   /** Why there is no chain (`Chains`' `reason`), where there is none. */
   readonly reason?: string | undefined
-  /** `Chains`' `searched`: true done, false never, null still waiting. */
+  /**
+   * `Chains`' `searched`: true done, false never, null still under way — waiting where it has no
+   * chain yet, and its best chain listed with the others to come where it has one.
+   */
   readonly searched: boolean | null
 }
 
@@ -105,10 +108,12 @@ export function orphanRows(chains: TableValue, links: TableValue): OrphanRow[] {
     string,
     { chains: Chain<LinkContact>[]; reason?: string; searched: boolean | null }
   >()
+  const searching = chains.data['searched'] !== undefined
   for (let i = 0; i < chains.length; i++) {
     const orphan = idText(chains.data[ID_COLUMN_NAME]?.[i] ?? null)
     if (!orphan) continue
-    const row = rows.get(orphan) ?? { chains: [], searched: null }
+    // A table with no `searched` column is not a search under way: its rows are all there is.
+    const row = rows.get(orphan) ?? { chains: [], searched: searching ? null : true }
     rows.set(orphan, row)
     const searched = chains.data['searched']?.[i]
     if (typeof searched === 'boolean') row.searched = searched

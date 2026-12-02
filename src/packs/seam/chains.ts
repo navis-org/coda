@@ -22,6 +22,21 @@
  * **Ties are broken by the path** (`compareIds`, element by element), never by arrival, so equal
  * inputs give equal answers (invariant 4).
  *
+ * ## Most of a walk used to come after its answer
+ *
+ * A finished chain is taken only once nothing above it is left to search, so proving a second and
+ * third chain at scores like 0.015 meant searching every partial chain above them, usually until
+ * the budget ran out: 28 of 62 benchmark orphans did, taking 61% of the time, and on six timed
+ * orphans 70% of the wall time came after the best chain was complete
+ * (`docs/seam-deorphan-plan.md`, "Speed"). Three things answer that:
+ *
+ * - **`stopScore`**: a best chain at or above it ends the walk. Its alternatives are the finished
+ *   chains already waiting (`result`), found on the way and costing nothing more.
+ * - **`minScore` is 0.05**, not 0.001. Where both numbers come from is on `CHAIN_LIMITS`.
+ * - **`next(upTo)`** lets the node pause a walk once its best chain is taken, so every orphan's
+ *   best chain is out before any orphan's alternatives are searched for. The walk is the same walk: paused
+ *   and resumed it takes the same chains in the same order.
+ *
  * ## The trees are rooted at the parent
  *
  * Merging an orphan's chain *into* the parent, rather than the parent into the orphan, lets
@@ -47,6 +62,12 @@ export interface ChainLimits {
   /** The least chain score worth keeping, finished or not. */
   readonly minScore: number
   /**
+   * A best chain scoring at least this ends the walk: its alternatives are then the finished
+   * chains already found, not ones searched for. At 1 or above nothing stops it: a one-link chain
+   * can score exactly 1 (`conf` is held to it), and "1" has to be an off switch a reader can set.
+   */
+  readonly stopScore: number
+  /**
    * The level-2 chunk count from which a piece is a parent (D1), where it has no nucleus. Well
    * above `LARGE_PIECE_CHUNKS`, since a medium orphan can be over 41.
    */
@@ -54,14 +75,17 @@ export interface ChainLimits {
 }
 
 /**
- * The defaults the plan settled on (D2), save `minScore` and `parentChunks`. Those two are first
- * guesses, to be set by eye on the first real runs (D6).
+ * The defaults the plan settled on (D2), save three. `parentChunks` is a first guess (D6).
+ * `minScore` and `stopScore` are read off the benchmark of 62 proofread Aedes orphans
+ * (`docs/seam-deorphan-plan.md`): no right chain scored below 0.08, and of the 26 orphans whose
+ * best chain scored 0.5 or more, 22 were right and none had a right alternative.
  */
 export const CHAIN_LIMITS: ChainLimits = {
   maxChains: 3,
   maxLinks: 6,
   maxSearches: 20,
-  minScore: 0.001,
+  minScore: 0.05,
+  stopScore: 0.5,
   parentChunks: 200,
 }
 
@@ -228,10 +252,16 @@ export class ChainWalk<R> {
   /**
    * The partial chain to search next, or `undefined`: while a search is in flight, and once the
    * walk is done. Finished chains that have become the best entry are taken as answers on the way.
+   *
+   * `upTo` pauses the walk where it has taken that many chains **and the next step is a search**:
+   * `undefined` comes back with `done` still false, and a later call without it carries on from
+   * the same place. Chains that cost no search are taken before the pause — a finished chain
+   * above every partial one is proven now — and a walk with nothing left to ask is `done` at the
+   * pause, not at a second call. Read `soFar` at a pause.
    */
-  next(): PartialChain<R> | undefined {
+  next(upTo = Infinity): PartialChain<R> | undefined {
     if (this.inFlight || this.seen.has('budget')) return undefined
-    while (this.chains.length < this.limits.maxChains) {
+    while (this.chains.length < this.limits.maxChains && !this.confident) {
       const top = this.queue[0]
       if (!top) return undefined
       const piece = lastOf(top)
@@ -241,16 +271,20 @@ export class ChainWalk<R> {
         this.queue.shift()
         continue
       }
-      if (!finished(top) && this.searches >= this.limits.maxSearches) {
-        this.seen.add('budget')
-        return undefined
-      }
-      this.queue.shift()
-      this.reached.add(piece)
       if (finished(top)) {
+        this.queue.shift()
+        this.reached.add(piece)
         this.chains.push(top)
         continue
       }
+      if (this.searches >= this.limits.maxSearches) {
+        this.seen.add('budget')
+        return undefined
+      }
+      // Paused: the budget is asked first, so a walk out of searches is done, not paused.
+      if (this.chains.length >= upTo) return undefined
+      this.queue.shift()
+      this.reached.add(piece)
       this.searches++
       this.inFlight = top
       return top
@@ -309,21 +343,40 @@ export class ChainWalk<R> {
     }
   }
 
+  /**
+   * Whether the best chain reached `stopScore`, which ends the walk. Only the best is asked: it
+   * is the one a reader accepts without looking further.
+   */
+  private get confident(): boolean {
+    const { stopScore } = this.limits
+    return stopScore < 1 && this.chains.length > 0 && this.chains[0]!.score >= stopScore
+  }
+
   /** Whether the walk has nothing more to ask. */
   get done(): boolean {
     return (
       this.inFlight === undefined &&
-      (this.chains.length >= this.limits.maxChains ||
+      (this.confident ||
+        this.chains.length >= this.limits.maxChains ||
         this.seen.has('budget') ||
         !this.queue.some((entry) => !finished(entry)))
     )
   }
 
+  /**
+   * The chains taken so far, for a walk paused at `next(upTo)`: each is final, and proven better
+   * than anything the rest of the walk can find. Finished chains still queued below a partial one
+   * are left out, since a resumed walk may yet find better ones.
+   */
+  soFar(): OrphanChains<R> {
+    return { orphan: this.orphan, chains: [...this.chains], searches: this.searches }
+  }
+
   result(): OrphanChains<R> {
     if (!this.done) throw new Error('result: the walk is not done')
-    // Finished chains still queued are real answers. Out of budget they are not proven the best,
-    // since a partial chain above them was never searched; they are still the best found.
-    // Still one chain per parent, as `next` takes them.
+    // Finished chains still queued are real answers. Out of budget, or stopped at a confident best
+    // chain, they are not proven the best, since a partial chain above them was never searched;
+    // they are still the best found. Still one chain per parent, as `next` takes them.
     const chains = [...this.chains]
     const reached = new Set(this.reached)
     for (const entry of this.queue) {

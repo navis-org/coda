@@ -96,8 +96,8 @@ export function linkCandidates(
 /**
  * `Chains`' columns. `path` is the chain's name (`pathKey`); `parent_by` says which half of the
  * parent rule it met (`nucleus` or `size`). `searched` is the run's own, three states as on Find
- * Merge Candidates' `Tips`: true once the orphan's walk is done, empty while it waits, false
- * where it never will be.
+ * Merge Candidates' `Tips`: true once the orphan's walk is done, empty while it waits or has
+ * only its best chain so far, false where it never will be.
  */
 export const CHAIN_FIELDS: readonly Field[] = [
   field(ID_COLUMN_NAME, ID_COLUMN_NAME, 'str'),
@@ -134,9 +134,17 @@ export const LINK_FIELDS: readonly Field[] = [
   field('nucleus', 'nucleus', 'bool'),
 ]
 
-/** Where one orphan stands: done (`result`), waiting, or never to be searched (`never`, why). */
+/**
+ * Where one orphan stands: done (`result`), waiting, or never to be searched (`never`, why).
+ * `more` is a walk paused at its best chain, its alternatives still to search: the chains listed
+ * are final, and `searched` stays empty until the rest are in.
+ */
 export type OrphanState =
-  | { readonly orphan: string; readonly result: OrphanChains<LinkContact> }
+  | {
+      readonly orphan: string
+      readonly result: OrphanChains<LinkContact>
+      readonly more?: true
+    }
   | { readonly orphan: string; readonly waiting: true }
   | { readonly orphan: string; readonly never: string }
 
@@ -149,7 +157,12 @@ export function chainsTable(states: readonly OrphanState[]): TableValue {
     else if ('never' in state) rows.push({ ...orphan, reason: state.never, searched: false })
     else if (state.result.chains.length === 0) {
       const { reason, searches } = state.result
-      rows.push({ ...orphan, reason: reason ?? null, searches, searched: true })
+      rows.push({
+        ...orphan,
+        reason: reason ?? null,
+        searches,
+        searched: state.more ? null : true,
+      })
     } else {
       state.result.chains.forEach((chain, at) => {
         const into = chain.links.at(-1)?.refs[0]
@@ -164,7 +177,7 @@ export function chainsTable(states: readonly OrphanState[]): TableValue {
           score: chain.score,
           weakest: chain.weakest,
           searches: state.result.searches,
-          searched: true,
+          searched: state.more ? null : true,
         })
       })
     }

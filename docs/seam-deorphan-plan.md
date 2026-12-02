@@ -338,6 +338,81 @@ its own: meshes, cleaning, the open-end model, nuclei). Measured with `probe-sea
 - What remains is the search Find Merge Candidates shares: measuring the pool, the search box, the
   assessor, already ~75% overlapped, with the chunk cache answering 88% of reads.
 
+## Speed: most of a walk came after its answer (2026-12-02)
+
+At ~0.88 s an end the search is as fast per end as Find Merge Candidates; the cost was ~50 ends
+an orphan, and most were searched after the answer was in hand. Read off the saved runs (the
+six-orphan timeline and the 62-orphan benchmark), nothing re-run:
+
+- On the six timed orphans, **70% of the wall time (462 of 657 s) came after the best chain was
+  complete**. A finished chain is taken only once nothing above it is left to search, so proving
+  chains 2 and 3 at scores like 0.015 and 0.008 meant searching every partial chain above them.
+- **28 of 62 orphans ran to the 20-piece budget**, taking 61% of all the time.
+- **Right chains by rank: 27, 2, 1.** No right chain scored below 0.082; 42 of 183 chains scored
+  below 0.05, none right.
+- **26 of the 56 answerable orphans had a best chain of 0.5 or more** (22 right, the benchmark's
+  own cut), taking 41% of the time at 12 searches each on average, though 20 of those best chains
+  have one link. None of the 26 had a right alternative.
+
+Built (user, 2026-12-02); timed below:
+
+1. **`Stop at score`** (`ChainLimits.stopScore`, 0.5): a best chain at or above it ends the walk.
+   The alternatives are the finished chains already queued (`ChainWalk.result`). A graph saved
+   before it has no value for it and takes 0.5.
+2. **`Least chain score` is 0.05**, from 0.001. A saved graph keeps the value it was saved with.
+3. **Best chain first for every orphan** (`ChainWalk.next(1)`, `findParents.ts`' two turns): a
+   walk is paused at its best chain, listed with `searched` empty, and resumed once no orphan is
+   left to start (one list of turns, so no walker idles between the two). Same chains, same total work; the reviewer starts sooner.
+
+**Timed on the 24 orphans (2026-12-02, one run, three walks, Chrome, no failed requests):**
+
+| | before (same day) | now |
+|---|---|---|
+| s an orphan | 43.8 and 43.4 | **26.1** |
+| ends searched | 1,200 | 719 |
+| pieces searched | not recorded | 180 (7.5 an orphan) |
+| chunk cache hit rate | 88% | 84% |
+| peak memory | 4.5-5.1 GB | 5.1 GB |
+
+- **No right chain was lost**: 16 of the 24 had a right chain before and the same 16 have one
+  now (right as the 62-orphan benchmark scored each path). The best chain is the same for all 22
+  orphans that still have one; the other two had only chains at 0.038 and 0.029, both wrong, and
+  now read `budget` and `below floor`.
+- 11 orphans stopped after one search, at a best chain of 0.5 or more. Eight still searched 16
+  to 20 pieces: their best chains score 0.03 to 0.39, so neither rule ends them early.
+- **Best chain first helps less than hoped.** Half the orphans had a chain listed after 234 s of
+  628 (37%), all 22 after ~490 s (78%). The low-scoring orphans spend most of their budget in
+  the first turn, proving a weak best chain, and hold a walker while they do. A cap on the
+  first turn's pieces, the rest left to the second, would move the confident orphans forward.
+- The cache's hit rate fell four points, less than feared; resuming in windows is not needed on
+  this set.
+
+One run, so the 26.1 s carries the server's mood that hour; the ends (719 against 1,200) do not.
+
+Fixed on the way (code review): after a Clear Cache, `aging.maxAgeMs` was an age limit computed
+at the run's start and held against the clock later in the run, so a run forgot ends it had
+stored itself less far into the cleared run than it had now got. It is read at each question now.
+
+To measure: the 24-orphan run again, for seconds an orphan and for whether any right chain is
+lost. **"Same total work" in 3 is not checked**: an orphan's second turn opens a new view of the
+volume, so its supervoxel-to-root lookups start from an empty memo, and by then the chunk cache
+may have dropped its neighbourhood (every other orphan's first turn ran in between). The run
+should record the chunk cache's hit rate (88% before) beside the seconds; if it falls, resume
+paused walks in windows of 20-30 orphans rather than after all of them. The same goes for the
+nucleus tables: four moments are kept (`wholeTables`), so a run with more distinct moments reads
+each orphan's table once per turn. And **how soon the best chains are out is not timed either**:
+the 30% above is when the best chain was complete, while a turn ends when it is taken (every
+partial chain above it searched), and an orphan with no chain spends its whole budget in the
+first turn.
+
+Finished ends are remembered by chain path, not by the limits, so after one full run a
+re-run at another floor or stop score answers from memory in seconds.
+
+Not built: reading the next queued pieces' ends ahead (finding ends is 16% of walk time and does
+not depend on the chain); `Assess top` 10-20 (the assessor stages are 44% of the stage work, but
+a cap inflates the softmax, so the thresholds above would need re-measuring); a budget counted in
+ends rather than pieces (one 40-end piece on a wrong chain cost 65 s).
+
 ## Phase 5 as built (2026-11-30)
 
 - **`coda.science/seam-orphans`** (user, 2026-11-30): a shortcut with a workflow of its own

@@ -15,6 +15,12 @@ const big = (id: string, conf: number) => cand(id, conf, { l2Chunks: 5000 })
 const SMALL: ParentFacts = { l2Chunks: 2 }
 
 /**
+ * The limits most cases here walk under: no early stop and next to no floor, so a case shows the
+ * order of the whole walk. The two rules that cut a walk short have cases of their own.
+ */
+const EXHAUSTIVE: ChainLimits = { ...CHAIN_LIMITS, minScore: 0.001, stopScore: 1 }
+
+/**
  * Runs a walk to the end. `found` gives what the search of a chain's **last piece** finds, keyed
  * by its whole path (`pathKey`), since a piece is searched with its path read as one object.
  */
@@ -30,7 +36,7 @@ function walk(
     rejected?: ReadonlySet<string>
   } = {},
 ) {
-  const one = new ChainWalk<string>('100', facts, { ...CHAIN_LIMITS, ...limits }, rejected)
+  const one = new ChainWalk<string>('100', facts, { ...EXHAUSTIVE, ...limits }, rejected)
   const searched: string[] = []
   for (let chain = one.next(); chain; chain = one.next()) {
     const key = pathKey(chain)
@@ -268,6 +274,104 @@ describe('the walk', () => {
     it('below floor', () => {
       const result = walk({ '100': [big('900', 0.01)] }, { limits: { minScore: 0.05 } })
       expect(result).toMatchObject({ chains: [], reason: 'below floor' })
+    })
+  })
+
+  describe('stops at a confident best chain (`stopScore`)', () => {
+    const found = {
+      '100': [big('900', 0.6), big('902', 0.2), cand('201', 0.5), cand('202', 0.7)],
+      '100/202': [],
+      '100/201': [big('901', 0.9)],
+    }
+
+    it('searching nothing more, its alternatives the chains already found', () => {
+      const result = walk(found, { limits: { stopScore: 0.5 } })
+      // 202 (0.7) is above the 0.6 chain and is searched first; 201 (0.5) never is.
+      expect(result.searched).toEqual(['100', '100/202'])
+      expect(result.chains.map((chain) => chain.parent)).toEqual(['900', '902'])
+    })
+
+    it('and searches on where the best chain is below it', () => {
+      const result = walk(found, { limits: { stopScore: 0.7 } })
+      expect(result.searched).toEqual(['100', '100/202', '100/201'])
+      expect(result.chains.map((chain) => chain.parent)).toEqual(['900', '901', '902'])
+    })
+
+    it('never at 1, which is the off switch, even for a perfect chain', () => {
+      const result = walk(
+        { '100': [big('900', 1), cand('201', 1)], '100/201': [big('901', 1)] },
+        { limits: { stopScore: 1 } },
+      )
+      expect(result.searched).toEqual(['100', '100/201'])
+    })
+
+    it('by default, at 0.5', () => {
+      const one = new ChainWalk<string>('100', SMALL)
+      const first = one.next()!
+      one.offer(first, [big('900', 0.5), cand('201', 0.4)])
+      expect(one.next()).toBeUndefined()
+      expect(one.done).toBe(true)
+      expect(one.result().searches).toBe(1)
+    })
+  })
+
+  describe('paused at its best chain (`next(upTo)`)', () => {
+    const found: Record<string, LinkCandidate<string>[]> = {
+      '100': [big('900', 0.4), cand('201', 0.3), big('902', 0.1)],
+      '100/201': [big('901', 0.9)],
+    }
+    /** Runs `one` until `next(upTo)` has nothing to ask, as the node runs a turn. */
+    const turn = (one: ChainWalk<string>, upTo?: number) => {
+      const searched: string[] = []
+      for (let chain = one.next(upTo); chain; chain = one.next(upTo)) {
+        searched.push(pathKey(chain))
+        one.offer(chain, found[pathKey(chain)] ?? [])
+      }
+      return searched
+    }
+
+    it('lists the chain taken and nothing still queued, and is not done', () => {
+      const one = new ChainWalk<string>('100', SMALL, EXHAUSTIVE)
+      expect(turn(one, 1)).toEqual(['100'])
+      expect(one.done).toBe(false)
+      // 902 (0.1) is finished and queued, but 201 (0.3) may still beat it: not listed yet.
+      expect(one.soFar().chains.map((chain) => chain.parent)).toEqual(['900'])
+      expect(() => one.result()).toThrow('not done')
+    })
+
+    it('resumes to the chains one unbroken walk gives', () => {
+      const one = new ChainWalk<string>('100', SMALL, EXHAUSTIVE)
+      const searched = [...turn(one, 1), ...turn(one)]
+      const whole = walk(found)
+      expect(searched).toEqual(whole.searched)
+      expect(one.result()).toEqual({ orphan: '100', chains: whole.chains, searches: 2 })
+    })
+
+    it('takes the chains that cost no search before it pauses', () => {
+      const one = new ChainWalk<string>('100', SMALL, EXHAUSTIVE)
+      const first = one.next(1)!
+      // 902 (0.3) is above the only partial chain (0.2): proven second best with no search.
+      one.offer(first, [big('900', 0.4), big('902', 0.3), cand('201', 0.2)])
+      expect(one.next(1)).toBeUndefined()
+      expect(one.done).toBe(false)
+      expect(one.soFar().chains.map((chain) => chain.parent)).toEqual(['900', '902'])
+    })
+
+    it('is done, not paused, where the budget is spent', () => {
+      const one = new ChainWalk<string>('100', SMALL, { ...EXHAUSTIVE, maxSearches: 1 })
+      const first = one.next(1)!
+      one.offer(first, [big('900', 0.4), cand('201', 0.3), big('902', 0.1)])
+      expect(one.next(1)).toBeUndefined()
+      expect(one.done).toBe(true)
+      // As an unbroken walk out of budget gives: the best found, proven or not.
+      expect(one.result().chains.map((chain) => chain.parent)).toEqual(['900', '902'])
+    })
+
+    it('is done at the pause where the walk has nothing more to ask', () => {
+      const one = new ChainWalk<string>('100', SMALL, { ...EXHAUSTIVE, stopScore: 0.4 })
+      turn(one, 1)
+      expect(one.done).toBe(true)
+      expect(one.result().chains.map((chain) => chain.parent)).toEqual(['900', '902'])
     })
   })
 

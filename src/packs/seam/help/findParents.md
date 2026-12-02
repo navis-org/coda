@@ -29,9 +29,17 @@ A fragment too small to have a skeleton is searched from one end at its middle, 
 
 The walk stops when it has `Chains per orphan` chains, or has searched `Pieces searched per orphan` pieces, or has nothing left above `Least chain score`. A chain has at most `Most links` merges.
 
+It also stops as soon as the best chain scores at least `Stop at score`. The orphan's other chains are then the ones the search met on the way, so there may be fewer than `Chains per orphan`. At 1 the alternatives are always searched for.
+
+The defaults of `Least chain score` and `Stop at score` come from 62 proofread Aedes orphans: no right chain scored below 0.08, and a best chain of 0.5 or more was right 22 times in 26, with no right alternative among those orphans. That is one brain region of one dataset, so check both numbers on your own data.
+
+> [!NOTE]
+> **Rejecting a confident chain starts a new search**
+> An orphan that stopped at `Stop at score` was not searched past its best chain. If you reject that chain in Review Orphans, the node searches on from where it stopped, which takes as long as searching the pieces would have the first time.
+
 > [!WARNING]
 > **The models were trained the other way round**
-> SEAM's models saw a large neuron searched for small pieces. Here a small orphan is searched for a large parent, so `conf`, and with it the chain score, has not been checked on this use. `Parent from (chunks)` and `Least chain score` are first guesses too. Look at the chains before you trust the scores.
+> SEAM's models saw a large neuron searched for small pieces. Here a small orphan is searched for a large parent, so `conf`, and with it the chain score, has only been checked on one set of orphans. `Parent from (chunks)` is a first guess too. Look at the chains before you trust the scores.
 
 ## Reviewing the chains
 
@@ -51,7 +59,9 @@ Searched ends and each piece's open ends are remembered for the session, and an 
 
 ## Time
 
-Orphans are searched one after another, and each piece's ends four at once. An orphan's chains appear in `Chains` when its search is finished. A piece of one or two chunks takes a few seconds; most of that is finding its ends. With the defaults, an orphan costs at most 20 pieces.
+Three orphans are searched at once, and each piece's ends four at once. Every orphan is searched to its best chain first. That chain appears in `Chains` once nothing better is left to search for the orphan, which can be several pieces after it was first met. Once every orphan has started that turn, the node goes back for the other chains. An orphan with no chain to find uses up its pieces in the first turn. So you can start reviewing best chains while the alternatives are still being searched; [Review Orphans](#seam:reviewOrphans) marks such a row "other chains still to come".
+
+A piece of one or two chunks takes a few seconds; most of that is finding its ends. With the defaults, an orphan costs at most 20 pieces.
 
 ## Outputs
 
@@ -72,12 +82,12 @@ Orphans are searched one after another, and each piece's ends four at once. An o
 | `score`    | the product of its links' `conf`; `weakest` is the lowest one |
 | `path`     | the orphan, every piece and the parent, joined by `/`: the chain's name, which `Links` joins on |
 | `parent_by` | "nucleus" or "size": which half of the parent rule the parent met |
-| `searched` | true once the orphan is done, empty while it waits, false if it never will be |
+| `searched` | true once the orphan is done, empty while it waits or has only its best chain so far, false if it never will be |
 
 `reason` is one of "already a parent", "rejected" (every chain found was one you rejected), "budget" (out of searches), "too long", "below floor", "all refused" (candidates were found but none could be taken, often because their size could not be read) and "no candidates". An orphan that was never searched has `searched` false and says why: "not a root at any moment" (the chunkedgraph never made that ID), or "could not be searched" with the error, for example a mesh that would not load.
 
 A merge in `Links` is between `from` and `to`, step `step` of the chain named by `path`. The contact is on the end of `from` named by `end_uid`, at `contact_x`, `contact_y` and `contact_z`, with `cand_sv` the supervoxel of `to` nearest it.
 
 ```coda-params
-seam:findParents: parentChunks, maxChains, maxLinks, maxSearches, minScore, nucleusTable, download
+seam:findParents: parentChunks, maxChains, maxLinks, maxSearches, minScore, stopScore, nucleusTable, download
 ```

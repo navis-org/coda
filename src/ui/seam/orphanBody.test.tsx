@@ -114,6 +114,40 @@ describe('the orphan card', () => {
     expect(rows()[2]!.textContent).toContain('budget')
   })
 
+  it('tells an orphan with its best chain and more to come from one still waiting', () => {
+    const states: OrphanState[] = [
+      { ...STATES[1]!, more: true } as OrphanState,
+      { orphan: '104', waiting: true },
+      { orphan: '105', waiting: true },
+    ]
+    INPUTS = { chains: chainsTable(states), links: linksTable(states) }
+    try {
+      draw()
+      // The best chain is shown and can be judged; the other two have nothing to show yet.
+      expect(rows()[0]!.textContent).toContain('0.400')
+      expect(rows()[0]!.textContent).toContain('other chains still to come')
+      expect(rows()[1]!.textContent).toContain('still searching')
+      const foot = document.querySelector('.list-body__foot')!.textContent
+      expect(foot).toContain('still searching — 2 to go')
+      expect(foot).not.toContain('other chains')
+    } finally {
+      INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+    }
+  })
+
+  it('counts the orphans whose other chains are still searched, once none is waiting', () => {
+    const states: OrphanState[] = [{ ...STATES[1]!, more: true } as OrphanState, STATES[0]!]
+    INPUTS = { chains: chainsTable(states), links: linksTable(states) }
+    try {
+      draw()
+      expect(document.querySelector('.list-body__foot')!.textContent).toContain(
+        'searching for other chains — 1 to go',
+      )
+    } finally {
+      INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+    }
+  })
+
   it('puts the cursor on a row and its links, in one write', () => {
     draw()
     fireEvent.click(screen.getByRole('button', { name: 'Show orphan 102' }))

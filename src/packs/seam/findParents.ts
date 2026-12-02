@@ -18,6 +18,13 @@
  *
  * ## The order of work
  *
+ * **Every orphan's best chain first, the alternatives after** (user, 2026-12-02): a walk is paused
+ * once its best chain is taken (`ChainWalk.next(1)`) and `Chains` lists it; when every orphan has
+ * started that turn, the paused walks are resumed, as they paused, for the chains a reader pages to. The
+ * chains are the ones one unbroken walk gives; what changes is when the reader can begin. How
+ * much sooner is not timed yet: an orphan with no chain to take spends its whole budget in the
+ * first turn (`docs/seam-deorphan-plan.md`, "Speed").
+ *
  * **Up to `WALKS_AT_ONCE` orphans at once**, each at its own moment (`Searched at`) on a view of
  * one search volume (`SearchVolume.at`: its own root lookups and plan, the chunk cache shared),
  * feeding the one per-step queue Find Merge Candidates keeps full; **a piece's ends four at once**,
@@ -184,6 +191,22 @@ function recipeOf(params: ParamValues): Recipe {
  */
 const WALKS_AT_ONCE = 3
 
+/**
+ * How much of an orphan's share of the bar its first turn takes, to its best chain. A guess, and
+ * only the bar reads it: on six timed orphans the best chain was *complete* after 30% of the wall
+ * time, but the turn ends when it is *taken*, which is later and has not been timed.
+ */
+const FIRST_TURN_SHARE = 0.3
+
+/** One orphan's walk between its two turns (`walkOne`): the walk, and what its searches found. */
+interface Walking {
+  readonly walk: ChainWalk<LinkContact>
+  /** Each piece's tips as searched, for the own-tip rule of the pieces beyond it. */
+  readonly tipsOf: Map<string, readonly TipRow[]>
+  /** The orphan's searched ends, for its `Candidates` rows. */
+  readonly searched: { end: PublishedEnd; tip: TipRow }[]
+}
+
 /** The walk's limits, from the params. */
 export function limitsOf(params: ParamValues): ChainLimits {
   return {
@@ -191,6 +214,7 @@ export function limitsOf(params: ParamValues): ChainLimits {
     maxLinks: Math.floor(Number(params.maxLinks)),
     maxSearches: Math.floor(Number(params.maxSearches)),
     minScore: Number(params.minScore),
+    stopScore: Number(params.stopScore),
     parentChunks: Number(params.parentChunks),
   }
 }
@@ -277,7 +301,19 @@ export const findParentsNode = packNode({
       min: 0,
       max: 1,
       step: 0.001,
-      help: 'A chain scores the product of its links’ `conf`. Chains below this are not kept or followed. A first guess; tune it on your data.',
+      help: 'A chain scores the product of its links’ `conf`. Chains below this are not kept or followed. On 62 proofread Aedes orphans no right chain scored below 0.08. Lower it to follow weaker chains, which takes longer.',
+    },
+    {
+      // No `absentMeans`, though absent used to mean "never stop" (1): the node has not left its
+      // branch, so the only graphs saved without it are ours, and they should get the faster walk.
+      id: 'stopScore',
+      kind: 'number',
+      label: 'Stop at score',
+      default: CHAIN_LIMITS.stopScore,
+      min: 0,
+      max: 1,
+      step: 0.05,
+      help: 'An orphan whose best chain scores at least this is not searched further. Its other chains are then the ones found on the way, not searched for. On 62 proofread Aedes orphans a best chain of 0.5 or more was right 22 times in 26, and none of those orphans had a right alternative. At 1 the alternatives are always searched for.',
     },
     caveTableParam({
       id: 'nucleusTable',
@@ -423,14 +459,20 @@ export const findParentsNode = packNode({
     /**
      * The card's lifetime, shortened to the last Clear Cache: what `heldFor` and the piece memo
      * age by, so this run and every later one forget what came before it.
+     *
+     * **Read at each question, not once**: an age limit fixed at the run's start, held against
+     * the clock later in the run, forgets whatever was stored less far into the run that cleared
+     * than this one has got — its own ends, a minute in. Read when asked, the limit is always
+     * "stored since the press".
      */
     const cleared = clearedAt.get(where)
     const aging: Pick<EvalContext, 'refresh' | 'maxAgeMs'> = {
       refresh: false,
-      maxAgeMs:
-        cleared === undefined
+      get maxAgeMs() {
+        return cleared === undefined
           ? ctx.maxAgeMs
-          : Math.min(ctx.maxAgeMs ?? Infinity, Date.now() - cleared),
+          : Math.min(ctx.maxAgeMs ?? Infinity, Date.now() - cleared)
+      },
     }
     const top = assessTopOf(ctx.params)
     const limits = limitsOf(ctx.params)
@@ -441,16 +483,17 @@ export const findParentsNode = packNode({
     /** Where each orphan stands, in input order: what `Chains` lists. */
     const states = new Map<string, OrphanState>()
     /**
-     * `Candidates`, one table per finished orphan, built once. **Published as each orphan
-     * finishes, never between**: `Chains` and `Links` change only then, so a publish per piece
-     * would repaint every card with nothing new, and stack every finished orphan's candidates
-     * each time — a large run's publishes would grow with the square of the run.
+     * `Candidates`, one table per finished orphan, built once and assembled in input order
+     * (`answer`): walks finish in any order. **Published as an orphan's turn ends, never
+     * between**: `Chains` and `Links` change only then, so a publish per piece would repaint
+     * every card with nothing new, and stack every finished orphan's candidates each time — a
+     * large run's publishes would grow with the square of the run. An orphan paused at its best
+     * chain has no candidates listed yet: its table is built once, when it is done, rather than
+     * twice with its ends held in both.
      */
-    /** Candidates by orphan, assembled in input order (`answer`): walks finish in any order. */
     const doneCandidates = new Map<string, TableValue>()
     const answer = () => {
       const list = [...states.values()]
-      // In input order, whichever walk finished first.
       const done = orphans.flatMap((orphan) => doneCandidates.get(orphan) ?? [])
       return {
         chains: chainsTable(list),
@@ -562,7 +605,7 @@ export const findParentsNode = packNode({
           ranker,
           top,
           options,
-          // The walks' own stop: a refusal in one walk ends the other's piece too.
+          // The walks' own stop: a refusal in one walk ends the others' pieces too.
           signal: walking,
           assessor: assessor.open,
           says: (note) => late(0, note),
@@ -588,35 +631,58 @@ export const findParentsNode = packNode({
       /** Why the run stops, where a walk met a refusal about the run: the others stop with it. */
       let stopped: { error: unknown } | undefined
 
-      const walkOne = async (orphan: string) => {
+      /** Orphans whose first turn is over; those wholly done are `doneCandidates`'. */
+      let bestFound = 0
+
+      /**
+       * One turn of an orphan's walk: the first to its best chain, the second (`parked`, the walk
+       * the first handed back) through its alternatives. Hands back the walk where it is paused
+       * with more to search, and nothing where the orphan is done.
+       */
+      const walkOne = async (
+        orphan: string,
+        parked: Walking | undefined,
+      ): Promise<Walking | undefined> => {
         const moment = moments.get(orphan)!
         const view = volume.at(moment)
-        // Closed however the walk ends: its plan must stop holding chunks for nobody.
+        // Closed however the turn ends: its plan must stop holding chunks for nobody.
         try {
           const searcher = searcherAt(view)
-          // One already a parent asks the table nothing (`ChainWalk` lists it unsearched).
+          // One already a parent asks the table nothing (`ChainWalk` lists it unsearched). The
+          // table is asked for on the second turn too: it may have been dropped since the first.
           if (!isParent(factsOf(orphan), limits.parentChunks)) nuclei.prepare(moment)
-          const walk = new ChainWalk<LinkContact>(
-            orphan,
-            factsOf(orphan),
-            limits,
-            rejected.get(orphan),
-          )
-          /** Each piece's tips as searched, for the own-tip rule of the pieces beyond it. */
-          const tipsOf = new Map<string, readonly TipRow[]>()
-          /** The orphan's searched ends, for its `Candidates` rows. */
-          const searched: { end: PublishedEnd; tip: TipRow }[] = []
-          /** Why the orphan's own search failed, where it did: then it has no chains to give. */
+          const own: Walking = parked ?? {
+            walk: new ChainWalk<LinkContact>(
+              orphan,
+              factsOf(orphan),
+              limits,
+              rejected.get(orphan),
+            ),
+            tipsOf: new Map(),
+            searched: [],
+          }
+          const { walk } = own
+          // The first turn pauses at the best chain; the second runs the walk out.
+          const upTo = parked ? undefined : 1
+          /**
+           * Why the orphan's own search failed, where it did: then it has no chains to give. Only
+           * ever in the first turn, and such a walk is done there, having nothing to take.
+           */
           let orphanFailed: string | undefined
-          let searchedAny = false
-          for (let chain = walk.next(); chain && !stopped; chain = walk.next()) {
+          for (let chain = walk.next(upTo); chain && !stopped; chain = walk.next(upTo)) {
             throwIfAborted(ctx.signal)
-            searchedAny = true
-            bar = afterShare(MODEL_SHARE, doneCandidates.size / live.length)
+            const finished = doneCandidates.size
+            bar = afterShare(
+              MODEL_SHARE,
+              (FIRST_TURN_SHARE * bestFound + (1 - FIRST_TURN_SHARE) * finished) / live.length,
+            )
+            const at =
+              chain.links.length === 0 ? 'its own ends' : `piece ${chain.links.length} out`
             ctx.progress(
               bar,
-              `${doneCandidates.size} of ${plural(live.length, 'orphan')} done; ${orphan}: ` +
-                (chain.links.length === 0 ? 'its own ends' : `piece ${chain.links.length} out`),
+              parked
+                ? `${finished} of ${plural(live.length, 'orphan')} done; ${orphan}: other chains, ${at}`
+                : `${bestFound} of ${plural(live.length, 'orphan')} searched to a best chain; ${orphan}: ${at}`,
             )
             let found: LinkCandidate<LinkContact>[] = []
             try {
@@ -625,14 +691,14 @@ export const findParentsNode = packNode({
                 aging,
                 chain,
                 identity: identityOf(orphan),
-                tipsOf,
+                tipsOf: own.tipsOf,
                 ends: await endsOf(chain.path.at(-1)!),
                 volume: view,
                 searcher,
                 signal: walking,
                 plan,
               })
-              searched.push(...piece.ends)
+              own.searched.push(...piece.ends)
               outside += piece.outside
               measured += piece.measured
               patches += piece.patches
@@ -642,8 +708,8 @@ export const findParentsNode = packNode({
               )
             } catch (error) {
               throwIfAborted(ctx.signal)
-              // Stopped by the other walk's refusal: not this piece's failure, and not said.
-              if (stopped) return
+              // Stopped by another walk's refusal: not this piece's failure, and not said.
+              if (stopped) return undefined
               // A refusal about the run (no GPU, no download) ends it; one piece's failure does not.
               if (searcher.unscorable() !== undefined || endModelRefused || nuclei.refused()) {
                 throw error
@@ -657,22 +723,28 @@ export const findParentsNode = packNode({
             }
             walk.offer(chain, found)
           }
-          if (stopped) return
+          if (stopped) return undefined
+          const done = walk.done
+          const result = done ? walk.result() : walk.soFar()
+          if (!parked) bestFound += 1
+          if (done) {
+            // One already a parent was listed, not searched.
+            if (result.searches > 0) walked += 1
+            doneCandidates.set(
+              orphan,
+              candidatesTable(
+                own.searched.map(({ end }, at) => ({ ...end, end: { ...end.end, tip: at } })),
+                own.searched.map(({ tip }) => tip),
+                true,
+              ),
+            )
+          }
           // An orphan whose own ends could not be searched has not answered "no candidates".
-          if (searchedAny) walked += 1
           states.set(
             orphan,
-            orphanFailed === undefined
-              ? { orphan, result: walk.result() }
-              : { orphan, never: `could not be searched: ${orphanFailed}` },
-          )
-          doneCandidates.set(
-            orphan,
-            candidatesTable(
-              searched.map(({ end }, at) => ({ ...end, end: { ...end.end, tip: at } })),
-              searched.map(({ tip }) => tip),
-              true,
-            ),
+            orphanFailed !== undefined
+              ? { orphan, never: `could not be searched: ${orphanFailed}` }
+              : { orphan, result, ...(done ? {} : { more: true as const }) },
           )
           /*
            * At most every `PUBLISH_INTERVAL_MS`, and the browser let in each time: a re-run the
@@ -680,45 +752,72 @@ export const findParentsNode = packNode({
            * Merge Candidates' loop is: the walk awaits a search per piece, and `sliced` is for a
            * synchronous loop of known length.
            */
-          if (performance.now() - publishedAt >= PUBLISH_INTERVAL_MS) {
+          // And once every orphan has had its first turn, whatever the interval: the next turn to
+          // end is a second one, and the last best chains must not wait for it unsaid.
+          const lastFirst = !parked && bestFound === live.length
+          if (lastFirst || performance.now() - publishedAt >= PUBLISH_INTERVAL_MS) {
             ctx.publish(answer())
             publishedAt = performance.now()
           }
           await yieldToBrowser()
+          return done ? undefined : own
         } finally {
           view.close()
         }
       }
 
       /*
-       * The orphans still to start, in input order; one already a parent asks for nothing. By hand
-       * rather than `inFlight` (`data/concurrency.ts`): a refusal about the run must stop the other
-       * walk at its next piece and still wait for it, before the models are closed below, and
-       * the read-ahead needs the queue's place — `inFlight` rejects at the first failure without
-       * waiting, and hands its work the item alone.
+       * **One list of turns, up to `WALKS_AT_ONCE` at once**: every orphan's first turn, in input
+       * order, and each paused walk's second turn added behind them as its first ends. So every
+       * first turn starts before any second one, and no walker idles while the last first turns
+       * run — two list passes left a lone walk at the end of the first, and a lone walk starves
+       * the queue (`WALKS_AT_ONCE`).
+       *
+       * By hand rather than `inFlight` (`data/concurrency.ts`): a refusal about the run must stop
+       * the other walks at their next piece and still wait for them, before the models are closed
+       * below — `inFlight` rejects at the first failure without waiting — and the list grows.
        */
+      const turns: ((() => Promise<void>) | undefined)[] = []
       let next = 0
+      const walkers: Promise<void>[] = []
+      let atWork = 0
       const walker = async () => {
-        while (!stopped && next < live.length) {
-          const orphan = live[next++]!
-          // The next one's nucleus table, read while this one is searched.
-          const ahead = live
-            .slice(next)
-            .find((one) => !isParent(factsOf(one), limits.parentChunks))
-          if (ahead !== undefined) nuclei.prepare(moments.get(ahead)!)
+        while (!stopped && next < turns.length) {
+          // Taken out of the list: once a turn ends, nothing holds its walk or its searched ends.
+          const turn = turns[next]!
+          turns[next++] = undefined
           try {
-            // Inside: a Cancel stops the other walk too, and is waited for like any other stop.
+            // Inside: a Cancel stops the other walks too, and is waited for like any other stop.
             throwIfAborted(ctx.signal)
-            await walkOne(orphan)
+            await turn()
           } catch (error) {
             stopped ??= { error }
             halt.abort()
           }
         }
+        atWork -= 1
       }
-      await Promise.all(
-        Array.from({ length: Math.min(WALKS_AT_ONCE, live.length) }, () => walker()),
+      /** A turn added, and a walker started for it where fewer than may are at work. */
+      const add = (turn: () => Promise<void>) => {
+        turns.push(turn)
+        if (atWork < WALKS_AT_ONCE) {
+          atWork += 1
+          walkers.push(walker())
+        }
+      }
+      live.forEach((orphan, at) =>
+        add(async () => {
+          // The next one's nucleus table, read while this one is searched.
+          const ahead = live
+            .slice(at + 1)
+            .find((one) => !isParent(factsOf(one), limits.parentChunks))
+          if (ahead !== undefined) nuclei.prepare(moments.get(ahead)!)
+          const paused = await walkOne(orphan, undefined)
+          if (paused) add(() => walkOne(orphan, paused).then(() => {}))
+        }),
       )
+      // By index: a turn may start a walker while these are awaited.
+      for (let at = 0; at < walkers.length; at++) await walkers[at]
       if (stopped) throw stopped.error
       timing = clock.report({
         ends: measured,

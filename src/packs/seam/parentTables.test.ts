@@ -112,6 +112,15 @@ describe('the tables', () => {
     expect(table.data['searched']).toEqual([true, true, null, false])
   })
 
+  it('leaves `searched` empty on a best chain whose alternatives are still to search', () => {
+    const states = [{ orphan: '100', result: DONE, more: true }] as const
+    const table = chainsTable(states)
+    expect(table.data['path']).toEqual(['100/201/900'])
+    expect(table.data['searched']).toEqual([null])
+    // Its links are listed as a finished orphan's are: the chain is final.
+    expect(linksTable(states).length).toBe(3)
+  })
+
   it('writes one row per contact of every link', () => {
     const table = linksTable([
       { orphan: '100', result: DONE },

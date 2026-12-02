@@ -35,7 +35,7 @@ On the row you are on:
 - **‹ ›** page through the orphan's other chains. Each ends at a different parent, best first.
 - The numbered buttons beneath are the chain's merges, 1 the orphan's own. Click one to move the camera to where that merge would be made.
 
-An orphan Find Parent Neurons is still searching reads `still searching`. One with no chain says why, as `Chains`' `reason` does.
+An orphan Find Parent Neurons is still searching reads `still searching`. One whose best chain is listed while its other chains are still being searched reads `other chains still to come`: the chain shown is final and can be judged. One with no chain says why, as `Chains`' `reason` does.
 
 ## Verdicts
 
@@ -60,7 +60,7 @@ With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsur
 
 ## Rejected chains
 
-**Wire `Rejected` back into Find Parent Neurons' `Review` input.** The wire is dotted and runs backwards. When you reject a chain, Find Parent Neurons runs again, passes over it and offers the orphan's next best chain in its place. The pieces it already searched in this session are remembered, so this takes seconds; after a reload it takes as long as the first run. An accept or an unsure changes nothing upstream.
+**Wire `Rejected` back into Find Parent Neurons' `Review` input.** The wire is dotted and runs backwards. When you reject a chain, Find Parent Neurons runs again, passes over it and offers the orphan's next best chain in its place. The pieces it already searched in this session are remembered, so this usually takes seconds; after a reload it takes as long as the first run. The exception is an orphan whose search stopped early at `Stop at score`: its other pieces were never searched, so they are searched now. An accept or an unsure changes nothing upstream.
 
 While Find Parent Neurons is still searching, your rejects wait and are handed over when it finishes, so rejecting does not start the search again from the first orphan.
 

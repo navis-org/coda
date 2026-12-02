@@ -276,7 +276,9 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
       // Every reject: a rejected chain the search has passed over is listed no more.
       rejected: countStrings(verdicts.values()).get('reject') ?? 0,
       unsure: said.get('unsure') ?? 0,
-      waiting: rows.filter((one) => one.searched === null).length,
+      // A row with its best chain can be judged already: only one with no chain yet is waited for.
+      waiting: rows.filter((one) => one.searched === null && one.chains.length === 0).length,
+      more: rows.filter((one) => one.searched === null && one.chains.length > 0).length,
       none: rows.filter((one) => one.searched !== null && one.chains.length === 0).length,
     }
   }, [verdicts, rows])
@@ -349,7 +351,9 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
             counts.none > 0 ? `${formatNumber(counts.none)} with no chain` : undefined,
             counts.waiting > 0
               ? `still searching — ${formatNumber(counts.waiting)} to go`
-              : undefined,
+              : counts.more > 0
+                ? `searching for other chains — ${formatNumber(counts.more)} to go`
+                : undefined,
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -483,6 +487,8 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
               `weakest ${shown.weakest.toFixed(2)}`,
               props.sharedParent > 1 ? `${props.sharedParent} accepted into it` : undefined,
               row.chains.length > 1 ? `chain ${which + 1} of ${row.chains.length}` : undefined,
+              // The best chain is final; the search for its alternatives is still to come.
+              row.searched === null ? 'other chains still to come' : undefined,
             ]
               .filter(Boolean)
               .join(' · ')
