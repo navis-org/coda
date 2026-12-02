@@ -90,7 +90,7 @@ Coda                                   server                              chunk
 | `candidate`, `rank` | the candidate judged | which piece, and its place in the tip's list |
 | `q`, `r`, `p_tip` | the tip | the tip's numbers — about its **first** candidate, whichever is judged |
 | `conf`, `shown`, `organelle` | the candidate | its own; `organelle` is `true` or null (not known), never a guessed `false` |
-| `verdict` | the press | `accept`, `reject`, `ends`, `unsure`, `ignore`, or `cleared`; or `auto-accepted`, sent by Submit (below) |
+| `verdict` | the press | `accept`, `reject`, `ends`, `unsure`, `ignore`, or `cleared`; or `auto-accepted`, sent by Submit, or `auto-rejected`, sent with an accept (below) |
 | `at` | the browser's clock | when it was pressed |
 | `searched_at` | — | always null: the card does not know the run's moment; the ids and `at` say it |
 | `coda` | `__APP_VERSION__` | Coda's version |
@@ -104,6 +104,21 @@ from the row the merge was made at, and all of them in one post when the batch e
 reader's verdict; SEAM's reading guide says so. **The server's word has to be deployed before a
 Coda that sends it**, as `ends` did: an older server refuses the record (422), and the queue drops
 it and says so; the other records go.
+
+**`auto-rejected` is not a press either** (user, 2026-12-02). Accepting a SEAM candidate at rank k
+rejects every candidate above it on that tip that has no verdict (`autoRejected`): the negatives
+SEAM cannot find for itself, ranks it put above the right answer at a tip somebody looked at. They
+are derived from the accept and never written as verdicts, so an undo or a cleared accept takes
+them with it; only their refusals for Auto-extend are written, into `autoRefused`
+(`docs/seam-auto-extend-plan.md`). A reader's verdict, an accept Auto-extend made and a piece in
+the neuron already are never overwritten. A hand pick implies nothing, since its tip is where the
+reader was, and neither does a piece listed at two tips of one root, since the accept shows at
+both and which one the reader looked at is not known. The press sends
+them in the same flush as its own record and **with its `at`**, so SEAM can pair each with the
+accept; taking the accept back sends `cleared` for each one that holds no verdict now. Pressing
+Reject on one makes it the reader's own, sent as `reject`. A fit counting human labels leaves the
+word out, and a reader's own verdict on the candidate outranks it whichever is newer — SEAM's
+reading guide says so. The server knew the word before Coda sent it (deployed 2026-12-02).
 
 A merge whose answer comes after the batch gave up on it (`waitFor`) is sent when the answer says
 merged; the records are made at the press (`autoSender`), so the wait keeps only those. **Not
