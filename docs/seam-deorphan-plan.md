@@ -261,6 +261,10 @@ its own: meshes, cleaning, the open-end model, nuclei). Measured with `probe-sea
 | a lookup per end, alongside the search | 87 | 35% (queued behind each other) |
 | batched, one query at the orphan's moment | 76 | 16% |
 | **the whole table read once per moment** (user, 2026-12-01) | **70** | under 5% |
+| **two orphans walking at once through the one queue** (user, 2026-12-01) | **55** | under 5% |
+| three at once | 52 | under 5% |
+| **two walks, the pool measure on a second Python worker** (user, 2026-12-01) | **46** (against 52 on one, same hour) | under 5% |
+| **three walks, two pool workers** (2026-12-02) | **40** (two: 46, four: 40, same hour) | under 5% |
 
 - **Finding a piece's ends was never the cost**: meshes, cleaning and the open-end model were each
   under 5%, so reading the next orphan's ends ahead would buy at most ~13 s.
@@ -268,11 +272,71 @@ its own: meshes, cleaning, the open-end model, nuclei). Measured with `probe-sea
   table at the orphan's moment, the next orphan's ahead (`nucleusTableAt`, checked against a
   `count=true` query), and answers every candidate locally; one root-by-root query a piece is the
   fallback (`nucleiHeldAt`).
+- **The queue was starved, not slow.** One best-first walk knows its next piece only once the
+  last is scored — ~3.5 ends at a time — so the Python workers sat at 50% (main) and 27%
+  (assessor) of the run, measured by each lane's busy time. Several walks feed the same per-step
+  queue Find Merge Candidates keeps full (`WALKS_AT_ONCE`, 2): each reads roots at its own
+  orphan's moment on a view of one volume, sharing the chunk cache, models and clock. Two give
+  55 s an orphan; three 52 s with the page at 4.1 GB, near what a tab holds, so two it is. The
+  chains are the same (checked on the six, and one alone against two at once, to six places).
+- **Two walks found two places that assumed one caller**, both in finding a piece's ends: two runs
+  at once on the open-end model's WebGPU session never return (the run hung for good), and the
+  window step's tiling cache holds one mesh and is asked by key after the first page ("no tiling
+  cached"). One mesh's tips are now scored at a time, whoever asks (`openEnds.ts`' `tipScoring`) —
+  which two Find Open Ends cards running together needed as well.
 - **Not done**: `remembered` (`nuclei.ts`) still queues callers one query each, which is what the
   35% row measured; Find Open Ends reads through it. Find Parent Neurons no longer does — it asks
   once a piece, from the whole table — so it was left alone.
-- What remains is the search Find Merge Candidates shares: measuring the pool 21%, the search box
-  17%, the assessor 15%, already 58% overlapped, with the chunk cache answering 88% of reads.
+- **The pool measure was the bottleneck, and it is now on two workers** (`engine.ts`' `'pool'` lane,
+  `docs/python-pyodide.md`). With two walks the main Python worker was busy 75% of the run, nearly
+  all of it the measure (~0.67 s an end, with nothing else running: distance transform 31%, local
+  moments 22%, enclosure 19%, centroids 12%). The measure holds nothing between calls, so it
+  overflows onto a second worker once the main one holds two calls. An alternated A/B on the six
+  (two, one, two, one, every run all 284 ends): 47.3 and 44.3 s against 50.4 and 52.5, **11%
+  faster**, for ~0.4 GB more at the peak (4.6-4.9 GB against 4.0-4.6). The one-worker figure is
+  below the table's 55 because the server was faster that evening; the table compares within one
+  hour. Earlier the same afternoon the chunkedgraph answered 260-570 `roots_binary` requests a
+  run with 502/503 (nginx) and runs lost 12-16 pieces, so any A/B is trusted only where every run
+  searched every end.
+- **With the measure on two workers, three walks pay and four do not** (2026-12-02, alternated
+  2-3-4-2-3-4, every run all 284 ends, the chains identical in all six): two walks 49.2 and 43.3 s
+  an orphan, three 40.2 and 39.0, four 40.1 and 40.2. Peaks: 4.6-5.0 GB, 4.7-5.4, 5.6-6.1. So
+  `WALKS_AT_ONCE` is 3 (the user's memory ceiling, ~6 GB, allowed four). That four buys nothing
+  says something is now saturated with three — which, a timeline at three would say — so an
+  oldest-first queue at each stage could improve the order work finishes in, not the throughput.
+- **Tried and reverted: a second patch box** (2026-12-02). With three walks, ends waited a median
+  0.57 s (178 s in all) for the cutter's one box, and the cutter and the GPU were each ~60% busy,
+  so the cutter was let hold two (`useAssessorBox`, two turns). An alternated A/B at three walks
+  found nothing: two boxes 40.5 and 38.4 s an orphan, one box 38.3 and 38.4 (four walks with two
+  boxes, once: 36.5). The wait was a symptom, not lost capacity: scoring already overlaps cutting
+  and the GPU within an end (`assessor.inFlight`), so ends freed from the box queue at the GPU
+  and the cutter instead.
+- **Nothing saturates at three walks; the six orphans' longest chain does** (2026-12-02, a capture
+  with the page's long tasks, event-loop lag and each Chrome process's CPU once a second). The
+  main thread: long tasks over 18% of the run, lag median 0 ms (p90 46). The CPU: Chrome at a
+  median 2.3 of 14 cores. The run: 240 s, while orphan 548280196 alone took 191 s — 20 pieces,
+  93 ends, searched one after another — and the three 20-piece orphans hold most of the 658 s of
+  orphan time. So six orphans measure their critical path, not throughput: a fourth walk only
+  starts a long orphan sooner, and slows each a little. **Whether more walks pay on a real batch
+  needs a larger set**, where the walks stay full; on this one, three are within ~50 s of the
+  floor.
+- **On 24 orphans, three walks are still the best** (2026-12-02, four from each volume bin of the
+  sheet's merged orphans, 5-25 µm³, alternated 3-4-5-3; the chains identical in all four runs,
+  1,200-1,202 ends, at most 2 failed requests a run). Three walks 43.8 and 43.4 s an orphan (17.5
+  min for the 24), four 45.9, five 44.9; peaks 4.5-5.1 GB, 4.3, 4.4 (a second four-walk run
+  reached 6.2 GB before a page reload from an edit elsewhere ended it). With the walks full, more of
+  them only add waiting: the stages' work an orphan rose from 242-249 s to 317 (four) and 344
+  (five), most of it in handing the patch box to Python (median 0.7 s an end, 1.2, 2.0). So the
+  search is at capacity with three, and an oldest-first queue at each stage would change the
+  order orphans finish in, not how many an hour. Faster now means less work an end: the search
+  box (18%), the pool measure (18%), the hand-off to Python (14%).
+- **Not done, measured:** the measure could crop its distance work to the query's bounding box
+  grown by `POOL_MAX_DIST_UM` — bit-identical pool columns on six real boxes, the summary 432 →
+  310 ms in CPython — but the code is SEAM's vendored `cutout.py`, so it is an ask of SEAM, not a
+  change here. Restricting moments and enclosure to the pool's objects saves little (they hold
+  ~55% of a box's voxels).
+- What remains is the search Find Merge Candidates shares: measuring the pool, the search box, the
+  assessor, already ~75% overlapped, with the chunk cache answering 88% of reads.
 
 ## Phase 5 as built (2026-11-30)
 

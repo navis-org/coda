@@ -69,6 +69,7 @@ import {
   meshKeyFor,
   runSeamReduce,
   runSeamWindows,
+  withSeamTiling,
 } from '../../pyodide/seamWindows'
 import type { SeamWindowRequest } from '../../pyodide/seamWindows'
 import type { ModelSession } from '../../ml/session'
@@ -575,8 +576,15 @@ interface ScoreTipsOptions {
  * neither, which is measured at 5.4 s a tip against 0.4 s. The key is minted from the mesh's own
  * arrays rather than written here: a key a node describes a mesh with is a key two different
  * meshes can share.
+ *
+ * **One mesh at a time, whoever asks** (`withSeamTiling`): the tiling is held in one slot and asked
+ * for by key, so another mesh tiled between two pages would take it away.
  */
 async function scoreTips(options: ScoreTipsOptions): Promise<void> {
+  return withSeamTiling(() => scoreMeshTips(options), options.signal)
+}
+
+async function scoreMeshTips(options: ScoreTipsOptions): Promise<void> {
   const { config, mesh, session, signal, tips } = options
   const pre = config.preprocessing
   const meshKey = meshKeyFor(mesh.positions, mesh.indices)

@@ -3210,8 +3210,8 @@ moved it, since bytes skipped the one check that refuses a float64 id.)
 
 The cutter's own worker (`PyLane`, below) boots on its first call, ~1.5 s; Find Merge Candidates asks
 it `coda_assessor_ready` while the model downloads, so the first end's patches do not wait for
-it. The lane belongs to a module, not a call: `engine.ts`' `laneOf` maps `assessorPatches` to its
-own worker, so no call can land on the other one and still answer. The
+it. The cutter holds state, so it has one lane: `engine.ts`' `lanesOf` gives `assessorPatches` its
+own worker alone, so no call can land on another one and still answer. The
 early answer is not trusted beyond what it holds: a root it lacks is asked again (`topUpCounts`),
 and a failed early ask fails the end where the counts always did, without asking again (code
 review: asked again, it was every batch twice at a server that had just refused them).

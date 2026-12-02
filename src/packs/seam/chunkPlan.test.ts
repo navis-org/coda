@@ -84,6 +84,17 @@ describe('the chunk plan', () => {
     expect(plan.nextUse(shared[0]!)).toBe(1)
   })
 
+  /** Counted from the plan's own cursor, so several walks' plans can be compared (`ahead`). */
+  it('says how far ahead a chunk is wanted, from where the walk is', () => {
+    const plan = chunkPlanFor([far, near], boxes)
+    expect(plan.ahead(shared[0]!)).toBe(0)
+    plan.advance()
+    // Wanted by the second end, which is now the next one: no ends away, though at position 1.
+    expect(plan.nextUse(shared[0]!)).toBe(1)
+    expect(plan.ahead(shared[0]!)).toBe(0)
+    expect(plan.ahead(onlyFirst[0]!)).toBe(Infinity)
+  })
+
   /** Asked twice at the same position it must answer the same — eviction asks per held chunk. */
   it('is idempotent at a position', () => {
     const plan = chunkPlanFor([far, near], boxes)

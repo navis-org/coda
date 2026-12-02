@@ -54,6 +54,12 @@ export interface ChunkPlan {
    */
   readonly nextUse: NextUse
   /**
+   * How many ends from where the walk is this chunk is next wanted: `nextUse` less the cursor.
+   * What compares across plans — several walks' plans each count from their own start, so their
+   * `nextUse` positions are not on one scale (`SearchVolume.at`).
+   */
+  ahead(key: string): number
+  /**
    * How many distinct chunks the plan covers. **For tests.**
    *
    * Not for a run's report: the timing report (`runClock.ts`) speaks about the *cache*'s `asked` and `hits`, and
@@ -108,21 +114,23 @@ export function chunkPlanFor(tipsNm: readonly Triple[], boxes: ChunkPlanBoxes): 
   }
 
   let at = 0
+  const nextUse = (key: string): number => {
+    const seen = when.get(key)
+    if (!seen) return Infinity
+    /*
+     * Positions already passed are dropped here rather than when the walk advances, which
+     * would be a pass over every chunk per end. Idempotent for a given `at`, so asking twice
+     * about one chunk in one eviction costs nothing the second time.
+     */
+    while (seen.length > 0 && seen[0]! < at) seen.shift()
+    return seen[0] ?? Infinity
+  }
   return {
     advance() {
       at += 1
     },
-    nextUse(key) {
-      const seen = when.get(key)
-      if (!seen) return Infinity
-      /*
-       * Positions already passed are dropped here rather than when the walk advances, which
-       * would be a pass over every chunk per end. Idempotent for a given `at`, so asking twice
-       * about one chunk in one eviction costs nothing the second time.
-       */
-      while (seen.length > 0 && seen[0]! < at) seen.shift()
-      return seen[0] ?? Infinity
-    },
+    nextUse,
+    ahead: (key) => nextUse(key) - at,
     get chunks() {
       return when.size
     },

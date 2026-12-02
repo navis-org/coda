@@ -36,7 +36,8 @@ interface Pending {
 }
 
 /**
- * Which worker a call runs on. **`'main'` for everything but one bridge**, which is the default.
+ * Which worker a call runs on. **`'main'` takes every module but the cutter**, which has
+ * `'assessor'` to itself; the pool measure also overflows onto `'pool'`.
  *
  * `'assessor'` is SEAM's patch cutter (`assessorPatches.ts`), and it is a lane of its own because
  * Find Merge Candidates runs it *alongside* the search, which calls Python too: one worker made them
@@ -44,31 +45,64 @@ interface Pending {
  * to finish (`docs/seam-suggestions-plan.md`, 2026-11-18). A second heap is the price — a few tens
  * of megabytes and one boot, the download already cached.
  *
- * **A lane belongs to a Python module, never to a call** (`laneOf`): what a call leaves in Python
- * — the cutter's held box — is in that worker's heap and nowhere else, so every call to the module
- * has to land there, and a call that did not would still answer.
+ * `'pool'` is a second worker for the pool measure (`cutoutSummary.ts`), which shares it with
+ * `'main'`: each call goes to whichever of the two has fewer calls waiting. The measure is ~0.7 s
+ * of numpy an end and every end pays it, so with two orphans walked at once it was the most used
+ * resource of Find Parent Neurons' run — busy 75% of it, with work queued behind it
+ * (`docs/seam-deorphan-plan.md`, "Speed", 2026-12-01).
+ *
+ * **A lane with no worker yet counts one call busier** (`laneFor`), and `'main'` wins a tie: so
+ * `'pool'` boots only once `'main'` holds two calls, one running and one queued, of any module — and
+ * not for the one pool-sizes call a single search meets beside its next measure. The call that
+ * boots it waits out Pyodide with scipy and pandas, where on `'main'` it would wait for one
+ * measure; after that, for the session, a heap that grows to the measure's ~180 MB peak and is
+ * not given back until Stop.
+ *
+ * **A module holding state between calls has exactly one lane** (`lanesOf`): what a call leaves in
+ * Python — the cutter's held box, `seamWindows`' tiling — is in that worker's heap and nowhere
+ * else, so every call to the module has to land there, and a call that did not would still answer.
+ * Only a module whose calls leave nothing behind may be spread over two, as `cutoutSummary`'s three
+ * entry points are.
  */
-type PyLane = 'main' | 'assessor'
+type PyLane = 'main' | 'assessor' | 'pool'
 
-/** The modules with a lane of their own; every other module runs on `'main'`. */
-const MODULE_LANES: Readonly<Record<string, PyLane>> = { assessorPatches: 'assessor' }
+/** The modules whose calls do not run on `'main'` alone, each with the lanes it may use, in order. */
+const MODULE_LANES: Readonly<Record<string, readonly PyLane[]>> = {
+  assessorPatches: ['assessor'],
+  cutoutSummary: ['main', 'pool'],
+}
+
+/** Every lane a module's calls may run on. Exported for its test alone. */
+export function lanesOf(module: string): readonly PyLane[] {
+  return MODULE_LANES[module] ?? ['main']
+}
 
 /**
  * Which runtime a module's lane is on: changed by every teardown (a Cancel, a crash, Stop), so a
  * caller holding something in Python can tell it went with the worker. A close for it then has
  * nothing to close, and sent anyway would boot a fresh runtime only to be told so — or reach a
  * newer run's worker and close what that run holds.
+ *
+ * Throws for a module spread over two lanes, which by the rule above holds nothing to lose.
  */
 export function pythonGeneration(module: string): number {
-  return lanes[laneOf(module)].generation
+  const named = lanesOf(module)
+  if (named.length !== 1)
+    throw new Error(`Python module "${module}" runs on more than one worker`)
+  return lanes[named[0]!].generation
 }
 
-/** Which lane a module's calls run on. Exported for its test alone. */
-export function laneOf(module: string): PyLane {
-  return MODULE_LANES[module] ?? 'main'
+/** How busy a lane is: its calls waiting, and one more while it has no worker to boot. */
+const load = (lane: Lane): number => lane.pending.size + (lane.worker ? 0 : 1)
+
+/** The lane a module's next call goes to: the least busy (`load`), the first on a tie. */
+function laneFor(module: string): Lane {
+  return lanesOf(module)
+    .map((name) => lanes[name])
+    .reduce((best, lane) => (load(lane) < load(best) ? lane : best))
 }
 
-/** One worker and the calls waiting on it. Torn down alone: a Cancel on one lane leaves the other. */
+/** One worker and the calls waiting on it. Torn down alone: a Cancel on one lane leaves the others. */
 interface Lane {
   worker?: Worker
   readonly pending: Map<number, Pending>
@@ -83,7 +117,7 @@ interface Lane {
 
 const newLane = (): Lane => ({ pending: new Map(), probes: new Map(), generation: 0 })
 /** Every lane, made up front: an unused one is two empty maps, and boots nothing. */
-const lanes: Record<PyLane, Lane> = { main: newLane(), assessor: newLane() }
+const lanes: Record<PyLane, Lane> = { main: newLane(), assessor: newLane(), pool: newLane() }
 let nextId = 1
 
 function fail(lane: Lane, reason: string): void {
@@ -181,7 +215,7 @@ export async function callPython(call: PyCall, options: CallOptions = {}): Promi
   const { signal, onProgress, onPartial } = options
   if (signal?.aborted) throw new Error('Aborted')
 
-  const lane = lanes[laneOf(call.module)]
+  const lane = laneFor(call.module)
   const instance = ensureWorker(lane)
   const id = nextId++
 

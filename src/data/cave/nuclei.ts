@@ -179,11 +179,12 @@ export async function somataLive(
 const WHOLE_TABLE_MAX_ROWS = 100_000
 
 /**
- * Each nucleus table's roots at a moment — the current orphan's and the next one's — or `null`
- * where the table was judged not to be read whole (too big, no materialization, fewer rows than
- * its count). A failed request is not a judgement and is not kept.
+ * Each nucleus table's roots at a moment — the moments of the orphans being searched (Find Parent
+ * Neurons walks three at once, `WALKS_AT_ONCE`) and the next one's, read ahead — or `null` where
+ * the table was judged not to be read whole (too big, no materialization, fewer rows than its
+ * count). A failed request is not a judgement and is not kept. A few MB each.
  */
-const wholeTables = new LruMap<string, ReadonlySet<NeuronId> | null>(2)
+const wholeTables = new LruMap<string, ReadonlySet<NeuronId> | null>(4)
 /** The whole reads under way, shared between everybody who asks (`shareInFlight`). */
 const readingWhole = new Map<string, SharedAsk>()
 /** Each table's `count=true` at a materialization: it cannot change under the key. */

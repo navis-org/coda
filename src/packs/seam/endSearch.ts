@@ -87,6 +87,11 @@ export interface EndSearcherOptions {
   readonly assessor: OpenAssessor | undefined
   /** Said while an assessor opened late downloads. */
   readonly says: (note?: string) => void
+  /**
+   * The run's clock, where several searchers share one run (Find Parent Neurons' walks, one per
+   * orphan under way); a searcher of its own makes its own.
+   */
+  readonly clock?: RunClock
 }
 
 export interface EndSearcher {
@@ -143,6 +148,10 @@ export interface RecallRoot {
   readonly alias: ReadonlyMap<bigint, bigint> | undefined
 }
 
+/** The search box's half-width, in nanometres: what the search reads around an end. */
+export const halfWidthNmOf = (plan: Pick<RankerConfig, 'halfWidthUm'>): number =>
+  plan.halfWidthUm * NM_PER_UM
+
 /** One run's end searcher. */
 export function endSearcher(o: EndSearcherOptions): EndSearcher {
   const { volume, plan, ranker, top, options, signal, assessor, says } = o
@@ -154,7 +163,7 @@ export function endSearcher(o: EndSearcherOptions): EndSearcher {
    * did the time go" on the reader's machine rather than on the one the headers were measured
    * on.
    */
-  const clock = runClock()
+  const clock = o.clock ?? runClock()
   const steps = {
     measure: clock.around(
       'measuring the pool',
@@ -168,7 +177,7 @@ export function endSearcher(o: EndSearcherOptions): EndSearcher {
       l2ChunkCounts(volume.graphene, roots, options),
     ),
   }
-  const halfWidthNm = plan.halfWidthUm * NM_PER_UM
+  const halfWidthNm = halfWidthNmOf(plan)
 
   /*
    * **Asked once**, which is what makes a dataset with no 32 nm scale one sentence rather than
@@ -488,25 +497,42 @@ export function assessorOpener(o: AssessorOpenerOptions): {
   isOpen(): boolean
   close(): Promise<void>
 } {
+  /*
+   * **The opening, not the session, is what is kept** — several searchers share one opener (Find
+   * Parent Neurons' walks), and two asking at once would otherwise both open it: twice the weights
+   * loaded, and the first session never closed. A failed opening is forgotten. Only the first
+   * asker's `says` hears the download, which every searcher of one run passes alike.
+   */
+  let opening: Promise<OpenedSeamModel<AssessorConfig>> | undefined
+  /** The opening's own stop, so a `close` while it still downloads ends it rather than waiting. */
+  const stop = new AbortController()
   let session: OpenedSeamModel<AssessorConfig> | undefined
   return {
-    open: async (says) =>
-      (session ??= await openSeamModel({
+    open: (says) =>
+      (opening ??= openSeamModel({
         model: o.model,
         task: MERGE_ASSESSOR_TASK,
         parse: parseAssessorConfig,
         ...(o.manifest ? { manifest: o.manifest } : {}),
         download: o.download,
         downloadShare: o.downloadShare,
-        signal: o.signal,
+        signal: AbortSignal.any([o.signal, stop.signal]),
         progress: (fraction, note) => o.progress(fraction, note, says),
         runtime: ASSESSOR_RUNTIME,
-      })),
+      }).then(
+        (opened) => (session = opened),
+        (error: unknown) => {
+          opening = undefined
+          throw error
+        },
+      )),
     isOpen: () => session !== undefined,
     // Without the signal and swallowing its own failure: the commonest way to get here is a
     // Cancel, and a close that refuses leaves the worker and its GPU device held.
     close: async () => {
-      await session?.session.close().catch(() => undefined)
+      stop.abort()
+      const opened = await opening?.catch(() => undefined)
+      await opened?.session.close().catch(() => undefined)
     },
   }
 }

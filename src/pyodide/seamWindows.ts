@@ -12,6 +12,7 @@
  */
 
 import { callPython } from './engine'
+import { slots } from '../data/concurrency'
 import type { CallOptions } from './engine'
 import { float32From, int32From, uint8From } from './types'
 
@@ -253,6 +254,20 @@ export async function runSeamWindows(
     drawEvery: Number(result.drawEvery),
     drawnPerWindow,
   }
+}
+
+/**
+ * **One mesh's tiling in use at a time, whoever asks.** `seamWindows.py` keeps one tiling
+ * (`_SCAN`: a whole mesh in float64, ~134 MB for a 3.7M-face neuron, in a heap that never shrinks)
+ * and later pages ask for it by key alone, so a second mesh tiled between two pages takes it away:
+ * "no tiling cached for 'mesh-17'", measured 2026-12-01 when Find Parent Neurons first walked two
+ * orphans at once. A caller tiles and pages one mesh inside this; the next waits its turn. Here,
+ * beside the slot it guards, as `assessorPatches.ts`' turn guards its one labelled box.
+ */
+const tiling = slots(1)
+
+export function withSeamTiling<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return tiling.run(work, signal)
 }
 
 /**

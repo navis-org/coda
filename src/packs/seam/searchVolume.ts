@@ -62,6 +62,15 @@ export interface SearchVolume extends BoxReader {
   planEnds(tipsNm: readonly Triple[], reach: EndReach): void
   /** One end searched. Moves the plan on, so what it has passed stops being worth keeping. */
   endSearched(): void
+  /**
+   * **A view at another moment, beside this one** — its own root lookups (`rootMemo`) and its
+   * own plan, the same chunk cache. For several neurons searched at once (Find Parent Neurons'
+   * walks): the cache keeps a chunk while *any* live view's plan still wants it, where one plan
+   * overwritten by every walk kept only the last walk's chunks. `close` it when its neuron is done.
+   */
+  at(moment: number): SearchVolume
+  /** This view's plan stops counting: its neuron is done. The cache and the other views stay. */
+  close(): void
 }
 
 /**
@@ -111,26 +120,41 @@ export async function openSearchVolume(
   // The closures below read only this, so a run's lifetime keeps no more of the source alive.
   const base = source.base
   /*
-   * The plan and the cache are made together, the cache reading whichever plan is current
-   * through the `let` below — captured by reference, since the eviction callback, `planEnds`
-   * and `endSearched` are all in this scope. A run replaces the plan per neuron; until it does
-   * there is none, and the cache is plain least-recently-used, which is the right answer for a
-   * caller that has not said what is coming.
+   * The plans and the cache are made together, the cache reading every live view's plan through
+   * the set below — captured by reference, since the eviction callback, `planEnds` and
+   * `endSearched` are all in this scope. A run replaces its view's plan per neuron; until one
+   * has a plan the cache is plain least-recently-used, which is the right answer for a caller
+   * that has not said what is coming.
    */
-  let plan: ChunkPlan | undefined
-  const chunks = chunkCache(budget.chunkBytes, (key) => plan?.nextUse(key) ?? Infinity)
-  return {
-    ...boxReader({ ...source, info }, at, chunks),
-    scale,
-    planEnds(tipsNm, reach) {
-      // Nothing to plan for a cache that holds nothing, and the plan is tens of thousands of
-      // key builds per neuron — free to skip for a reader who set `Chunk cache` to 0.
-      plan = chunks.budget > 0 ? chunkPlanFor(tipsNm, { base, scale, ...reach }) : undefined
-    },
-    endSearched() {
-      plan?.advance()
-    },
+  const plans = new Set<{ plan?: ChunkPlan }>()
+  const chunks = chunkCache(budget.chunkBytes, (key) => {
+    let nearest = Infinity
+    // Counted from each plan's own cursor, so plans at different stages compare (`ahead`).
+    for (const one of plans) nearest = Math.min(nearest, one.plan?.ahead(key) ?? Infinity)
+    return nearest
+  })
+  const viewAt = (moment: number): SearchVolume => {
+    const own: { plan?: ChunkPlan } = {}
+    plans.add(own)
+    return {
+      ...boxReader({ ...source, info }, moment, chunks),
+      scale,
+      planEnds(tipsNm, reach) {
+        // Nothing to plan for a cache that holds nothing, and the plan is tens of thousands of
+        // key builds per neuron — free to skip for a reader who set `Chunk cache` to 0.
+        own.plan =
+          chunks.budget > 0 ? chunkPlanFor(tipsNm, { base, scale, ...reach }) : undefined
+      },
+      endSearched() {
+        own.plan?.advance()
+      },
+      at: viewAt,
+      close() {
+        plans.delete(own)
+      },
+    }
   }
+  return viewAt(at)
 }
 
 /**

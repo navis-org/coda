@@ -21,6 +21,8 @@
 // A type-only import, which `verbatimModuleSyntax` erases entirely -- the runtime arrives through
 // the dynamic `import()` in `open` and nowhere else.
 import type * as OrtModule from 'onnxruntime-web/webgpu'
+import { slots } from '../data/concurrency'
+import type { Slots } from '../data/concurrency'
 
 import { errorMessage } from '../core/errors'
 import { loadManifest } from './manifest'
@@ -163,19 +165,27 @@ async function open(
   return loaded
 }
 
+/**
+ * **Each session's runs one at a time, in arrival order.** Two `run`s at once on one WebGPU
+ * session never return — measured 2026-12-01 on the open-end model, when Find Parent Neurons first
+ * walked two orphans at once and both stopped in it for good. Messages are handled as they arrive
+ * (`onmessage` does not wait for the last), so the order is kept here, per session. The hand-written
+ * assessor, which keeps runs in flight on purpose, has a worker of its own and is not affected.
+ */
+// By the session itself, so a model closed and opened again starts with a turn of its own.
+const turns = new WeakMap<object, Slots>()
+const turnOf = (session: object): Slots => {
+  let turn = turns.get(session)
+  if (!turn) turns.set(session, (turn = slots(1)))
+  return turn
+}
+
 async function run(request: Extract<WorkerRequest, { type: 'run' }>): Promise<WireTensor[]> {
   const loaded = models.get(request.model)
-  const session = sessions.get(`${request.model}/${request.part}`)
+  const key = `${request.model}/${request.part}`
+  const session = sessions.get(key)
   if (!loaded || !session || !ort)
     throw new Error(`${request.model}/${request.part} is not open`)
-
-  const input: Record<string, unknown> = {}
-  for (const name of request.use ?? []) {
-    const tensor = held.get(name)
-    if (!tensor) throw new Error(`No ${name} is held; run the graph that produces it first`)
-    input[name] = tensor.tensor
-  }
-  for (const feed of request.feeds) input[feed.name] = toTensor(ort, feed)
 
   const keep = new Set(request.hold ?? [])
   const declared = loaded.manifest.signatures[request.part]?.outputs ?? []
@@ -185,10 +195,19 @@ async function run(request: Extract<WorkerRequest, { type: 'run' }>): Promise<Wi
   // The `fetches` form: ask only for what is kept or wanted, so no future part pays a GPU
   // download for an output nobody reads.
   const asked = [...new Set([...keep, ...wanted])]
-  const result = (await session.run(input as never, asked as never)) as unknown as Record<
-    string,
-    OrtTensor
-  >
+  const runtime = ort
+  // The inputs are built inside the turn: a run waiting behind another holds none yet, and reads
+  // the held tensors as they are when it runs, not as they were when it was asked.
+  const result = (await turnOf(session).run(async () => {
+    const input: Record<string, unknown> = {}
+    for (const name of request.use ?? []) {
+      const tensor = held.get(name)
+      if (!tensor) throw new Error(`No ${name} is held; run the graph that produces it first`)
+      input[name] = tensor.tensor
+    }
+    for (const feed of request.feeds) input[feed.name] = toTensor(runtime, feed)
+    return session.run(input as never, asked as never)
+  })) as unknown as Record<string, OrtTensor>
 
   const got = (name: string) => {
     const tensor = result[name]

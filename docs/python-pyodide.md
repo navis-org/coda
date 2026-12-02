@@ -799,15 +799,28 @@ different object. Cutting one 66-candidate tip's patches went from a 220 MB peak
 Both came out of Find Merge Candidates' speed work (`docs/seam-suggestions-plan.md`, "The search's
 network, measured apart and through the node"), and both are general.
 
-**A lane is a worker per module.** `engine.ts` holds one worker per lane, made on first use, and
-`laneOf` names a module's: `assessorPatches` runs on `'assessor'`, every other module on `'main'`.
-It is a property of the *module* rather than of a call, because the cutter leaves a labelled box in
-its heap: a call routed elsewhere would load a fresh copy and still answer, from a module with no
-box open. Each lane is torn down alone, so a Cancel on one leaves the other; the memory readout
-sums the heaps and `stopPython` stops every idle one. The price is a second heap and one boot
-(~1.5 s, cached download) — which a caller can move off its critical path, as Find Merge Candidates does
-with `readyAssessorPatches` under the model download. A new lane is warranted only where two
-bridges' calls run concurrently and one holds state.
+**A lane is a worker, and a module's lanes are a list.** `engine.ts` holds one worker per lane, made
+on first use, and `lanesOf` names the lanes a module may use: `assessorPatches` runs on
+`'assessor'` alone, `cutoutSummary` on `'main'` and `'pool'`, every other module on `'main'`. **A
+module holding state between calls has exactly one lane**, because the cutter leaves a labelled box
+in its heap (and `seamWindows` its tiling): a call routed elsewhere would load a fresh copy and
+still answer, from a module with no box open. `pythonGeneration`, which tells such a caller its
+worker went, throws for a spread module. Each lane is torn down alone, so a Cancel on one leaves
+the others; the memory readout sums the heaps and `stopPython` stops every idle one. The price of a
+lane is a heap and one boot (~1.5 s with numpy alone, cached download) — which a caller can move off
+its critical path, as Find Merge Candidates does with `readyAssessorPatches` under the model
+download. A new lane is warranted where two bridges' calls run concurrently and one holds state,
+or where one module with no state is the bottleneck.
+
+**A module with no state may be spread** (2026-12-01). The pool measure, ~0.7 s of numpy an end,
+was the most used resource of Find Parent Neurons with two orphans walked at once (busy 75% of the
+run, `docs/seam-deorphan-plan.md`, "Speed"), so `cutoutSummary` overflows onto `'pool'`. Each call
+goes to the less busy lane (`laneFor`): its calls waiting, plus one while it has no worker yet, and
+`'main'` on a tie. So `'pool'` boots only once `'main'` holds two calls (one running, one queued, of any module), not for
+the pool-sizes call a single search meets beside its next measure, and its boot (scipy and pandas
+on top of numpy, not yet measured) is paid by a call that would otherwise have waited for two. A
+Cancel still tears down the whole lane its call landed on, so where a spread call lands decides
+which other calls a Cancel takes with it.
 
 **A partial result.** A Python function may call `report(fraction, note, {...})`: the dict is
 converted exactly as the final result is (`toJs({ dict_converter })`, so a `uint64` array arrives
