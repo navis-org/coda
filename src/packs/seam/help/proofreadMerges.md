@@ -65,6 +65,10 @@ Use **Ends** when no candidate could be right because the neuron stops at this t
 
 Use **Ignore** for a piece that is the right continuation but should not be merged, usually because the neuron already has a false merge and this piece would grow the wrong branch. Submit leaves it out and Auto-extend does not take it, as with Reject, but SEAM is told the suggestion was right.
 
+Accepting a candidate further down a tip's list rejects the candidates above it that have no verdict yet. If you accept rank 3, ranks 1 and 2 read as rejected, with an `auto` tag, and the footer counts them (`2 auto-rejected`). A candidate you already gave a verdict keeps it, and accepting rank 1 rejects nothing below it. A piece you picked by hand rejects nothing, and neither does a piece Auto-extend accepted or a piece listed at two tips of the same neuron, since the accept shows on both rows. Taking the accept back, or undoing it, takes these rejects back too. Press **Reject** on such a row to make the reject your own, or **Accept** if that piece belongs as well.
+
+Once you move on, the row shows the candidate you accepted, not rank 1. It then shows no `q` or `r`, since those numbers are about rank 1.
+
 The row you are on has a blue outline. The bar on its left shows the verdict (green for accept, red for reject, dashed red for ends, yellow for unsure, dashed green for ignore), so you can still tell which row is selected once it has one.
 
 A verdict is about the piece and the neuron, not about the tip: a piece listed at two tips shows the same verdict on both rows. That holds for **Ends** too, although a neuron ends at one tip: the second row reads Ends as well. Verdicts survive running the suggestions again, as long as neither the neuron nor the piece has been edited in between. Verdicts saved before 16 November 2026 were tied to a tip number that changes between runs, and are no longer read.
@@ -189,7 +193,8 @@ Auto-extend does not accept:
 - a candidate flagged as an organelle;
 - a large piece (41 level-2 chunks or more);
 - a piece already in the neuron;
-- a pair you have given any verdict other than Accept.
+- a pair you have given any verdict other than Accept;
+- a candidate ranked above one you accepted at the same tip.
 
 Where a chain stops because its next piece is large, that row is marked with a `!`. A piece that size at the end of a chain is often a false merge, either in that piece or in a piece earlier in the chain that has led into another neuron. Hover over the `!` for the piece's size and `q`. If both look right in the viewer, accept the piece and extend it yourself.
 
@@ -209,7 +214,7 @@ The pieces it accepts are listed like any other, with an `auto` tag, and the foo
 
 **Auto-extend listed**, in the footer beside Submit, chooses Auto-extend on every listed row whose first candidate clears SEAM's cutoff, in one click. "Listed" means every row the filters let through, whether or not it is scrolled into view. The number on the button says how many rows it would take. It leaves out:
 
-- a row you gave `Reject`, `Ends`, `Unsure` or `Ignore`;
+- a row you gave `Reject`, `Ends`, `Unsure` or `Ignore`, and a row whose first candidate is rejected because you accepted one further down;
 - a row Auto-extend would not accept (an organelle, or a large piece);
 - a piece already extended, by you or by Auto-extend, or already in the neuron on another row;
 - a piece that cannot be extended (merged, or edited since it was suggested).
@@ -363,7 +368,7 @@ SEAM's estimate `r` is fitted on tips somebody judged, so your verdicts help it 
 
 It is off until you turn it on, and the setting is kept in your browser, not in the workflow, so opening somebody else's workflow never sends anything for you. Your CAVE token is never sent. The server instead asks you to look up one supervoxel's root through your own access, which shows you can read the dataset. Verdicts that cannot be sent straight away, because you are offline or the server is busy, wait in your browser and go with the next one.
 
-Only what you press is sent — a verdict button, a verdict key, or **J** on a listed piece: undoing a verdict with Ctrl+Z does not send anything, and pressing a verdict again to clear it sends that it was taken back. A piece Auto-extend accepted is sent only when Submit merges it into the neuron without your having judged it, and then as `auto-accepted`, never as an accept. Verdicts on a tip from an old set that names no version are not sent, because nobody could tell which scores they were judged against. The server collects verdicts for Aedes (`wclee_aedes_brain`); on another dataset the foot says it is not collected.
+Only what you press is sent — a verdict button, a verdict key, or **J** on a listed piece: undoing a verdict with Ctrl+Z does not send anything, and pressing a verdict again to clear it sends that it was taken back. A piece Auto-extend accepted is sent only when Submit merges it into the neuron without your having judged it, and then as `auto-accepted`, never as an accept. The candidates an accept further down a tip rejects are sent with that accept, as `auto-rejected`, never as your reject, and as `cleared` if you take the accept back. Verdicts on a tip from an old set that names no version are not sent, because nobody could tell which scores they were judged against. The server collects verdicts for Aedes (`wclee_aedes_brain`); on another dataset the foot says it is not collected.
 
 ## Outputs
 

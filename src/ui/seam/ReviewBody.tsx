@@ -109,6 +109,11 @@ import {
   reviewGrowth,
   rowExtend,
   scenePieces,
+  shownOn,
+  autoRejected,
+  withAutoRejects,
+  impliedOnPress,
+  AUTO_REJECTED_NOTE,
   estimateLabel,
   sizeLabel,
   sizeOf,
@@ -132,13 +137,13 @@ import type {
   ExtendChoice,
   QueueMode,
   QueueNeuron,
-  QueueRow,
   QueueTip,
   SortBy,
   TreeRow,
   Verdict,
   VerdictFilter,
 } from '../../packs/seam/reviewQueue'
+import type { VerdictWord } from '../../packs/seam/verdictRecord'
 import {
   buildScene,
   sceneUrl,
@@ -414,6 +419,29 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const mine = useMemo(() => tipsOf(queue, neuron), [queue, neuron])
   const accepted = useMemo(() => acceptedPieces(mine, verdicts), [mine, verdicts])
   /*
+   * The rejects the reader's accepts imply on this neuron (`autoRejected`, user, 2026-12-02), and
+   * the verdicts as the list reads them with those on: shown, filtered and turned past as rejects,
+   * tagged `auto`. Never in `verdicts`, which is what Submit and the tree read.
+   */
+  const autoRejects = useMemo(
+    () => autoRejected(mine, stored, verdicts, accepted),
+    [mine, stored, verdicts, accepted],
+  )
+  const rowVerdicts = useMemo(
+    () => withAutoRejects(verdicts, autoRejects),
+    [verdicts, autoRejects],
+  )
+  // Every pair on the neuron's tips: whose refusals a press brings in step (`impliedOnPress`).
+  const neuronPairs = useMemo(
+    () =>
+      new Set(
+        mine.flatMap((tip) =>
+          tip.candidates.map((one) => verdictKey(tip.neuronId, one.candidateId)),
+        ),
+      ),
+    [mine],
+  )
+  /*
    * The tree the list walks: the extended pieces, and an accepted one a hand pick sits on — as a
    * text first (`listedKey`), so a verdict that places no such piece does not rebuild the list:
    * `accepted` is new on every click, and `arrangeTree` is most of a click's cost.
@@ -442,7 +470,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * Only the `Verdict` filter reads verdicts (`arrangeTree`), and `verdicts` is a new map on every
    * press: handed over only while it is on, so a click with it off rebuilds no list.
    */
-  const listVerdicts = verdictFilter === 'any' ? undefined : verdicts
+  const listVerdicts = verdictFilter === 'any' ? undefined : rowVerdicts
   /*
    * One filters object for every list the card builds from them, so a filter added later is
    * added once. Its fields listed one by one rather than as a spread: a spread dependency is one
@@ -607,7 +635,9 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
         values: {
           neuron: neuronId,
           current: top ? tipKey(top.tip.neuronId, top.tip.endUid) : '',
-          rank: (top?.hosted ?? top?.candidate)?.rank ?? 1,
+          // `verdicts`, not `rowVerdicts`: the implied rejects are the picked neuron's, and
+          // `shownOn` prefers an accept over them anyway.
+          rank: (top && shownOn(top, filters, verdicts))?.rank ?? 1,
         },
       },
       ...viewerEditsCleared(useGraphStore.getState().graph, node.id),
@@ -692,7 +722,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   ) => {
     // Every verdict path comes through here — keys, buttons, J — so one guard holds them all.
     if (heldBySubmit()) return
-    const { write, search, said } = judgedParams(
+    const judged = judgedParams(
       node.params,
       tip.neuronId,
       candidate,
@@ -700,19 +730,62 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       blocked,
       offered.has(verdictKey(tip.neuronId, candidate.candidateId)),
     )
+    const { write, implied } = withImplied(tip, judged.write)
     // A piece no longer accepted is no longer extended, and a refusal is kept with the verdict:
     // all in one edit, one undo step.
     commitWork(write, also)
-    if (search) runSearch()
+    if (judged.search) runSearch()
     /*
      * **And to SEAM, where the reader opted in** (`verdictLog.ts`): the press, never the param,
      * so an undo or a loaded workflow sends nothing (user, 2026-11-18). A second press on the
      * same verdict took it back, which is a record too. A hand pick's carries no source, and is
-     * not queued (`verdictInput`).
+     * not queued (`verdictInput`). The rejects the press implies, or takes back, go with it at
+     * its moment, so SEAM can pair them with the accept (user, 2026-12-02).
      */
     if (target) {
-      const input = verdictInput(tip, candidate, said ?? 'cleared', __APP_VERSION__)
-      if (queueVerdict(target, input) === undefined) void flushVerdicts()
+      const at = new Date().toISOString()
+      const byKey = new Map(
+        tip.candidates.map((one) => [verdictKey(tip.neuronId, one.candidateId), one]),
+      )
+      const records: (readonly [Candidate | undefined, VerdictWord])[] = [
+        [candidate, judged.said ?? 'cleared'],
+        ...implied.rejected.map((key) => [byKey.get(key), 'auto-rejected'] as const),
+        ...implied.cleared.map((key) => [byKey.get(key), 'cleared'] as const),
+      ]
+      const queued = records.filter(
+        ([one, word]) =>
+          one !== undefined &&
+          queueVerdict(target, verdictInput(tip, one, word, __APP_VERSION__), at) === undefined,
+      )
+      if (queued.length > 0) void flushVerdicts()
+    }
+  }
+  /*
+   * A press's write with the refusals its implied rejects need (`impliedOnPress`): the search reads
+   * the params alone, and would otherwise take rank 1 beside the rank 3 the reader accepted.
+   * Over the whole neuron: an accept on one tip can imply a reject listed on another.
+   */
+  const withImplied = <W extends { verdicts?: string; autoRefused?: string }>(
+    tip: QueueTip | undefined,
+    write: W,
+  ) => {
+    const after = write.verdicts === undefined ? stored : decodeVerdicts(write.verdicts)
+    const all = autoJudged(after, growth.accepted, taken).verdicts
+    const implied = impliedOnPress(
+      write.autoRefused ?? node.params.autoRefused,
+      tip ? tip.candidates.map((one) => verdictKey(tip.neuronId, one.candidateId)) : [],
+      autoRejects,
+      autoRejected(mine, after, all, acceptedPieces(mine, all)),
+      neuronPairs,
+      after,
+      offered,
+    )
+    return {
+      write:
+        implied.autoRefused === undefined
+          ? write
+          : { ...write, autoRefused: implied.autoRefused },
+      implied,
     }
   }
 
@@ -747,15 +820,20 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     // Auto-extend's accepts are in the plan too (`reviewStateOf`), so this waits as a verdict does.
     if (heldBySubmit()) return
     const unjudgedHere = unjudged.has(verdictKey(tip.neuronId, candidate.candidateId))
+    // A press that makes Auto-extend's accept the reader's implies rejects above it too. Only
+    // their refusals: this press sends SEAM nothing, the accept included.
     commitWork(
-      extendParams(
-        node.params,
-        tip.neuronId,
-        candidate.candidateId,
-        choice,
-        unjudgedHere,
-        offered,
-      ),
+      withImplied(
+        tip,
+        extendParams(
+          node.params,
+          tip.neuronId,
+          candidate.candidateId,
+          choice,
+          unjudgedHere,
+          offered,
+        ),
+      ).write,
     )
     if (choice !== 'off') runSearch()
   }
@@ -834,14 +912,14 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     (
       row: TreeRow,
       segment: string | undefined,
-      shown: Candidate | undefined = row.hosted ?? row.candidate,
+      shown: Candidate | undefined = shownOn(row, filters, rowVerdicts),
     ): Candidate | undefined => {
       if (segment === undefined) return undefined
       if (shown && drawnAs(shown.candidateId) === segment) return shown
       if (mode !== 'tip') return undefined
       return row.tip.candidates.find((one) => drawnAs(one.candidateId) === segment)
     },
-    [mode, drawnAs],
+    [mode, drawnAs, filters, rowVerdicts],
   )
   // From the rest there was at mount: a card mounting again must not scroll to an old one.
   const scrolledFor = useRef(rested?.count ?? 0)
@@ -850,7 +928,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     scrolledFor.current = rested.count
     // A row showing the piece before one that only lists it lower down.
     const shows = listed.findIndex((row) => {
-      const shown = row.hosted ?? row.candidate
+      const shown = shownOn(row, filters, rowVerdicts)
       return shown !== undefined && pointedOn(row, rested.segment) === shown
     })
     const at =
@@ -858,7 +936,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
         ? shows
         : listed.findIndex((row) => pointedOn(row, rested.segment) !== undefined)
     if (at >= 0) toRow(at)
-  }, [rested, listed, toRow, pointedOn])
+  }, [rested, listed, toRow, pointedOn, filters, rowVerdicts])
   const askAbout = useMemo(
     () => [...new Set([...(neuronNow ? [neuronNow] : []), ...pieceAt.keys()])],
     [pieceAt, neuronNow],
@@ -1185,8 +1263,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
             unjudged,
             searched,
             offered,
-            stored,
-            verdicts,
+            verdicts: rowVerdicts,
             acceptedHere: accepted,
             blocked: blockedOf,
           }),
@@ -1199,15 +1276,15 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       unjudged,
       searched,
       offered,
-      stored,
-      verdicts,
+      rowVerdicts,
       accepted,
       blockedOf,
     ],
   )
   const autoListed = () => {
     if (listedAuto.length === 0) return
-    commitWork(listedAutoParams(node.params, listedAuto, offered))
+    // Its presses are Auto-extend's: the neuron's implied refusals are brought in step first.
+    commitWork(withImplied(undefined, listedAutoParams(node.params, listedAuto, offered)).write)
     runSearch()
   }
 
@@ -1398,7 +1475,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       setNotice('Click a row first: a verdict key judges the row under the cursor.')
       return
     }
-    const said = here && verdictFor(verdicts, here.tip.neuronId, here.candidate.candidateId)
+    const said = here && verdictFor(rowVerdicts, here.tip.neuronId, here.candidate.candidateId)
     if (verdict !== undefined && here) {
       const id = here.candidate.candidateId
       const can = verdictPress({
@@ -1419,11 +1496,11 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
      */
     const after =
       verdict !== undefined && here
-        ? new Map(verdicts).set(
+        ? new Map(rowVerdicts).set(
             verdictKey(here.tip.neuronId, here.candidate.candidateId),
             verdict,
           )
-        : verdicts
+        : rowVerdicts
     const hereAt = rowOf(here)
     // Its row gone from the list (above): on from the row now in its place.
     const from =
@@ -1446,7 +1523,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     const next = at === undefined ? undefined : listed[at]
     const move = next && {
       current: tipKey(next.tip.neuronId, next.tip.endUid),
-      rank: (next.hosted ?? next.candidate)?.rank ?? 1,
+      rank: (next && shownOn(next, filters, after))?.rank ?? 1,
     }
     /*
      * Written where the reader's *own* verdict differs, not the one read with Auto-extend's: Q on
@@ -1700,8 +1777,11 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                  */
                 // The same objects: `here` and the rows are both read off `mine`.
                 const onTip = here?.tip === tip
-                // What the row shows of its own accord (`hosted` is per tip only).
-                const shows = row.hosted ?? row.candidate
+                // What the row shows of its own accord: a hosted piece, or a judged candidate.
+                const shows = shownOn(row, filters, rowVerdicts)
+                // SEAM's numbers describe the row's own candidate, so a row leading with another
+                // carries none of them (`shownOn`).
+                const showsOwn = shows === (row.hosted ?? row.candidate)
                 const candidate: Candidate | undefined =
                   mode === 'tip' && onTip ? here.candidate : shows
                 const on =
@@ -1710,7 +1790,9 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                 // The pair the row shows, as `parent/piece`.
                 const key = candidate && verdictKey(tip.neuronId, candidate.candidateId)
                 const said =
-                  candidate && verdictFor(verdicts, tip.neuronId, candidate.candidateId)
+                  candidate && verdictFor(rowVerdicts, tip.neuronId, candidate.candidateId)
+                // Rejected by an accept further down this tip, not by the reader.
+                const implied = key !== undefined && autoRejects.has(key)
                 // Merged by Submit: a verdict on it changes nothing now, so it cannot be changed.
                 const done = candidate && mergedAs(merged, candidate.candidateId)
                 // In the neuron already by another road: a second accept would be a second merge.
@@ -1835,9 +1917,14 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                       }`}
                       title={`Show ${tipName(tip)} and candidate ${candidate?.candidateId ?? '—'}`}
                     />
-                    <span className="review-row__score" style={{ color: scoreInk(row) }}>
-                      <span>{row.score === undefined ? '—' : row.score.toFixed(3)}</span>
-                      {row.estimate !== undefined && (
+                    <span
+                      className="review-row__score"
+                      style={{ color: scoreInk(showsOwn && row.shown) }}
+                    >
+                      <span>
+                        {!showsOwn || row.score === undefined ? '—' : row.score.toFixed(3)}
+                      </span>
+                      {showsOwn && row.estimate !== undefined && (
                         <span className="review-row__estimate">
                           {estimateLabel(row.estimate)}
                         </span>
@@ -1894,6 +1981,11 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                               : `Accepted by the Auto-extend on ${autoFrom}.`
                           } Press Accept to make it your own verdict. ${AUTO_REJECT_NOTE}`}
                         >
+                          auto
+                        </span>
+                      )}
+                      {implied && !done && (
+                        <span className="review-row__auto" title={AUTO_REJECTED_NOTE}>
                           auto
                         </span>
                       )}
@@ -1954,8 +2046,8 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                             tip.kind === 'kink' ? 'kink' : '',
                             // The tip's verdict on either grain; per tip, the row's own, which is
                             // re-scored where organelles were taken out of the list.
-                            (mode === 'tip' ? row.shown : tip.shown) ? 'shown' : '',
-                            row.passedOver ? 'first was an organelle' : '',
+                            (mode === 'tip' ? showsOwn && row.shown : tip.shown) ? 'shown' : '',
+                            showsOwn && row.passedOver ? 'first was an organelle' : '',
                             candidate.organelle ? 'organelle' : '',
                           ]
                             .filter(Boolean)
@@ -2007,6 +2099,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                                       : heldBy !== undefined
                                         ? 'judged'
                                         : undefined,
+                                  implied,
                                 })
                           }
                           onJudge={(verdict) => judge(tip, candidate, verdict, blocked)}
@@ -2137,6 +2230,11 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
               title={`Pieces Auto-extend accepted that you have not judged, marked “auto” in the list. ${AUTO_REJECT_NOTE}`}
             >
               {formatNumber(autoAccepted)} by Auto-extend
+            </span>
+          )}
+          {autoRejects.size > 0 && (
+            <span title={`${AUTO_REJECTED_NOTE} Marked “auto” in the list.`}>
+              {formatNumber(autoRejects.size)} auto-rejected
             </span>
           )}
           {foreignViewer && (
@@ -2507,8 +2605,8 @@ export function submitPress(at: {
  * would be the same quantity twice. What the colour adds is the one thing the number cannot: on
  * which side of a calibrated cutoff this sits.
  */
-function scoreInk(row: QueueRow): string {
-  return cycleColor(row.shown ? 1 : 0, 'dark')
+function scoreInk(shown: boolean): string {
+  return cycleColor(shown ? 1 : 0, 'dark')
 }
 
 /** A filter field as a number, or undefined for "no limit". Empty is a decision, not a zero. */

@@ -54,6 +54,19 @@ live.** So a Reject of anything else moves no key and retires no search in fligh
 version sent every non-accept verdict, and the second review round found each unrelated Reject
 restarting a 200-second run. A table without `mode` reads as all `extend`.
 
+**An accept writes refusals too** (2026-12-02). Accepting rank k rejects the unjudged ranks above it
+(`autoRejected`, derived on the card), and the search, reading the params alone, would otherwise
+take rank 1 beside the rank 3 the reader chose. So **every press on a neuron** — a verdict, Extend,
+Auto-extend, Auto-extend listed — brings the neuron's refusals in step with its implied rejects
+(`impliedOnPress`): each one Auto-extend could take is refused, and a refusal with no verdict and
+no implied reject behind it goes. Over the whole neuron, not the pressed tip: a run that moved
+the ranks, or a pair that was not one Auto-extend could take when it was implied, is put right by
+the next press, whichever tip it is on. Such a refusal has no verdict of its own, so `planTexts`
+keeps every refusal not since accepted, where it used to keep only those with a verdict other
+than accept; Start over and the eviction clear `autoRefused` with `verdicts`. Between a run that
+moves the ranks and the next press a refusal can be stale, which only keeps Auto-extend off a
+pair.
+
 **Params.** `autoRoots` holds the pressed pairs, `autoRefused` the refusals above. Each is also in `extend`, so "is it extended" is
 still one param. `judgedParams` takes a press out of `autoRoots` when it takes the pair out of
 `extend`. `extendParams` writes a menu choice. Extending a piece Auto-extend took also writes its

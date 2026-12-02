@@ -209,11 +209,13 @@ export type NotEnqueued = 'sharing off' | 'not collected' | 'storage full'
 /**
  * Queue one record, stamped with an id, the moment and the reader's name and email — or, with
  * sharing off or the browser's storage refusing it, nothing, and say which. Not sent here: the
- * caller flushes (`flushVerdicts`), so a burst of clicks goes as one post.
+ * caller flushes (`flushVerdicts`), so a burst of clicks goes as one post. `at` is the moment
+ * where the caller gives one: records of one press share it.
  */
 export function enqueueVerdict(
   target: VerdictTarget,
   fields: VerdictFields,
+  at: string = new Date().toISOString(),
 ): NotEnqueued | undefined {
   const sharing = readSharing()
   if (!sharing.on) return 'sharing off'
@@ -222,7 +224,7 @@ export function enqueueVerdict(
   const record: VerdictRecord = {
     ...fields,
     id: crypto.randomUUID(),
-    at: new Date().toISOString(),
+    at,
     name: sharing.name.trim() || null,
     email: sharing.email.trim() || null,
   }

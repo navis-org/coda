@@ -12,11 +12,17 @@ import { MODEL_SOURCE_PREFIX, SET_SOURCE_PREFIX } from './suggestionTables'
 
 /**
  * What a record says about one candidate: a press on the review card, `cleared` for a verdict
- * taken back — or `auto-accepted`, which is no press: a piece Auto-extend accepted on SEAM's own
- * cutoff and Submit merged without the reader judging it (user, 2026-11-18). Its own word, never
- * `accept`, so SEAM never takes its own pick for a reader's verdict.
+ * taken back — or one of two words that are no press:
+ *
+ * - `auto-accepted`: a piece Auto-extend accepted on SEAM's own cutoff and Submit merged without
+ *   the reader judging it (user, 2026-11-18);
+ * - `auto-rejected`: an unjudged candidate ranked above one the reader accepted at the same tip
+ *   (`autoRejected`, user, 2026-12-02), sent with that accept and at its moment.
+ *
+ * Their own words, never `accept` or `reject`, so SEAM never takes an inference for a reader's
+ * verdict. The server must know a word before Coda sends it (a 422 otherwise).
  */
-export type VerdictWord = Verdict | 'cleared' | 'auto-accepted'
+export type VerdictWord = Verdict | 'cleared' | 'auto-accepted' | 'auto-rejected'
 
 /** One verdict, as the card describes it. Ids are text throughout (invariant 8). */
 export interface VerdictInput {
@@ -104,11 +110,15 @@ const LABEL = /^\S{1,200}$/
 /** Why a verdict was not queued, where it was not. */
 export type NotQueued = NotEnqueued | 'no source'
 
-/** Queue one verdict for the log, or say why not. */
+/**
+ * Queue one verdict for the log, or say why not. `at` is the moment to stamp, where one press
+ * sends several records that SEAM pairs by it (an accept and the rejects it implies).
+ */
 export function queueVerdict(
   target: VerdictTarget,
   input: VerdictInput,
+  at?: string,
 ): NotQueued | undefined {
   if (!isSeamSource(input.source)) return 'no source'
-  return enqueueVerdict(target, input)
+  return enqueueVerdict(target, input, at)
 }

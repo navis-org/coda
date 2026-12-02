@@ -656,6 +656,142 @@ function verdictLead(
 }
 
 /**
+ * The candidate a row shows the reader, off the cursor: the extended piece hosted there, else
+ * per tip **the candidate the reader accepted on that tip**, else, where the row's own has no
+ * verdict, the first that has one (user, 2026-12-01: an accept on rank 3 left the row showing
+ * rank 1, as though nobody had looked, and a click on it opened rank 1 again). An accept wins
+ * over the row's own verdict because the ranks above an accept are rejected by it
+ * (`autoRejected`), and the row must not go back to one of those. A hand pick stays: the reader
+ * put it there.
+ *
+ * Read at draw time rather than by `arrangeRows`, which is handed verdicts only under the
+ * `Verdict` filter so a press rebuilds no list. Under that filter the row already leads with the
+ * candidate that passes it (`verdictLead`), and that one is kept. A verdict never moves a row:
+ * the filters and the sort read the first candidate. A row showing another than its own carries
+ * none of SEAM's numbers, which describe the first.
+ */
+export function shownOn(
+  row: TreeRow,
+  filters: Pick<QueueFilters, 'mode' | 'verdict'>,
+  verdicts: Verdicts,
+): Candidate | undefined {
+  if (row.hosted) return row.hosted
+  const own = row.candidate
+  if (filters.mode !== 'tip' || filters.verdict !== 'any' || !own || own.hand) return own
+  const said = (one: Candidate) => verdictFor(verdicts, row.tip.neuronId, one.candidateId)
+  const ownSaid = said(own)
+  if (ownSaid === 'accept') return own
+  let judged: Candidate | undefined
+  for (const one of row.tip.candidates) {
+    const verdict = said(one)
+    if (verdict === 'accept') return one
+    judged ??= verdict === undefined ? undefined : one
+  }
+  return ownSaid !== undefined ? own : (judged ?? own)
+}
+
+/**
+ * The pairs the reader's accepts reject by implication, on these tips — one neuron's (user,
+ * 2026-12-02): where the reader accepted a SEAM candidate at rank k, every candidate ranked above
+ * it on that tip that has no verdict reads as `reject`, tagged *auto*, and goes to SEAM as
+ * `auto-rejected` (`verdictRecord.ts`). They are the negatives SEAM cannot find for itself: ranks
+ * it put above the right answer, at a tip somebody looked at.
+ *
+ * - **Derived, never written**, as Auto-extend's accepts are (`autoJudged`): the accept is the one
+ *   edit, so an undo or a cleared accept takes its rejects with it.
+ * - **Never over a verdict** — the reader's, or an accept Auto-extend made (`verdicts`).
+ * - **One way**: an accept rejects nothing below it.
+ * - **Only an accept on a SEAM candidate implies anything.** A hand pick's tip is where the reader
+ *   was, which need not be the tip SEAM would list it at, so it implies nothing and is never one.
+ * - **Not a piece in the neuron already** (`accepted`, `acceptedElsewhere`): SEAM reads the
+ *   latest record for a neuron and a piece, so a reject here would undo an accept there.
+ * - **Nothing from a piece listed at two tips of one root.** A verdict is on the pair, not the
+ *   tip, so its accept shows at both, and which of the two the reader looked at is not known.
+ *
+ * Kept from Auto-extend by a refusal the press writes (`impliedOnPress`), since the search reads
+ * the params alone.
+ */
+export function autoRejected(
+  tips: readonly QueueTip[],
+  stored: Verdicts,
+  verdicts: Verdicts,
+  /** The neuron's accepted pieces (`acceptedPieces`): where each is listed. */
+  accepted: ReadonlyMap<string, readonly { readonly neuronId: string }[]>,
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  const acceptedBy = piecesByNeuron(stored, (verdict) => verdict === 'accept')
+  // Listed once on this root: the one tip the accept can have been given at.
+  const once = (root: string, id: string) =>
+    (accepted.get(id) ?? []).filter((row) => row.neuronId === root).length === 1
+  for (const tip of tips) {
+    const mine = acceptedBy.get(tip.neuronId)
+    if (!mine) continue
+    let lowest = -1
+    tip.candidates.forEach((one, at) => {
+      if (!one.hand && mine.has(one.candidateId) && once(tip.neuronId, one.candidateId)) {
+        lowest = at
+      }
+    })
+    for (let at = 0; at < lowest; at++) {
+      const one = tip.candidates[at]!
+      if (one.hand || accepted.has(one.candidateId)) continue
+      const key = verdictKey(tip.neuronId, one.candidateId)
+      if (!verdicts.has(key)) out.add(key)
+    }
+  }
+  return out
+}
+
+/** `verdicts` with the implied rejects on (`autoRejected`): the same map where there are none. */
+export function withAutoRejects(verdicts: Verdicts, rejects: ReadonlySet<string>): Verdicts {
+  if (rejects.size === 0) return verdicts
+  const out = new Map(verdicts)
+  for (const key of rejects) out.set(key, 'reject')
+  return out
+}
+
+/**
+ * What a press changes about the implied rejects (`autoRejected`, the neuron's before and after):
+ *
+ * - `rejected`: the pairs on the pressed tip it rejects by implication, to be sent as
+ *   `auto-rejected`;
+ * - `cleared`: the pairs on the pressed tip no longer rejected that hold no verdict now, to be sent
+ *   as `cleared`. One the reader has just judged is not: the press's own record says it;
+ * - `autoRefused`, where it changes: **the neuron's refusals brought in step with its implied
+ *   rejects**. The search reads the params alone, and would otherwise take rank 1 beside the
+ *   rank 3 the reader accepted. So every implied reject Auto-extend could take is refused, and a
+ *   refusal on the neuron with no verdict and no implied reject behind it — left by a run that
+ *   moved the ranks, or by a pair Auto-extend could not take when it was implied — goes. Done on
+ *   every press on the neuron, not on the pressed tip alone, so nothing waits for a press on its
+ *   own tip to be put right.
+ */
+export function impliedOnPress(
+  /** The param as the press leaves it. */
+  autoRefused: unknown,
+  /** The pressed tip's pairs. */
+  tipKeys: readonly string[],
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+  /** Every pair on the neuron's tips. */
+  onNeuron: ReadonlySet<string>,
+  storedAfter: Verdicts,
+  offered: ReadonlySet<string>,
+): { autoRefused?: string; rejected: string[]; cleared: string[] } {
+  const rejected = tipKeys.filter((key) => after.has(key) && !before.has(key))
+  const cleared = tipKeys.filter(
+    (key) => before.has(key) && !after.has(key) && !storedAfter.has(key),
+  )
+  const refused = decodeExtend(autoRefused)
+  const was = encodeExtend(refused)
+  for (const key of after) if (offered.has(key)) refused.add(key)
+  for (const key of refused) {
+    if (onNeuron.has(key) && !storedAfter.has(key) && !after.has(key)) refused.delete(key)
+  }
+  const now = encodeExtend(refused)
+  return now === was ? { rejected, cleared } : { autoRefused: now, rejected, cleared }
+}
+
+/**
  * Whether SEAM's cutoff kept this row — and **`true` where no cutoff was applied at all.**
  *
  * An absent `shown` column is not a row the cutoff excluded; it is a table nobody applied a
@@ -1536,8 +1672,9 @@ export function liveQueue(queue: readonly QueueTip[], pieces: readonly Piece[]):
  *
  * - `extend`: the pairs extended (`extendedKeys`);
  * - `autoRoots`: those of them Auto-extend was pressed on;
- * - `refused`: the pairs Auto-extend could take that the reader gave a verdict other than accept
- *   (`autoRefused`, written by the press, `judgedParams`) — **only while an Auto-extend is live**,
+ * - `refused`: the pairs Auto-extend could take that the reader gave a verdict other than accept,
+ *   or that sit above one they accepted (`autoRefused`, written by the press, `judgedParams` and
+ *   `impliedOnPress`) — **only while an Auto-extend is live**,
  *   and empty otherwise. A reject of a piece Auto-extend took must reach the search, which cannot
  *   be told from the params which pieces those are; so the press, which can, writes it down. A
  *   reject of anything else moves no key: every one would otherwise retire a search in flight
@@ -1588,14 +1725,15 @@ export function planTexts(
   const roots = [...pressed].filter((key) => live.has(key))
   // A press with no verdict is extended only as one `Auto-extend listed` made (`extendedKeys`).
   const taken = roots.filter((key) => !stored.has(key))
-  // The press wrote these (`judgedParams`); one the reader has since accepted or cleared is none.
+  /*
+   * The press wrote these (`judgedParams`, `impliedOnPress`), and takes each out again when its
+   * verdict is cleared: one with no verdict is a rank above an accept (`autoRejected`). One the
+   * reader has since accepted is none.
+   */
   const refused =
     roots.length === 0
       ? []
-      : [...decodeExtend(params['autoRefused'])].filter((key) => {
-          const said = stored.get(key)
-          return said !== undefined && said !== 'accept'
-        })
+      : [...decodeExtend(params['autoRefused'])].filter((key) => stored.get(key) !== 'accept')
   const minQ = roots.length === 0 ? undefined : autoMinQOf(params['autoMinQ'])
   return {
     extend: encodeExtend(keys),
@@ -2011,8 +2149,9 @@ function refusalsBefore(
 /**
  * The pairs `Auto-extend listed` presses Auto-extend on (user, 2026-11-19): of the rows listed —
  * as filtered, scrolled into view or not — each showing its tip's first candidate where
- * Auto-extend would take it (`autoOffered`), **unless the reader gave it a verdict other than
- * accept** (the rule Auto-extend keeps further out), or it is in the neuron already by another
+ * Auto-extend would take it (`autoOffered`), **unless it has a verdict other than accept** — the
+ * reader's, or a reject implied by their accept further down the tip (`autoRejected`; the rule
+ * Auto-extend keeps further out), or it is in the neuron already by another
  * road (`acceptedElsewhere`) **or extended already** (`rowExtend`: by hand, by its own press, or
  * by one further up) — and only where **the row's own Auto-extend item** (`extendMenu`) would
  * start one, so anything that greys that item out keeps the row out here too. Leaving extended
@@ -2027,9 +2166,7 @@ export function listedAutoPairs(
   at: Parameters<typeof rowExtend>[1] & {
     /** The pairs Auto-extend could take (`autoOffered`). */
     readonly offered: ReadonlySet<string>
-    /** The reader's own verdicts. */
-    readonly stored: Verdicts
-    /** The verdicts everything reads (`autoJudged().verdicts`). */
+    /** The verdicts everything reads, the implied rejects on (`withAutoRejects`). */
     readonly verdicts: Verdicts
     /** The neuron's accepted pieces (`acceptedPieces`). */
     readonly acceptedHere: ReadonlyMap<string, unknown>
@@ -2044,7 +2181,8 @@ export function listedAutoPairs(
     if (!first || (row.hosted ?? row.candidate) !== first) continue
     const key = verdictKey(tip.neuronId, first.candidateId)
     if (!at.offered.has(key) || first.candidateId === tip.seed) continue
-    const said = at.stored.get(key)
+    // The reader's refusal, or a reject their accept further down this tip implies (`autoRejected`).
+    const said = at.verdicts.get(key)
     if (said !== undefined && said !== 'accept') continue
     if (acceptedElsewhere(at.acceptedHere, at.verdicts.get(key), first.candidateId)) continue
     // Extended already — by the reader's own choice, or by a press further up — is left alone:
@@ -2361,6 +2499,11 @@ export function acceptedElsewhere(
   return said !== 'accept' && accepted.has(candidateId)
 }
 
+/** Said on the `auto` tag of a row rejected by an accept further down its tip (`autoRejected`). */
+export const AUTO_REJECTED_NOTE =
+  'Rejected because you accepted a candidate further down this tip’s list. Sent to SEAM as ' +
+  'auto-rejected where you share verdicts, never as your own reject.'
+
 /** Said on the chip and on the verdict buttons of a piece `acceptedElsewhere`. */
 export const IN_NEURON_NOTE = 'Accepted already, on another piece of this neuron.'
 
@@ -2395,6 +2538,8 @@ export function verdictPress(at: {
    * and the piece stays accepted either way — only a refusal drops it.
    */
   auto?: 'unjudged' | 'judged' | undefined
+  /** Rejected by an accept further down the tip, not by the reader (`autoRejected`). */
+  implied?: boolean
 }): { title: string; disabled: boolean } {
   if (at.done === 'joined') {
     return {
@@ -2405,12 +2550,14 @@ export function verdictPress(at: {
   if (at.done) return { title: 'Merged by Submit.', disabled: true }
   if (at.inNeuron) return { title: IN_NEURON_NOTE, disabled: true }
   const help =
-    at.verdict !== 'accept' || at.auto === undefined
-      ? VERDICT_HELP[at.verdict]
-      : at.auto === 'unjudged'
-        ? 'Accepted by Auto-extend. Press to make the accept your own verdict.'
-        : 'Your accept. Press to take it back: Auto-extend still accepts the piece, so to drop ' +
-          'it, reject it.'
+    at.implied && at.verdict === 'reject'
+      ? `${AUTO_REJECTED_NOTE} Press to make the reject your own verdict.`
+      : at.verdict !== 'accept' || at.auto === undefined
+        ? VERDICT_HELP[at.verdict]
+        : at.auto === 'unjudged'
+          ? 'Accepted by Auto-extend. Press to make the accept your own verdict.'
+          : 'Your accept. Press to take it back: Auto-extend still accepts the piece, so to drop ' +
+            'it, reject it.'
   return {
     title: at.goesWith
       ? `${help} This piece is extended: changing its verdict ${at.goesWith}.`

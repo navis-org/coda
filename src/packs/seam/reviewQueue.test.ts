@@ -61,6 +61,10 @@ import {
   neuronsOf,
   pickedNeuron,
   scenePieces,
+  shownOn,
+  autoRejected,
+  withAutoRejects,
+  impliedOnPress,
   sizeOf,
   stillToSearch,
   tipKey,
@@ -2312,13 +2316,16 @@ describe('Auto-extend, as the card reads it', () => {
   })
 
   it('tells the search what it was pressed on, and the refusals only while one is live', () => {
-    // A refusal is one the press wrote down, and is still the reader's word.
-    const stored = decodeVerdicts('100/201=accept;201/301=reject;100/109=reject')
-    const params = { ...PRESSED, autoRefused: '201/301;201/303' }
-    expect(planTexts(params, stored).refused).toBe('201/301')
+    /*
+     * A refusal is one the press wrote down and nobody has accepted since: the reader's reject, or
+     * one with no verdict — a rank above an accept (`impliedOnPress`).
+     */
+    const stored = decodeVerdicts('100/201=accept;201/301=reject;201/305=accept;100/109=reject')
+    const params = { ...PRESSED, autoRefused: '201/301;201/303;201/305' }
+    expect(planTexts(params, stored).refused).toBe('201/301,303')
     const live = extendPlanFrom(params, stored)
     expect([...live.roots]).toEqual(['201'])
-    expect([...live.refused]).toEqual(['201/301'])
+    expect([...live.refused]).toEqual(['201/301', '201/303'])
     // No press: no refusals on the wire, so a reject re-keys no search.
     const none = extendPlanFrom({ ...params, autoRoots: '' }, stored)
     expect(none.roots.size).toBe(0)
@@ -2645,6 +2652,16 @@ describe('Auto-extend, as the card reads it', () => {
    * candidate clears, the reader's turn-downs left out — and what it accepts stays Auto-extend's.
    */
   describe('Auto-extend listed', () => {
+    /** The verdicts as the card hands them over: with the rejects an accept implies on. */
+    const cardVerdicts = (
+      mine: readonly QueueTip[],
+      state: ReturnType<typeof reviewStateOf>,
+      acceptedHere: ReturnType<typeof acceptedPieces>,
+    ) =>
+      withAutoRejects(
+        state.verdicts,
+        autoRejected(mine, state.stored, state.verdicts, acceptedHere),
+      )
     const LISTED_TIPS = tips([
       { id: '100', end: 1, steps: 0, shown: true },
       { id: '100', end: 2, steps: 0, shown: true },
@@ -2682,6 +2699,7 @@ describe('Auto-extend, as the card reads it', () => {
       const texts = planTexts(params, state.stored)
       const tree = state.growth.tree
       const mine = tipsOf(liveQueue(queue, tree), '100')
+      const acceptedHere = acceptedPieces(mine, state.verdicts)
       return listedAutoPairs(arrangeTree(mine, '100', tree, DEFAULT_FILTERS), {
         extended: decodeExtend(texts.extend),
         autoPressed: decodeExtend(texts.autoRoots),
@@ -2689,9 +2707,8 @@ describe('Auto-extend, as the card reads it', () => {
         unjudged: state.unjudged,
         searched: new Set(state.growth.searched.map((piece) => piece.id)),
         offered: autoOffered(queue),
-        stored: state.stored,
-        acceptedHere: acceptedPieces(mine, state.verdicts),
-        verdicts: state.verdicts,
+        acceptedHere,
+        verdicts: cardVerdicts(mine, state, acceptedHere),
         blocked,
       })
     }
@@ -2708,6 +2725,35 @@ describe('Auto-extend, as the card reads it', () => {
        * (unsure). 205, accepted by the reader, is pressed Auto-extend on too.
        */
       expect(listedFor(PARAMS)).toEqual(['100/201', '100/205'])
+    })
+
+    it('leaves a first alone that an accept further down its tip rejects', () => {
+      // One tip whose first clears SEAM's cutoff, with a rank 2 below it.
+      const ranked = buildQueue(
+        tips([{ id: '100', end: 1, steps: 0, shown: true }]),
+        candidatesTable([
+          { neuron: '100', end: 1, id: '201', rank: 1, l2: 2 },
+          { neuron: '100', end: 1, id: '202', rank: 2, l2: 2 },
+        ]),
+      )
+      const listed = (verdicts: string) => {
+        const state = reviewStateOf({ verdicts }, ranked)
+        const mine = tipsOf(liveQueue(ranked, state.growth.tree), '100')
+        const acceptedHere = acceptedPieces(mine, state.verdicts)
+        return listedAutoPairs(arrangeTree(mine, '100', state.growth.tree, DEFAULT_FILTERS), {
+          extended: new Set(),
+          autoPressed: new Set(),
+          accepted: new Map(),
+          unjudged: new Map(),
+          searched: new Set(),
+          offered: autoOffered(ranked),
+          acceptedHere,
+          verdicts: cardVerdicts(mine, state, acceptedHere),
+          blocked,
+        })
+      }
+      expect(listed('')).toEqual(['100/201'])
+      expect(listed('100/202=accept')).toEqual([])
     })
 
     it('leaves a piece the reader extended by hand as it is', () => {
@@ -2727,7 +2773,6 @@ describe('Auto-extend, as the card reads it', () => {
         unjudged: new Map(),
         searched: new Set(),
         offered: autoOffered(queue),
-        stored: state.stored,
         acceptedHere: acceptedPieces(mine, state.verdicts),
         verdicts: state.verdicts,
         blocked,
@@ -3021,5 +3066,157 @@ describe('why the queue is empty', () => {
         }),
       ).text,
     ).toBe('Nothing to review: Dataset failed: First.')
+  })
+})
+
+/** A candidate with only what `shownOn` and `autoRejected` read. */
+const one = (id: string, rank: number, hand?: true): Candidate =>
+  ({ candidateId: id, rank, ...(hand ? { hand } : {}) }) as unknown as Candidate
+
+/**
+ * What a row shows off the cursor (user, 2026-12-01): the candidate accepted on the tip, else a
+ * candidate judged further down where the row's own has no verdict — so an accept on rank 2 does
+ * not leave the row looking untouched.
+ */
+describe('the candidate a row shows', () => {
+  const rowOf = (candidates: Candidate[], hosted?: Candidate): TreeRow =>
+    ({
+      tip: { neuronId: 'n', endUid: 1, candidates } as unknown as QueueTip,
+      candidate: candidates[0],
+      score: 0.5,
+      shown: true,
+      depth: 0,
+      hosted,
+      adrift: false,
+    }) as TreeRow
+  const [a, b, c] = [one('a', 1), one('b', 2), one('c', 3)]
+  const perTip = { mode: 'tip', verdict: 'any' } as const
+  const shows = (row: TreeRow, said: string, filters: Parameters<typeof shownOn>[1] = perTip) =>
+    shownOn(row, filters, decodeVerdicts(said))?.candidateId
+
+  it('is the row’s own candidate where nothing else was judged, or it was', () => {
+    expect(shows(rowOf([a, b, c]), '')).toBe('a')
+    expect(shows(rowOf([a, b, c]), 'n/a=u,c=r')).toBe('a')
+  })
+
+  it('is the accepted candidate, over the row’s own verdict', () => {
+    // The ranks above an accept are rejected by it: the row must not go back to one of those.
+    expect(shows(rowOf([a, b, c]), 'n/a=r,c=a')).toBe('c')
+    expect(shows(rowOf([a, b, c]), 'n/b=u,c=a')).toBe('c')
+    expect(shows(rowOf([a, b, c]), 'n/c=r')).toBe('c')
+  })
+
+  it('keeps a hosted piece, a hand pick, a row per candidate and a filtered row as they are', () => {
+    expect(shows(rowOf([a, b, c], b), 'n/c=a')).toBe('b')
+    expect(shows(rowOf([one('h', 0, true), c]), 'n/c=a')).toBe('h')
+    expect(shows(rowOf([a, b, c]), 'n/c=a', { mode: 'candidate', verdict: 'any' })).toBe('a')
+    // Under the Verdict filter the row leads with what passes it (`verdictLead`), and keeps it.
+    expect(shows(rowOf([a, b, c]), 'n/c=a', { mode: 'tip', verdict: 'reject' })).toBe('a')
+  })
+})
+
+/**
+ * An accept at rank k rejects the unjudged ranks above it on its tip (user, 2026-12-02), derived
+ * from the accept and never written, so an undo takes them with it.
+ */
+describe('the rejects an accept implies', () => {
+  const tip = (candidates: Candidate[], neuronId = 'n', endUid = 1): QueueTip =>
+    ({ neuronId, seed: 'n', endUid, candidates }) as unknown as QueueTip
+  const rejects = (tips: QueueTip[], stored: string, auto = '') => {
+    const said = decodeVerdicts(stored)
+    const verdicts = new Map([...said, ...decodeVerdicts(auto)])
+    return [...autoRejected(tips, said, verdicts, acceptedPieces(tips, verdicts))]
+  }
+  const [a, b, c, d] = [one('a', 1), one('b', 2), one('c', 3), one('d', 4)]
+
+  it('rejects the unjudged ranks above an accept, and nothing below it', () => {
+    expect(rejects([tip([a, b, c, d])], 'n/c=a')).toEqual(['n/a', 'n/b'])
+    expect(rejects([tip([a, b, c, d])], 'n/a=a')).toEqual([])
+    // The lowest accept on the tip reaches furthest.
+    expect(rejects([tip([a, b, c, d])], 'n/b=a,d=a')).toEqual(['n/a', 'n/c'])
+  })
+
+  it('overwrites no verdict: the reader’s, or an accept Auto-extend made', () => {
+    expect(rejects([tip([a, b, c])], 'n/a=u,c=a')).toEqual(['n/b'])
+    expect(rejects([tip([a, b, c])], 'n/c=a', 'n/a=a')).toEqual(['n/b'])
+  })
+
+  it('implies nothing from a hand pick, and never rejects one', () => {
+    expect(rejects([tip([a, b, one('h', 3, true)])], 'n/h=a')).toEqual([])
+    expect(rejects([tip([one('h', 0, true), a, b])], 'n/b=a')).toEqual(['n/a'])
+  })
+
+  it('leaves a piece accepted on another piece of the neuron alone', () => {
+    expect(rejects([tip([a, b, c]), tip([a], 'p')], 'n/c=a;p/a=a')).toEqual(['n/b'])
+  })
+
+  it('reads an accept on its own tip only', () => {
+    expect(rejects([tip([a, b]), tip([c, d], 'p')], 'n/b=a')).toEqual(['n/a'])
+  })
+
+  it('implies nothing from a piece listed at two tips of one root', () => {
+    // Which of the two the reader looked at is not known: the accept shows at both.
+    expect(rejects([tip([a, c]), tip([b, c], 'n', 2)], 'n/c=a')).toEqual([])
+  })
+
+  it('folds onto the verdicts as rejects, keeping the map where there are none', () => {
+    const said = decodeVerdicts('n/c=a')
+    expect(withAutoRejects(said, new Set())).toBe(said)
+    expect(withAutoRejects(said, new Set(['n/a'])).get('n/a')).toBe('reject')
+  })
+
+  describe('a press', () => {
+    const offered = new Set(['n/a'])
+    const keys = ['n/a', 'n/b', 'n/c']
+    const onNeuron = new Set(keys)
+    const press = (refused: string, before: string[], after: string[], stored = '') =>
+      impliedOnPress(
+        refused,
+        keys,
+        new Set(before),
+        new Set(after),
+        onNeuron,
+        decodeVerdicts(stored),
+        offered,
+      )
+
+    it('sends what it newly rejects, and refuses only what Auto-extend could take', () => {
+      expect(press('', [], ['n/a', 'n/b'])).toEqual({
+        autoRefused: 'n/a',
+        rejected: ['n/a', 'n/b'],
+        cleared: [],
+      })
+    })
+
+    it('clears and frees what an accept taken back rejected', () => {
+      expect(press('n/a', ['n/a', 'n/b'], [])).toEqual({
+        autoRefused: '',
+        rejected: [],
+        cleared: ['n/a', 'n/b'],
+      })
+    })
+
+    it('clears nothing the press judged itself, and writes nothing where nothing moved', () => {
+      expect(press('n/a', ['n/a'], [], 'n/a=r')).toEqual({ rejected: [], cleared: [] })
+    })
+
+    /*
+     * Every press brings the neuron's refusals in step: one left with no verdict and no implied
+     * reject behind it goes (a run moved the ranks), one an implied reject on another tip needs
+     * comes in, and another neuron's is left alone.
+     */
+    it('brings the neuron’s refusals in step, whichever tip they are on', () => {
+      const got = impliedOnPress(
+        'n/x;q/y',
+        ['n/a'],
+        new Set(),
+        new Set(['n/z']),
+        new Set(['n/a', 'n/x', 'n/z']),
+        new Map(),
+        new Set(['n/z']),
+      )
+      expect(got.rejected).toEqual([])
+      expect([...decodeExtend(got.autoRefused)].sort()).toEqual(['n/z', 'q/y'])
+    })
   })
 })

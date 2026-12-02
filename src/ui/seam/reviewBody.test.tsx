@@ -288,6 +288,11 @@ let redraw: (over: {
 }) => void = () => {}
 
 const rows = () => [...document.querySelectorAll('.review-row')]
+/** Tip 11's rank 2 in `CANDIDATES`, below its suggestion. */
+const LOWER = '648518346356867476'
+/** Press Accept on the first row. */
+const acceptFirst = () =>
+  fireEvent.click(rows()[0]!.querySelectorAll<HTMLButtonElement>('.review-row__verdict')[0]!)
 /** The verdicts as the store holds them: a press writes through `setParams`, `recent` with it. */
 const storedVerdicts = () => useGraphStore.getState().graph.nodes[0]!.params['verdicts']
 
@@ -460,6 +465,76 @@ describe('the review card', () => {
     draw({ current: at(11), rank: 2 })
     fireEvent.click(rows()[0]!.querySelectorAll('.review-row__verdict')[1]!)
     expect(storedVerdicts()).toBe('720575940621522189/648518346356867476=r')
+  })
+
+  /**
+   * Accepted at rank 2, not extended, and the cursor moved on (user, 2026-12-01): the row keeps
+   * showing the accepted candidate, without the `q` and `r` that describe rank 1, and a click on
+   * it opens there — not on rank 1 looking untouched.
+   */
+  it('shows the candidate judged on a tip whose first has no verdict, and opens on it', () => {
+    const written = draw({
+      current: at(22),
+      rank: 1,
+      verdicts: `720575940621522189/${LOWER}=accept`,
+    })
+    const row = rows()[0]!
+    expect(row.querySelector('.review-row__id')?.textContent).toContain(LOWER)
+    expect(row.querySelector('.review-row__facts')?.textContent).toContain('rank 2/2')
+    expect(row.querySelector('.review-row__score')?.textContent).toBe('—')
+    fireEvent.click(row.querySelector('.review-row__pick')!)
+    expect(written).toEqual({ current: at(11), rank: 2 })
+  })
+
+  /**
+   * Accepted at rank 2 (user, 2026-12-02): rank 1, which nobody judged, reads as rejected, tagged
+   * `auto`, and counted in the foot — not the reader's verdict, so pressing Reject makes it theirs.
+   */
+  it('rejects the ranks above an accept, tagged auto, and makes the reject the reader’s on a press', () => {
+    draw({ current: at(11), rank: 1, verdicts: `720575940621522189/${LOWER}=accept` })
+    const row = rows()[0]!
+    expect(row.querySelector('.review-row__id')?.textContent).toContain('648518346368395605')
+    expect(row.querySelector('.review-row__auto')?.getAttribute('title')).toMatch(
+      /further down/,
+    )
+    const reject = row.querySelectorAll<HTMLButtonElement>('.review-row__verdict')[1]!
+    expect(reject.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('1 auto-rejected')).toBeTruthy()
+    fireEvent.click(reject)
+    expect(storedVerdicts()).toBe(`720575940621522189/${LOWER}=a,648518346368395605=r`)
+  })
+
+  /**
+   * The search reads the params alone, so the press writes the implied reject down as a refusal
+   * where Auto-extend could take that pair — and takes it out again with the accept.
+   */
+  it('keeps the rank an accept rejects from Auto-extend, and frees it with the accept', () => {
+    // Searched tips: Auto-extend asks only of an end the search has reached.
+    const searched = makeTable(
+      tableSchema(...TIPS.schema.columns, column('searched', 'bool')),
+      {
+        ...TIPS.data,
+        searched: [true, true],
+      },
+    )
+    draw({ current: at(11), rank: 2 }, true, CANDIDATES, searched)
+    const refused = () => useGraphStore.getState().graph.nodes[0]!.params['autoRefused']
+    acceptFirst()
+    expect(refused()).toBe('720575940621522189/648518346368395605')
+    cleanup()
+    draw(
+      {
+        current: at(11),
+        rank: 2,
+        verdicts: `720575940621522189/${LOWER}=accept`,
+        autoRefused: '720575940621522189/648518346368395605',
+      },
+      true,
+      CANDIDATES,
+      searched,
+    )
+    acceptFirst()
+    expect(refused()).toBe('')
   })
 
   /**
@@ -2472,6 +2547,32 @@ describe('sending verdicts to SEAM', () => {
       name: 'A Reader',
     })
     expect(flushVerdicts).toHaveBeenCalled()
+  })
+
+  /**
+   * An accept below rank 1 rejects rank 1 by implication (user, 2026-12-02): sent with the accept,
+   * at its moment, under its own word — and taken back with it.
+   */
+  it('sends the rejects an accept implies at its moment, and clears them with it', async () => {
+    const NEURON = '720575940621522189'
+    const FIRST = '648518346368395605'
+    writeSharing({ on: true, name: '', email: '' })
+    await drawSharing({ rank: 2 })
+    acceptFirst()
+    const [pressed, implied] = queued().map((one) => one.record)
+    expect(pressed).toMatchObject({ candidate: LOWER, rank: 2, verdict: 'accept' })
+    expect(implied).toMatchObject({ candidate: FIRST, rank: 1, verdict: 'auto-rejected' })
+    expect(implied!['at']).toBe(pressed!['at'])
+
+    // The accept taken back, on a card that has it: the two records it adds to the queue.
+    cleanup()
+    await drawSharing({ rank: 2, verdicts: `${NEURON}/${LOWER}=accept` })
+    acceptFirst()
+    const after = queued().slice(2)
+    expect(after.map((one) => [one.record['candidate'], one.record['verdict']])).toEqual([
+      [LOWER, 'cleared'],
+      [FIRST, 'cleared'],
+    ])
   })
 
   it('sends a verdict taken back as cleared', async () => {
