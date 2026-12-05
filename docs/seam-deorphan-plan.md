@@ -644,5 +644,35 @@ no chain (and, sorted by score, dropped to the bottom) until its next best was f
 re-run of a list starts every orphan from the last finished run's answer (`listedBefore` holds
 it, `startOf`), marked as still to be redone, so each row changes only when its own walk answers.
 The rejected chain stays in view, its score struck out, reading "rejected — looking for the next
-best" (`data-replacing`), until the new answer replaces it. Clear Cache still lists afresh.
+best", until the new answer arrives. Clear Cache still lists afresh.
+
+## A rejected chain stays on its row (2026-12-05)
+
+The user asked for a rejected chain to stay in the row's list, with `›` pulsing while chains new
+since the reject wait to be looked at, until one is accepted or all are seen. Decided with the user:
+
+- **The search keeps it, not the card.** `ChainWalk` still passes a rejected chain over (it never
+  counts against `maxChains` and is never queued) but keeps what it finds again apart
+  (`OrphanChains.rejected`). `Chains` lists those among the orphan's chains by score, with no
+  `rank` and `rejected` true, and `Links` carries their links. So a rejected chain comes back after
+  a re-run or a reload, as long as the walk finds it again; one it never reaches is gone, and the
+  row's "↺ N rejected" still offers to take the reject back. A walk paused at its best chain keeps
+  the last answer's rejected chains it has not found again yet (`keepRejected`), so one reached
+  only in the second turn does not leave the row between the turns.
+- **Looked at is per session** (`LOOKED` in `OrphanBody.tsx`, a store by card): the chain in view
+  is marked. After a reload every such row pulses again.
+- **The keys come back.** `freshChains` (an orphan with a reject, no accept, and a chain with no
+  verdict not looked at) also makes a row `nextToJudge`'s, and the keys land on its first such
+  chain. A non-current row's `›` goes there too.
+
+The struck-out score now marks any rejected chain shown (`data-verdict='reject'`), not only one
+being replaced.
+
+After review: `startOf` sorts the last answer's chains by the rejects as they now stand, so a
+chain just rejected is published as one (no `rank`) from a re-run's first moment, and one taken
+back as a chain again. A row whose listed chains are all rejected says "no other chain" once the
+search is done. A rejected chain below a walk that stops early (`Stop at score`, budget) is not
+reached, so it leaves the row; the help says so rather than carrying it past a finished walk.
+`Min score` and `Sort by score` read the orphan's best chain not rejected (user, 2026-12-05), so
+after a reject a row may move under score sort; the cursor's row stays listed (`pinned`).
 

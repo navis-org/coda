@@ -148,6 +148,44 @@ describe('the tables', () => {
   })
 })
 
+describe('a rejected chain found again', () => {
+  const REJECTED: Chain<LinkContact> = {
+    ...CHAIN,
+    path: ['100', '950'],
+    links: [{ from: '100', to: '950', conf: 0.9, refs: [contact('950', 0.9)] }],
+    parent: '950',
+    score: 0.9,
+    weakest: 0.9,
+  }
+  const states = [{ orphan: '100', result: { ...DONE, rejected: [REJECTED] } }]
+
+  it('is listed among the chains by score, marked, with no rank', () => {
+    const table = chainsTable(states)
+    expect(table.data['path']).toEqual(['100/950', '100/201/900'])
+    expect(table.data['rank']).toEqual([null, 1])
+    expect(table.data['rejected']).toEqual([true, false])
+    expect(linksTable(states).data['path']).toContain('100/950')
+    expect(chainsFromTables(table, linksTable(states))).toEqual([REJECTED, CHAIN])
+  })
+
+  it('is listed where it is all the orphan has, with why it has no other', () => {
+    const none = [
+      {
+        orphan: '100',
+        result: {
+          orphan: '100',
+          chains: [],
+          reason: 'rejected' as const,
+          searches: 1,
+          rejected: [REJECTED],
+        },
+      },
+    ]
+    const table = chainsTable(none)
+    expect([table.data['path'], table.data['reason']]).toEqual([['100/950'], ['rejected']])
+  })
+})
+
 describe('reading the tables back', () => {
   it('gives the chains the tables were written from (invariant 3)', () => {
     const states = [

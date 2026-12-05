@@ -146,7 +146,7 @@ export const reviewOrphansNode = packNode({
       label: 'Min score',
       default: '',
       placeholder: '(any)',
-      help: 'List only orphans whose best chain scores at least this. An orphan with no chain yet, or none at all, is not listed while this is set.',
+      help: 'List only orphans whose best chain not rejected scores at least this. An orphan with no chain yet, or none at all, is not listed while this is set.',
     },
     {
       id: 'verdictFilter',
@@ -164,7 +164,7 @@ export const reviewOrphansNode = packNode({
       label: 'Sort by',
       default: ORPHAN_SORTS[0].value,
       options: [...ORPHAN_SORTS],
-      help: 'The order of the rows: as the orphans came in, or by the score of each orphan’s best chain, best first. By score, rows move as chains arrive while the search runs.',
+      help: 'The order of the rows: as the orphans came in, or by the score of each orphan’s best chain not rejected, best first. By score, rows move as chains arrive while the search runs.',
     },
     /*
      * The rejects handed to Find Parent Neurons (`rejectedText`), which `Rejected` publishes and its

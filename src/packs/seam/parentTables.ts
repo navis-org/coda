@@ -19,7 +19,7 @@ import { ID_COLUMN_NAME, idText } from '../../core/ids'
 import type { CellValue, TableValue } from '../../core/values'
 import { tableFromRows } from '../../core/values'
 import type { Chain, Link, LinkCandidate, OrphanChains } from './chains'
-import { chainPath } from './chains'
+import { chainPath, compareChains } from './chains'
 import { pathKey } from './pieces'
 import type { PublishedEnd, TipRow } from './searchTips'
 import { cell, idOrNull, searchCell } from './searchTips'
@@ -125,6 +125,8 @@ export function linkCandidates(
  * Merge Candidates' `Tips`: true once the orphan's walk is done, empty while it waits or has
  * only its best chain so far, false where it never will be. `piece`, `ends_done` and `ends_total`
  * are the run's own too: set only in what is published while a walk is on the orphan (`Searching`).
+ * `rejected` marks a chain the reader rejected and the walk found again (`OrphanChains.rejected`):
+ * listed among the others by score, with no `rank`, so Review Orphans keeps it on the row.
  */
 export const CHAIN_FIELDS: readonly Field[] = [
   field(ID_COLUMN_NAME, ID_COLUMN_NAME, 'str'),
@@ -143,6 +145,7 @@ export const CHAIN_FIELDS: readonly Field[] = [
   field('piece', 'piece', 'i64'),
   field('ends_done', 'ends_done', 'i64'),
   field('ends_total', 'ends_total', 'i64'),
+  field('rejected', 'rejected', 'bool'),
 ]
 
 /** `Links`' columns: one row per contact of each link, `listing` 1 the best. Joined on `path`. */
@@ -213,50 +216,75 @@ const progressCells = (searching: Searching | undefined): Record<string, CellVal
       }
     : {}
 
-/** One row per finished chain, best first within its orphan; one row for an orphan with none. */
+/** A result's chains and the rejected ones it found again, best first (`compareChains`). */
+export function listedChains<R>(
+  result: OrphanChains<R>,
+): { chain: Chain<R>; rank: number | null }[] {
+  const ranked: { chain: Chain<R>; rank: number | null }[] = result.chains.map((chain, at) => ({
+    chain,
+    rank: at + 1,
+  }))
+  if (!result.rejected?.length) return ranked
+  const rejected = result.rejected.map((chain) => ({ chain, rank: null }))
+  return [...ranked, ...rejected].sort((a, b) => compareChains(a.chain, b.chain))
+}
+
+/**
+ * One row per finished chain, best first within its orphan, the rejected ones found again among
+ * them; one row for an orphan with none.
+ */
 export function chainsTable(states: readonly OrphanState[]): TableValue {
   const rows: Record<string, CellValue>[] = []
   for (const state of states) {
     const orphan = { [ID_COLUMN_NAME]: state.orphan }
-    if ('waiting' in state) rows.push({ ...orphan, ...progressCells(state.searching) })
-    else if ('never' in state) rows.push({ ...orphan, reason: state.never, searched: false })
-    else if (state.result.chains.length === 0) {
-      const { reason, searches } = state.result
+    if ('waiting' in state) {
+      rows.push({ ...orphan, ...progressCells(state.searching) })
+      continue
+    }
+    if ('never' in state) {
+      rows.push({ ...orphan, reason: state.never, searched: false })
+      continue
+    }
+    const { reason, searches } = state.result
+    const searched = state.more ? null : true
+    const listed = listedChains(state.result)
+    if (listed.length === 0) {
+      rows.push({ ...orphan, reason: reason ?? null, searches, searched })
+      continue
+    }
+    for (const { chain, rank } of listed) {
+      const into = chain.links.at(-1)?.refs[0]
       rows.push({
         ...orphan,
+        rank,
+        path: pathKey(chain),
+        parent: chain.parent,
+        parent_l2: into?.l2Chunks ?? null,
+        parent_by: into?.nucleus === true ? 'nucleus' : 'size',
+        links: chain.links.length,
+        score: chain.score,
+        weakest: chain.weakest,
+        // Set only where the walk's own chains are none: then every row here is a rejected one.
         reason: reason ?? null,
         searches,
-        searched: state.more ? null : true,
-      })
-    } else {
-      state.result.chains.forEach((chain, at) => {
-        const into = chain.links.at(-1)?.refs[0]
-        rows.push({
-          ...orphan,
-          rank: at + 1,
-          path: pathKey(chain),
-          parent: chain.parent,
-          parent_l2: into?.l2Chunks ?? null,
-          parent_by: into?.nucleus === true ? 'nucleus' : 'size',
-          links: chain.links.length,
-          score: chain.score,
-          weakest: chain.weakest,
-          searches: state.result.searches,
-          searched: state.more ? null : true,
-          ...progressCells(state.searching),
-        })
+        searched,
+        rejected: rank === null,
+        ...progressCells(state.searching),
       })
     }
   }
   return tableFromRows(schemaOf(CHAIN_FIELDS), rows)
 }
 
-/** One row per contact of every link of every finished chain, in chain and step order. */
+/**
+ * One row per contact of every link of every finished chain, the rejected ones found again
+ * included, in `Chains`' order and step order.
+ */
 export function linksTable(states: readonly OrphanState[]): TableValue {
   const rows: Record<string, CellValue>[] = []
   for (const state of states) {
     if (!('result' in state)) continue
-    for (const chain of state.result.chains) {
+    for (const { chain } of listedChains(state.result)) {
       const path = pathKey(chain)
       chain.links.forEach((link, step) => {
         link.refs.forEach((contact, listing) => {

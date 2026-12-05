@@ -69,7 +69,13 @@ import type { GrapheneSource } from '../../data/cave/graphene'
 import { l2ChunkCounts } from '../../data/cave/rootIds'
 import { PUBLISH_INTERVAL_MS } from '../../data/geometryCache'
 import { nearestNode } from '../../data/soma'
-import type { ChainLimits, LinkCandidate, ParentFacts, PartialChain } from './chains'
+import type {
+  ChainLimits,
+  LinkCandidate,
+  OrphanChains,
+  ParentFacts,
+  PartialChain,
+} from './chains'
 import { CHAIN_LIMITS, ChainWalk, isParent } from './chains'
 import type { RunClock, TimingReport } from './runClock'
 import { runClock, sayTiming } from './runClock'
@@ -96,8 +102,9 @@ import {
   chainsTable,
   linkCandidates,
   linksTable,
+  listedChains,
 } from './parentTables'
-import { aliasOf, junctionOf } from './pieces'
+import { aliasOf, junctionOf, pathKey } from './pieces'
 import { REJECTED_PORT, rejectedByOrphan } from './orphanReview'
 import { afterShare } from './progress'
 import { openTreeRanker, readRankerManifest } from './rankerConfig'
@@ -155,23 +162,56 @@ const endsMemo = new LruMap<
  * the last run that finished answered for each orphan: the first run of a list lists every orphan
  * as waiting at once; a later one — a reject on the review card starts one — **starts each orphan
  * from its last answer** (`startOf`), so nothing on the card blanks out while the memory answers
- * them again, and a rejected chain stays in view until its orphan's walk has a new answer.
+ * them again; a rejected chain stays on the card's row throughout (`keepRejected`).
  */
 const listedBefore = new LruMap<string, ReadonlyMap<string, OrphanState>>(20)
 
 /**
  * Where a re-run starts an orphan: its last answer, as still to be redone (`more`, so the card
  * counts it as being searched, and the walk's progress is drawn over it) — or waiting, where the
- * last run gave it no chains to keep.
+ * last run gave it no chains to keep. The last answer's chains are sorted again by `rejected` as
+ * it now stands, so a chain just rejected is published as one (no `rank`) from the first moment.
  */
 export function startOf(
   orphan: string,
   before: ReadonlyMap<string, OrphanState> | undefined,
+  rejected: ReadonlySet<string> = new Set(),
 ): OrphanState {
   const last = before?.get(orphan)
-  return last && 'result' in last
-    ? { orphan, result: last.result, more: true }
-    : { orphan, waiting: true }
+  if (!last || !('result' in last)) return { orphan, waiting: true }
+  const all = listedChains(last.result).map(({ chain }) => chain)
+  const chains = all.filter((chain) => !rejected.has(pathKey(chain)))
+  const out = all.filter((chain) => rejected.has(pathKey(chain)))
+  const result: OrphanChains<LinkContact> = {
+    orphan,
+    chains,
+    searches: last.result.searches,
+    ...(chains.length === 0 ? { reason: last.result.reason ?? 'rejected' } : {}),
+    ...(out.length > 0 ? { rejected: out } : {}),
+  }
+  return { orphan, result, more: true }
+}
+
+/**
+ * A paused walk's `result` with the rejected chains `last` listed that it has not found again yet,
+ * so one reached only in the second turn stays on Review Orphans' row between the two
+ * (`docs/seam-deorphan-plan.md`, 2026-12-05). A done walk keeps only what it found.
+ */
+export function keepRejected(
+  result: OrphanChains<LinkContact>,
+  last: OrphanState | undefined,
+  rejected: ReadonlySet<string> | undefined,
+): OrphanChains<LinkContact> {
+  if (!rejected?.size || !last || !('result' in last)) return result
+  // The walk's own chains never hold a rejected one: only `rejected` can have found it again.
+  const found = new Set((result.rejected ?? []).map(pathKey))
+  const kept = [...last.result.chains, ...(last.result.rejected ?? [])].filter((chain) => {
+    const key = pathKey(chain)
+    return rejected.has(key) && !found.has(key)
+  })
+  return kept.length === 0
+    ? result
+    : { ...result, rejected: [...(result.rejected ?? []), ...kept] }
 }
 
 /**
@@ -556,7 +596,7 @@ export const findParentsNode = packNode({
      * a reject on the review card, or one taken back, starts one — and an all-waiting list would
      * take every chain off the card, and the chain in view out of the Neuroglancer card, for the
      * seconds until the memory has answered them again. A re-run starts every orphan from its last
-     * answer instead (`startOf`), the rejected chain still on it, and says nothing until a turn has
+     * answer instead (`startOf`), and says nothing until a turn has
      * ended (`somethingSaid`); each orphan's row changes only when its own walk has a new answer.
      */
     const listKey = hashValue({ where, orphans })
@@ -564,7 +604,8 @@ export const findParentsNode = packNode({
     // partial dropped, and the run after it must list the orphans afresh. So must a Clear Cache.
     const before = ctx.refresh === true ? undefined : listedBefore.get(listKey)
     const listAtOnce = before === undefined
-    for (const orphan of orphans) states.set(orphan, startOf(orphan, before))
+    for (const orphan of orphans)
+      states.set(orphan, startOf(orphan, before, rejected.get(orphan)))
     if (listAtOnce) ctx.publish(answer())
 
     ctx.progress(0, 'reading the models')
@@ -577,7 +618,7 @@ export const findParentsNode = packNode({
       states.set(
         orphan,
         moments.has(orphan)
-          ? startOf(orphan, before)
+          ? startOf(orphan, before, rejected.get(orphan))
           : { orphan, never: 'not a root at any moment' },
       )
     }
@@ -834,7 +875,9 @@ export const findParentsNode = packNode({
           }
           if (stopped) return undefined
           const done = walk.done
-          const result = done ? walk.result() : walk.soFar()
+          const result = done
+            ? walk.result()
+            : keepRejected(walk.soFar(), states.get(orphan), rejected.get(orphan))
           if (!parked) bestFound += 1
           if (done) {
             // One already a parent was listed, not searched.

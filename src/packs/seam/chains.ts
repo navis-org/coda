@@ -202,6 +202,12 @@ export interface OrphanChains<R> {
   readonly chains: readonly Chain<R>[]
   /** Set exactly where `chains` is empty. */
   readonly reason?: NoChainReason | undefined
+  /**
+   * The rejected chains the walk found again, apart from `chains` and never counted against
+   * `maxChains` (user, 2026-12-05): Review Orphans keeps them on the row. Unordered — `listedChains`
+   * orders them among the rest. Absent where there are none.
+   */
+  readonly rejected?: readonly Chain<R>[] | undefined
   /** How many searches the walk asked for. */
   readonly searches: number
 }
@@ -222,6 +228,10 @@ function compareEntries<R>(a: Entry<R>, b: Entry<R>): number {
     comparePaths(a.path, b.path)
   )
 }
+
+/** Best chain first: higher score, then by path — the walk's own order among finished chains. */
+export const compareChains = <R>(a: Chain<R>, b: Chain<R>): number =>
+  b.score - a.score || comparePaths(a.path, b.path)
 
 function comparePaths(a: readonly string[], b: readonly string[]): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
@@ -244,6 +254,8 @@ export class ChainWalk<R> {
    * over, so the walk goes on to the next best and the card still has `maxChains` to page.
    */
   private readonly rejected: ReadonlySet<string>
+  /** The rejected chains found again, by path: published apart (`OrphanChains.rejected`). */
+  private readonly foundRejected = new Map<string, Chain<R>>()
   /** Kept sorted best first (`compareEntries`). Small: a few hundred entries at the defaults. */
   private readonly queue: Entry<R>[] = []
   private readonly chains: Chain<R>[] = []
@@ -358,21 +370,24 @@ export class ChainWalk<R> {
         continue
       }
       const path = [...searched.path, candidate.id]
-      if (parent && this.rejected.has(pathKey({ path }))) {
-        this.seen.add('rejected')
-        continue
-      }
       const link = { from, to: candidate.id, conf: step, refs: listed.map((one) => one.ref) }
       const chain = { orphan: this.orphan, path, links: [...searched.links, link], score }
-      this.insert(
-        parent
-          ? {
-              ...chain,
-              parent: candidate.id,
-              weakest: Math.min(step, ...searched.links.map((one) => one.conf)),
-            }
-          : chain,
-      )
+      const reaching = parent
+        ? {
+            ...chain,
+            parent: candidate.id,
+            weakest: Math.min(step, ...searched.links.map((one) => one.conf)),
+          }
+        : undefined
+      // Rejected: kept to be listed apart, never queued, so the walk goes on to the next best.
+      // The first found is kept: it was found by the best route.
+      const key = reaching ? pathKey(reaching) : undefined
+      if (reaching && key && this.rejected.has(key)) {
+        this.seen.add('rejected')
+        if (!this.foundRejected.has(key)) this.foundRejected.set(key, reaching)
+        continue
+      }
+      this.insert(reaching ?? chain)
     }
   }
 
@@ -402,7 +417,17 @@ export class ChainWalk<R> {
    * are left out, since a resumed walk may yet find better ones.
    */
   soFar(): OrphanChains<R> {
-    return { orphan: this.orphan, chains: [...this.chains], searches: this.searches }
+    return {
+      orphan: this.orphan,
+      chains: [...this.chains],
+      searches: this.searches,
+      ...this.rejectedFound(),
+    }
+  }
+
+  /** `OrphanChains.rejected`, where the walk has found any. */
+  private rejectedFound(): { rejected?: Chain<R>[] } {
+    return this.foundRejected.size === 0 ? {} : { rejected: [...this.foundRejected.values()] }
   }
 
   result(): OrphanChains<R> {
@@ -418,13 +443,17 @@ export class ChainWalk<R> {
       reached.add(entry.parent)
       chains.push(entry)
     }
-    if (chains.length > 0) return { orphan: this.orphan, chains, searches: this.searches }
-    const seen = new Set(this.seen)
-    if (this.refused && !this.takeable) seen.add('all refused')
-    return {
+    const found = {
       orphan: this.orphan,
       chains,
       searches: this.searches,
+      ...this.rejectedFound(),
+    }
+    if (chains.length > 0) return found
+    const seen = new Set(this.seen)
+    if (this.refused && !this.takeable) seen.add('all refused')
+    return {
+      ...found,
       reason: NO_CHAIN_REASONS.find((one) => seen.has(one)) ?? 'no candidates',
     }
   }
@@ -539,7 +568,7 @@ export function parentTrees<R>(
   /** What makes two contacts the same contact. By identity where not given. */
   keyOf: (ref: R) => unknown = (ref) => ref,
 ): ParentTrees<R> {
-  const chains = [...accepted].sort((a, b) => b.score - a.score || comparePaths(a.path, b.path))
+  const chains = [...accepted].sort(compareChains)
   /*
    * Which chains touch: a union-find over every root on any chain **but its parent**. Two chains
    * that share only their parent do not conflict, so a parent must not join them; they meet again

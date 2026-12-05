@@ -11381,8 +11381,8 @@ details[open] > summary.tile__label {
 .review-row[data-verdict='reject'] {
   border-left-color: var(--status-error, #e05252);
 }
-/* A rejected chain kept in view while the search finds the orphan's next best (`OrphanBody`). */
-.review-row[data-replacing='yes'] .review-row__score > span:first-child {
+/* Review Orphans keeps a rejected chain on its row (`OrphanBody`): its score struck out. */
+.review-row[data-verdict='reject'] .review-row__score > span:first-child {
   text-decoration: line-through;
 }
 .review-row[data-verdict='unsure'] {
@@ -11618,10 +11618,26 @@ details[open] > summary.tile__label {
  * The arrow towards the candidate under the pointer, where the row shows another one: a thick
  * red ring, at full strength even on a row that is not the cursor's (its arrows are off there).
  */
-.review-row__page[data-pointed='yes'] {
+.review-row__page[data-pointed='yes'],
+.review-row__page[data-fresh='yes'] {
   outline: 2px solid var(--status-error);
   outline-offset: 1px;
   opacity: 1;
+}
+/* Review Orphans: chains to look at since a reject (`freshChains`). Still under reduced motion. */
+.review-row__page[data-fresh='yes'] {
+  outline-color: var(--accent);
+  animation: review-page-fresh 1.4s ease-in-out infinite;
+}
+@keyframes review-page-fresh {
+  50% {
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-row__page[data-fresh='yes'] {
+    animation: none;
+  }
 }
 .review-row__verdict[aria-pressed='true'],
 .review-row__extend[aria-pressed='true'] {

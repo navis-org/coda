@@ -67,7 +67,11 @@ beforeAll(() => {
   installStorageStub()
 })
 beforeEach(clearStorage)
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  // What was sent and looked at is per card, and every test's card is `o1`.
+  resetSentRecords()
+})
 
 const TYPE = 'seam:reviewOrphans'
 
@@ -402,9 +406,12 @@ describe('the orphan card', () => {
     expect(params()).toMatchObject({ orphan: '102', chain: '102/902' })
     expect(useGraphStore.getState().past).toHaveLength(1)
     key('KeyQ')
+    // Back to 101, on the chain it has not shown since the reject.
+    expect(params()).toMatchObject({ orphan: '101', chain: '101/901' })
+    key('KeyW')
     // Every orphan with a chain is judged: said, and the cursor stays.
     expect(useGraphStore.getState().notice).toMatch(/Every orphan/)
-    expect(params()['orphan']).toBe('102')
+    expect(params()['orphan']).toBe('101')
   })
 
   it('lights the rows whose chain holds the piece under the pointer', () => {
@@ -501,9 +508,84 @@ describe('the orphan card', () => {
     INPUTS = { chains: chainsTable(again), links: linksTable(again) }
     draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=r' })
     const row = rows()[0] as HTMLElement
-    expect(row.dataset['replacing']).toBe('yes')
+    expect(row.dataset['verdict']).toBe('reject')
     expect(row.textContent).toContain('rejected — looking for the next best')
     INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+  })
+
+  /**
+   * After the reject the search found 101's next chains, and listed the rejected one again among
+   * them (`OrphanChains.rejected`): it stays on the row, and `›` pulses for the new ones.
+   */
+  describe('new chains after a reject', () => {
+    const AFTER: OrphanState[] = STATES.map((state) =>
+      state.orphan === '101'
+        ? {
+            orphan: '101',
+            result: {
+              orphan: '101',
+              chains: [chain(['101', '901'], 0.2), chain(['101', '950'], 0.1)],
+              rejected: [chain(['101', '501', '900'], 0.3)],
+              searches: 6,
+            },
+          }
+        : state,
+    )
+    const next = (at = 0) =>
+      within(rows()[at] as HTMLElement).getByRole('button', { name: 'Next chain' })
+    beforeEach(() => {
+      INPUTS = { chains: chainsTable(AFTER), links: linksTable(AFTER) }
+    })
+    afterEach(() => {
+      INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+      resetSentRecords()
+    })
+
+    it('keeps the rejected chain first, and pulses until every new one is looked at', () => {
+      draw({ orphan: '102', verdicts: '101/501/900=r' })
+      expect(rows()[0]!.textContent).toContain('chain 1 of 3')
+      expect((rows()[0] as HTMLElement).dataset['verdict']).toBe('reject')
+      // Off the cursor's row, and still a way to the first chain not looked at.
+      expect(next().dataset['fresh']).toBe('yes')
+      fireEvent.click(next())
+      expect(params()).toMatchObject({ orphan: '101', chain: '101/901' })
+      expect(next().dataset['fresh']).toBe('yes')
+      fireEvent.click(next())
+      expect(params()['chain']).toBe('101/950')
+      expect(next().dataset['fresh']).toBeUndefined()
+    })
+
+    it('stops pulsing once one of the orphan’s chains is accepted', () => {
+      draw({ orphan: '102', verdicts: '101/501/900=r;101/950=a' })
+      expect(next().dataset['fresh']).toBeUndefined()
+      // An orphan never rejected does not pulse, whatever it has not shown.
+      expect(next(1).dataset['fresh']).toBeUndefined()
+    })
+
+    it('says when the search found nothing but the rejected chain', () => {
+      const only: OrphanState[] = [
+        {
+          orphan: '101',
+          result: {
+            orphan: '101',
+            chains: [],
+            reason: 'rejected',
+            rejected: [chain(['101', '501', '900'], 0.3)],
+            searches: 6,
+          },
+        },
+      ]
+      INPUTS = { chains: chainsTable(only), links: linksTable(only) }
+      draw({ orphan: '101', verdicts: '101/501/900=r' })
+      expect(rows()[0]!.textContent).toContain('no other chain (rejected)')
+      expect(next().dataset['fresh']).toBeUndefined()
+    })
+
+    it('brings the keys back to the orphan, on its first chain not looked at', () => {
+      draw({ orphan: '102', verdicts: '101/501/900=r;102/902=u' })
+      key('KeyG')
+      expect(params()).toMatchObject({ orphan: '101', chain: '101/901' })
+    })
   })
 
   describe('Submit', () => {

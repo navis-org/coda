@@ -186,13 +186,15 @@ export function rowFiltersOf(params: {
  * for the card and the node**, as `cursorRow` is: the row the cursor falls back to is the first
  * *listed*, so the chain the keys judge is the one the Neuroglancer card shows.
  *
- * - `Min score` is asked of the orphan's best chain; an orphan with no chain (queued, searching,
- *   none found) does not pass one.
+ * - `Min score` is asked of the orphan's best chain not rejected (user, 2026-12-05: a rejected
+ *   chain stays on the row, usually first); an orphan with none (queued, searching, none found,
+ *   every chain rejected) does not pass one.
  * - `Verdict` is asked of the orphan's listed chains, and for "rejected" of its rejected chains
- *   the search has passed over too; "not judged" is an orphan with a chain and no verdict on any.
+ *   the search has passed over too; "not judged" is an orphan with a chain not rejected and no
+ *   verdict on any such chain.
  * - The cursor's own orphan (`pinned`) is listed whatever the two say.
- * - By score, best first, orphans with no chain last; ties, and everything under "input order",
- *   stay as `Chains` has them.
+ * - By score — the same chain's — best first, orphans with none last; ties, and everything under
+ *   "input order", stay as `Chains` has them.
  */
 export function arrangeRows(
   rows: readonly OrphanRow[],
@@ -213,16 +215,18 @@ export function arrangeRows(
     for (const [path, verdict] of verdicts)
       if (verdict === 'reject') rejected.add(orphanOf(path))
   }
+  /** The orphan's best chain the reader has not rejected: what the score filter and sort read. */
+  const scoreOf = (row: OrphanRow) =>
+    row.chains.find((chain) => verdicts.get(pathKey(chain)) !== 'reject')?.score ?? -Infinity
   const kept = rows.filter((row) => {
     if (row.orphan === pinned) return true
-    const best = row.chains[0]
-    if (filters.minScore !== undefined && (best?.score ?? -Infinity) < filters.minScore) {
-      return false
-    }
+    if (filters.minScore !== undefined && scoreOf(row) < filters.minScore) return false
     if (filters.verdictFilter === 'any') return true
     const said = row.chains.map((chain) => verdicts.get(pathKey(chain)))
     if (filters.verdictFilter === 'none') {
-      return best !== undefined && said.every((verdict) => verdict === undefined)
+      // A rejected chain kept on the row does not judge it: one with chains found since does not.
+      const open = said.filter((verdict) => verdict !== 'reject')
+      return open.length > 0 && open.every((verdict) => verdict === undefined)
     }
     // Asked of the chains listed: a verdict on a path `Chains` no longer holds is on nothing the
     // row shows, and nothing on the row could clear it.
@@ -230,7 +234,7 @@ export function arrangeRows(
   })
   if (filters.sortBy === 'score') {
     // `sort` is stable, so ties keep `Chains`' order.
-    kept.sort((a, b) => (b.chains[0]?.score ?? -Infinity) - (a.chains[0]?.score ?? -Infinity))
+    kept.sort((a, b) => scoreOf(b) - scoreOf(a))
   }
   return kept
 }
@@ -276,13 +280,33 @@ export function shownChain(
 }
 
 /**
- * The next row after `from` with a chain still to judge, going round from the top; `undefined`
- * where every row with a chain has a verdict on one of its chains.
+ * The chains of `row` still to be looked at after a reject (user, 2026-12-05), in the row's order:
+ * where the orphan has a rejected chain and none accepted, each chain with no verdict the reader
+ * has not had in view (`lookedAt`, by path). What the row's `›` pulses for, and what brings the
+ * keys back to the row (`nextToJudge`). Empty for any other row.
+ */
+export function freshChains(
+  row: OrphanRow,
+  verdicts: ReadonlyMap<string, ChainVerdict>,
+  lookedAt: ReadonlySet<string>,
+): Chain<LinkContact>[] {
+  const said = row.chains.map((chain) => verdicts.get(pathKey(chain)))
+  if (!said.includes('reject') || said.includes('accept')) return []
+  return row.chains.filter(
+    (chain, at) => said[at] === undefined && !lookedAt.has(pathKey(chain)),
+  )
+}
+
+/**
+ * The next row after `from` with a chain still to judge, going round from the top: one with no
+ * verdict on any chain, or with chains still to look at after a reject (`freshChains`, given
+ * `lookedAt`). `undefined` where there is none.
  */
 export function nextToJudge(
   rows: readonly OrphanRow[],
   verdicts: ReadonlyMap<string, ChainVerdict>,
   from: number,
+  lookedAt: ReadonlySet<string>,
 ): number | undefined {
   for (let step = 1; step <= rows.length; step++) {
     const at = (from + step) % rows.length
@@ -290,6 +314,7 @@ export function nextToJudge(
     if (row.chains.length > 0 && !row.chains.some((chain) => verdicts.has(pathKey(chain)))) {
       return at
     }
+    if (freshChains(row, verdicts, lookedAt).length > 0) return at
   }
   return undefined
 }

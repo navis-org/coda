@@ -68,6 +68,7 @@ import {
   orphanOf,
   decodeChainVerdicts,
   encodeChainVerdicts,
+  freshChains,
   nextToJudge,
   orphanRows,
   rejectedText,
@@ -199,6 +200,9 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     () => deployment !== undefined && getToken(deployment) !== undefined,
   )
   const docId = useGraphStore((s) => s.activeTabId)
+  /** The chains the reader has had in view on this card, this session (`lookedAtOf`). */
+  const card = `${docId}|${node.id}`
+  const lookedAt = useSyncExternalStore(onLooked, () => lookedAtOf(card))
   const submitting = useSubmitState(docId, node.id)
   const recordText = node.params[MERGE_RECORD_PARAM.id]
   const record = useMemo(() => decodeRecord(recordText), [recordText])
@@ -242,6 +246,12 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     row?.orphan === node.params['orphan'] ? Number(node.params['step']) : 1,
   )
 
+  // The chain in view is looked at: a pulsing `›` asks only after chains not yet seen.
+  const inView = row && chain ? pathKey(chain) : undefined
+  useEffect(() => {
+    if (inView !== undefined) markLooked(card, inView)
+  }, [card, inView])
+
   /** The cursor on row `index`'s chain `path` (its best where absent), at link `link`. */
   const cursorOf = (index: number, path?: string, link = 1) => {
     const target = rows[index]!
@@ -274,10 +284,14 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       setNotice(NO_OTHER_LISTED)
       return {}
     }
-    const to = nextToJudge(rows, judged, from)
-    if (to !== undefined) return cursorOf(to)
-    setNotice(rows.length === allRows.length ? ALL_JUDGED : ALL_LISTED_JUDGED)
-    return {}
+    const to = nextToJudge(rows, judged, from, lookedAt)
+    if (to === undefined) {
+      setNotice(rows.length === allRows.length ? ALL_JUDGED : ALL_LISTED_JUDGED)
+      return {}
+    }
+    // Back to a row for chains it has not shown since a reject: on the first of them.
+    const fresh = freshChains(rows[to]!, judged, lookedAt)[0]
+    return cursorOf(to, fresh && pathKey(fresh))
   }
   /**
    * `moveOn` for a key; a button leaves the cursor where it is. A verdict that takes the row out
@@ -334,7 +348,6 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     after: ReadonlyMap<string, ChainVerdict>,
   ) => {
     if (!scope || !readSharing().on) return
-    const card = `${docId}|${node.id}`
     const sent = SENT.get(card) ?? new Map<string, VerdictInput>()
     const orphanOf = (path: string) => chainPath(path)?.[0]
     const touched = new Set(
@@ -345,7 +358,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     )
     for (const record of sent.values()) touched.add(record.neuron)
     if (touched.size === 0) return
-    // The chain of a path: as listed, or as last seen — a rejected one leaves the list.
+    // The chain of a path: as listed, or as last seen — a rejected one not found again leaves the list.
     const chainAt = (path: string) => {
       const listed = allRows
         .find((one) => one.orphan === orphanOf(path))
@@ -481,6 +494,8 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   )
 
   const counts = useMemo(() => {
+    const hasOpen = (one: OrphanRow) =>
+      one.chains.some((each) => verdicts.get(pathKey(each)) !== 'reject')
     // Of every orphan, whatever the filters list: these say where the work stands. The chains'
     // verdicts only: one on a path `Chains` no longer holds applies to nothing.
     const said = countStrings(
@@ -492,9 +507,10 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
       rejected: countStrings(verdicts.values()).get('reject') ?? 0,
       unsure: said.get('unsure') ?? 0,
       // A row with its best chain can be judged already: only one with no chain yet is waited for.
-      waiting: allRows.filter((one) => one.searched === null && one.chains.length === 0).length,
-      more: allRows.filter((one) => one.searched === null && one.chains.length > 0).length,
-      none: allRows.filter((one) => one.searched !== null && one.chains.length === 0).length,
+      // A rejected chain kept on the row is no chain to judge.
+      waiting: allRows.filter((one) => one.searched === null && !hasOpen(one)).length,
+      more: allRows.filter((one) => one.searched === null && hasOpen(one)).length,
+      none: allRows.filter((one) => one.searched !== null && !hasOpen(one)).length,
     }
   }, [verdicts, allRows])
   /** Each orphan's rejected chains, by path: one pass, not every verdict asked of every row. */
@@ -540,7 +556,8 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
             const shown = on ? chain : one.chains[0]
             const path = shown && pathKey(shown)
             const accepted = one.chains.find((each) => verdicts.get(pathKey(each)) === 'accept')
-            // Rejected, and no longer among the chains listed: the search passed it over.
+            const fresh = freshChains(one, verdicts, lookedAt).map(pathKey).join('\n')
+            // Rejected, and no longer among the chains listed: the search did not find it again.
             const passedOver = (rejectedOf.get(one.orphan) ?? [])
               .filter((each) => !one.chains.some((chain) => pathKey(chain) === each))
               .join('\n')
@@ -556,6 +573,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                 otherAccepted={accepted && accepted !== shown ? pathKey(accepted) : undefined}
                 conflicting={path !== undefined && submit.conflicting.has(path)}
                 passedOver={passedOver}
+                fresh={fresh}
                 merged={
                   path === undefined || !locked.has(path)
                     ? undefined
@@ -664,8 +682,10 @@ interface OrphanRowProps {
   readonly conflicting: boolean
   /** How many accepted chains reach the shown chain's parent. */
   readonly sharedParent: number
-  /** The orphan's rejected chains the search passes over, one path a line; '' for none. */
+  /** The orphan's rejected chains the search did not find again, one path a line; '' for none. */
   readonly passedOver: string
+  /** The chains still to look at after a reject (`freshChains`), one path a line; '' for none. */
+  readonly fresh: string
   /** How much of the shown chain Submit has merged into its parent, where any. */
   readonly merged: 'all' | 'part' | undefined
   readonly hovered: boolean
@@ -735,19 +755,25 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
   const path = shown && pathKey(shown)
   const which = shown ? row.chains.indexOf(shown) : -1
   const into = shown?.links.at(-1)?.refs[0]
-  // Fitted on best chains alone, so an orphan's other chains carry none — the first listed
-  // included, where a better one was rejected and the search has passed it over.
+  // Fitted on best chains alone, so an orphan's other chains carry none: nor a rejected chain
+  // listed first, nor the first listed where a better one was rejected and not found again.
   const estimate =
-    shown && which === 0 && !props.passedOver ? bestChainEstimate(shown.score) : undefined
+    shown && which === 0 && said !== 'reject' && !props.passedOver
+      ? bestChainEstimate(shown.score)
+      : undefined
   // Where the search stands on this orphan: on it now, still to come, or over.
   const searching = props.live ? row.searching : undefined
   const waiting = !searching && row.searched === null
   const search = searching && `searching ${progressText(searching)}`
-  /*
-   * The chain shown was rejected, and the search is finding the orphan's next best: it stays in
-   * view, struck out, until the new answer replaces it in place (`findParents`' `startOf`).
+  const fresh = props.fresh ? props.fresh.split('\n') : []
+  /**
+   * Where `›` goes: while it pulses, the next chain still to look at (after the one shown on the
+   * cursor's row, else the first); otherwise the next chain.
    */
-  const replacing = said === 'reject' && shown !== undefined && (waiting || Boolean(searching))
+  const after = on ? row.chains.slice(which + 1).map(pathKey) : []
+  const nextPath = after.find((one) => fresh.includes(one)) ?? fresh[0] ?? after[0]
+  // Every chain listed is rejected and the search is over: say so, as a row with none does.
+  const onlyRejected = row.reason !== undefined && row.searched === true && said === 'reject'
   return (
     <li
       className="review-row"
@@ -757,7 +783,6 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
       data-hovered={props.hovered ? 'yes' : undefined}
       // The row with its merge buttons under it: it grows to hold them (`editor.css`).
       data-links={on && shown ? 'yes' : undefined}
-      data-replacing={replacing ? 'yes' : undefined}
       onContextMenu={(event) => {
         // Stopped, or the card's own menu opens over this one: React Flow's `onNodeContextMenu`
         // listens on the node wrapper the list sits inside.
@@ -856,11 +881,14 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
               props.sharedParent > 1 ? `${props.sharedParent} accepted into it` : undefined,
               row.chains.length > 1 ? `chain ${which + 1} of ${row.chains.length}` : undefined,
               // The best chain is final; the search for its alternatives is under way or to come.
-              replacing
+              // The chain shown was rejected, and the search is finding the next best.
+              said === 'reject' && (waiting || searching)
                 ? `rejected — looking for the next best${search ? ` (${search})` : ''}`
                 : waiting
                   ? 'other chains still to come'
-                  : search && `other chains: ${search}`,
+                  : onlyRejected
+                    ? `no other chain (${row.reason})`
+                    : search && `other chains: ${search}`,
             ]
               .filter(Boolean)
               .join(' · ')
@@ -876,17 +904,22 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
             disabled={!on || which <= 0}
             onClick={() => actions.go(index, pathKey(row.chains[which - 1]!))}
             aria-label="Previous chain"
-            title="The orphan's better chain, to another parent"
+            title="The orphan's better chain"
           >
             ‹
           </button>
           <button
             type="button"
             className="review-row__page"
-            disabled={!on || which >= row.chains.length - 1}
-            onClick={() => actions.go(index, pathKey(row.chains[which + 1]!))}
+            disabled={nextPath === undefined}
+            data-fresh={fresh.length > 0 ? 'yes' : undefined}
+            onClick={() => nextPath && actions.go(index, nextPath)}
             aria-label="Next chain"
-            title="The orphan's next chain, to another parent"
+            title={
+              fresh.length > 0
+                ? 'Chains you have not looked at since the reject. Accept one, or look at each, to stop this pulsing.'
+                : "The orphan's next chain"
+            }
           >
             ›
           </button>
@@ -948,13 +981,36 @@ const pairOf = (record: VerdictInput) => `${record.neuron}|${record.candidate}`
  */
 const SENT = new Map<string, Map<string, VerdictInput>>()
 
-/** Per card and chain (`docId|nodeId|path`), the chain as last listed: a rejected one leaves the list. */
+/**
+ * Per card and chain (`docId|nodeId|path`), the chain as last listed: a rejected one the search
+ * does not find again leaves the list.
+ */
 const SEEN = new Map<string, Chain<LinkContact>>()
 
-/** Test-only: forget what was sent, as a reload does. */
+/**
+ * Per card (`docId|nodeId`), the chains the reader has had in view, by path, this session only
+ * (user, 2026-12-05). Each mark replaces the set: it is the snapshot read (invariant 7).
+ */
+const LOOKED = new Map<string, ReadonlySet<string>>()
+const lookedWatchers = new Set<() => void>()
+const NONE_LOOKED: ReadonlySet<string> = new Set()
+const lookedAtOf = (card: string): ReadonlySet<string> => LOOKED.get(card) ?? NONE_LOOKED
+function onLooked(watcher: () => void): () => void {
+  lookedWatchers.add(watcher)
+  return () => lookedWatchers.delete(watcher)
+}
+function markLooked(card: string, path: string): void {
+  const held = lookedAtOf(card)
+  if (held.has(path)) return
+  LOOKED.set(card, new Set([...held, path]))
+  lookedWatchers.forEach((watcher) => watcher())
+}
+
+/** Test-only: forget what was sent and looked at, as a reload does. */
 export function resetSentRecords(): void {
   SENT.clear()
   SEEN.clear()
+  LOOKED.clear()
 }
 
 /**

@@ -43,7 +43,7 @@ The defaults of `Least chain score` and `Stop at score` come from 62 proofread A
 
 ## Reviewing the chains
 
-Wire `Chains` and `Links` into [Review Orphans](#seam:reviewOrphans), and its `Rejected` output back into this node's `Review` input. The wire is dotted and runs backwards. A chain you reject there is passed over the next time this node runs, and the orphan's next best chain takes its place.
+Wire `Chains` and `Links` into [Review Orphans](#seam:reviewOrphans), and its `Rejected` output back into this node's `Review` input. The wire is dotted and runs backwards. A chain you reject there is passed over the next time this node runs, and the orphan's next best chain takes its place. If the walk meets the rejected chain again, it is still listed in `Chains`, with `rejected` true and no `rank`, but it never counts towards `Chains per orphan`.
 
 ## Parents
 

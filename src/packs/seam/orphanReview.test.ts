@@ -14,6 +14,7 @@ import {
   currentTable,
   decodeChainVerdicts,
   encodeChainVerdicts,
+  freshChains,
   nextLink,
   nextToJudge,
   orphanRows,
@@ -89,13 +90,28 @@ describe('the rows', () => {
 
   it('moves on to the next orphan with a chain to judge, going round', () => {
     const none = new Map<string, ChainVerdict>()
-    expect(nextToJudge(ROWS, none, 0)).toBe(3)
-    expect(nextToJudge(ROWS, none, 3)).toBe(0)
+    expect(nextToJudge(ROWS, none, 0, new Set())).toBe(3)
+    expect(nextToJudge(ROWS, none, 3, new Set())).toBe(0)
     const both = new Map<string, ChainVerdict>([
       ['1/901', 'unsure'],
       ['4/902', 'reject'],
     ])
-    expect(nextToJudge(ROWS, both, 0)).toBeUndefined()
+    expect(nextToJudge(ROWS, both, 0, new Set())).toBeUndefined()
+  })
+
+  it('comes back to an orphan with chains not looked at since a reject', () => {
+    const rejected = new Map<string, ChainVerdict>([
+      ['1/5/900', 'reject'],
+      ['4/902', 'unsure'],
+    ])
+    expect(freshChains(ROWS[0]!, rejected, new Set()).map((one) => one.parent)).toEqual(['901'])
+    expect(nextToJudge(ROWS, rejected, 3, new Set())).toBe(0)
+    // Looked at, or an accept on the orphan: nothing to come back for.
+    expect(nextToJudge(ROWS, rejected, 3, new Set(['1/901']))).toBeUndefined()
+    const accepted = new Map(rejected).set('1/901', 'accept')
+    expect(freshChains(ROWS[0]!, accepted, new Set())).toEqual([])
+    // Never rejected: an unsure orphan's chains not looked at are not asked about.
+    expect(freshChains(ROWS[3]!, rejected, new Set())).toEqual([])
   })
 })
 
@@ -161,6 +177,22 @@ describe('what the card publishes', () => {
     const floor = rowFiltersOf({ minScore: '0.9' })
     expect(ids(arrangeRows(ROWS, none, floor))).toEqual([])
     expect(ids(arrangeRows(ROWS, none, floor, '3'))).toEqual(['3'])
+  })
+
+  it('scores an orphan by its best chain not rejected, the rejected one still listed', () => {
+    const ids = (rows: readonly { orphan: string }[]) => rows.map((row) => row.orphan)
+    // Orphan 1's best (0.25) rejected: its 0.2 is what counts, below 4's 0.25.
+    const rejected = new Map<string, ChainVerdict>([['1/5/900', 'reject']])
+    const byScore = rowFiltersOf({ sortBy: 'score' })
+    expect(ids(arrangeRows(ROWS, rejected, byScore))).toEqual(['4', '1', '2', '3'])
+    expect(ids(arrangeRows(ROWS, rejected, rowFiltersOf({ minScore: '0.25' })))).toEqual(['4'])
+    // Every chain rejected: none to score, as an orphan with no chain.
+    const all = new Map(rejected).set('1/901', 'reject')
+    expect(ids(arrangeRows(ROWS, all, rowFiltersOf({ minScore: '0.1' })))).toEqual(['4'])
+    // Not judged: a rejected chain kept on the row does not judge the chains found since.
+    const notJudged = rowFiltersOf({ verdictFilter: 'none' })
+    expect(ids(arrangeRows(ROWS, rejected, notJudged))).toEqual(['1', '4'])
+    expect(ids(arrangeRows(ROWS, all, notJudged))).toEqual(['4'])
   })
 
   it('reads how far the search of an orphan has got', () => {

@@ -193,6 +193,21 @@ describe('the walk', () => {
     )
   })
 
+  /** Review Orphans keeps a rejected chain on its row: the walk lists what it finds again apart. */
+  it('lists the rejected chains it finds again apart, never counting them', () => {
+    const found = {
+      '100': [big('900', 0.9), big('901', 0.5), big('902', 0.4), big('903', 0.3)],
+    }
+    const result = walk(found, { rejected: new Set(['100/902', '100/900', '100/999']) })
+    expect(result.chains.map((chain) => chain.parent)).toEqual(['901', '903'])
+    // Best first; one never found (`100/999`) is not listed.
+    expect(result.rejected?.map((chain) => chain.parent)).toEqual(['900', '902'])
+    expect(walk(found).rejected).toBeUndefined()
+    // Where only rejected chains were found, the reason still says so.
+    const only = walk({ '100': [big('900', 0.9)] }, { rejected: new Set(['100/900']) })
+    expect([only.reason, only.rejected?.length]).toEqual(['rejected', 1])
+  })
+
   it('scores a piece by its best usable listing, ties kept in the order listed', () => {
     const result = walk({
       '100': [

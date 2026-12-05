@@ -45,9 +45,9 @@ Right-click a row to copy the orphan's ID, or every ID of the chain it shows (th
 
 On the canvas card, **Filters ▾** in the foot shows three fields. In a dashboard cell they are behind the cell's ⚙, and on the expanded card in its panel, as Proofread Merges' are:
 
-- `Min score` lists only orphans whose best chain scores at least that. An orphan with no chain is not listed while it is set.
+- `Min score` lists only orphans whose best chain scores at least that. A chain you rejected does not count, so an orphan with no chain, or only rejected ones, is not listed while it is set.
 - `Verdict` lists only orphans with that verdict on one of their chains, for a second pass. "not judged" is every orphan with a chain you have not judged yet. On a second pass, **G** and the verdict keys move to the next listed row, on the chain that carries the verdict.
-- `Sort by` orders the rows as the orphans came in, or by the score of each orphan's best chain, best first. By score, rows move while the search is still running.
+- `Sort by` orders the rows as the orphans came in, or by the score of each orphan's best chain you have not rejected, best first. By score, rows move while the search is still running, and after a reject.
 
 The orphan you are on stays listed whatever the filters say, until you move off it: a verdict or a filter never takes the row from under you.
 
@@ -80,9 +80,13 @@ With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsur
 
 While Find Parent Neurons is still searching, your rejects wait and are handed over when it finishes, so rejecting does not start the search again from the first orphan.
 
-Until the next best chain is found, the rejected chain stays on its row with its score struck out, and the row reads **rejected — looking for the next best**. The other rows keep their chains while the search runs. When the new chain is found it takes the rejected one's place, or the row says the orphan has no other chain.
+A rejected chain stays on its row, with its score struck out. While the search runs, the row reads **rejected — looking for the next best**, and the other rows keep their chains. The new chains join the rejected one in the row's list, in order of score, so `‹ ›` pages through all of them.
 
-A rejected chain the search has passed over is no longer listed. The orphan's row then shows **↺ N rejected**: click it to take those rejects back, and the chains return on the next run. Ctrl+Z works too.
+If the search finds nothing but the rejected chains, the row says **no other chain** once it is done.
+
+While the orphan has chains you have not looked at since the reject, the row's **›** pulses, on any row, not just the one you are on. Clicking it shows the next chain you have not seen. The pulsing stops once you accept one of the orphan's chains, or once you have looked at each. **Q**, **W**, **Y** and **G** also come back to such an orphan, on its first chain you have not seen. What you have looked at is kept only until you reload the page.
+
+If the search does not find a rejected chain again, that chain is no longer listed. This happens when one of its pieces was edited, or when the search stops before reaching it (at `Stop at score`, or out of searches). The orphan's row then shows **↺ N rejected**: click it to take those rejects back, and the chains return on the next run. Ctrl+Z works too.
 
 Your verdicts stay in `Verdicts` whether or not the chain is still listed.
 
