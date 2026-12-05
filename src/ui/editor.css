@@ -11381,6 +11381,10 @@ details[open] > summary.tile__label {
 .review-row[data-verdict='reject'] {
   border-left-color: var(--status-error, #e05252);
 }
+/* A rejected chain kept in view while the search finds the orphan's next best (`OrphanBody`). */
+.review-row[data-replacing='yes'] .review-row__score > span:first-child {
+  text-decoration: line-through;
+}
 .review-row[data-verdict='unsure'] {
   border-left-color: var(--status-stale);
 }

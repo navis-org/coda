@@ -635,3 +635,14 @@ What changed from the design above, and why:
 
 | D4 | Accept granularity | **Whole chain only** (user, 2026-11-30: "we want to be efficient"). No "cut here", no per-link verdicts. |
 | D5 | Where the orphan list comes from | **Any `Neurons` input** (user, 2026-11-30). So the node finds every piece's ends itself, with one recipe whose settings are params, rather than re-running an ends chain above it (see "The input, and the ends recipe"). An orphan that is already a parent is listed, not searched, and warned about. |
+
+## A reject no longer blanks rows (2026-12-05)
+
+A reject re-runs Find Parent Neurons, which walked every orphan again and published each as
+waiting until its walk was done: rows blanked across the card, and the rejected orphan's row had
+no chain (and, sorted by score, dropped to the bottom) until its next best was found. Now a
+re-run of a list starts every orphan from the last finished run's answer (`listedBefore` holds
+it, `startOf`), marked as still to be redone, so each row changes only when its own walk answers.
+The rejected chain stays in view, its score struck out, reading "rejected — looking for the next
+best" (`data-replacing`), until the new answer replaces it. Clear Cache still lists afresh.
+

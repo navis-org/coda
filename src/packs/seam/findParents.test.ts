@@ -14,7 +14,9 @@ import type { TableSchema } from '../../core/types'
 import '../../nodes'
 import { seam } from './index'
 import { CHAIN_LIMITS } from './chains'
-import { centreEnd, limitsOf } from './findParents'
+import { centreEnd, limitsOf, startOf } from './findParents'
+import type { OrphanState } from './parentTables'
+import { chain } from './__fixtures__/orphanChains'
 import { CHAIN_FIELDS, LINK_FIELDS } from './parentTables'
 import { candidateFields } from './searchTips'
 import { schemaOf } from './suggestionTables'
@@ -56,5 +58,28 @@ describe('the one end of a tiny fragment', () => {
     // Larger than the box on one axis: its ends are the skeleton's.
     expect(centreEnd(positions, 100)).toBeUndefined()
     expect(centreEnd(new Float32Array(0), 3000)).toBeUndefined()
+  })
+})
+
+/** A reject re-runs the search: every orphan starts from its last answer, never blank. */
+describe('where a re-run starts an orphan', () => {
+  const result = { orphan: '101', chains: [chain(['101', '900'])], searches: 2 }
+  const before = new Map<string, OrphanState>([
+    ['101', { orphan: '101', result }],
+    ['102', { orphan: '102', never: 'not a root at any moment' }],
+  ])
+
+  it('keeps its last chains, as still to be redone', () => {
+    expect(startOf('101', before)).toEqual({
+      orphan: '101',
+      result,
+      more: true,
+    })
+  })
+
+  it('waits where the last run left no chains to keep, or there was no last run', () => {
+    expect(startOf('102', before)).toEqual({ orphan: '102', waiting: true })
+    expect(startOf('103', before)).toEqual({ orphan: '103', waiting: true })
+    expect(startOf('101', undefined)).toEqual({ orphan: '101', waiting: true })
   })
 })

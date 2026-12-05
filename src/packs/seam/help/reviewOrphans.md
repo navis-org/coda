@@ -80,6 +80,8 @@ With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsur
 
 While Find Parent Neurons is still searching, your rejects wait and are handed over when it finishes, so rejecting does not start the search again from the first orphan.
 
+Until the next best chain is found, the rejected chain stays on its row with its score struck out, and the row reads **rejected — looking for the next best**. The other rows keep their chains while the search runs. When the new chain is found it takes the rejected one's place, or the row says the orphan has no other chain.
+
 A rejected chain the search has passed over is no longer listed. The orphan's row then shows **↺ N rejected**: click it to take those rejects back, and the chains return on the next run. Ctrl+Z works too.
 
 Your verdicts stay in `Verdicts` whether or not the chain is still listed.

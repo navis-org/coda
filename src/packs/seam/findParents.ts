@@ -151,10 +151,28 @@ const endsMemo = new LruMap<
 >(20_000)
 
 /**
- * The lists of orphans this session has searched, by datastack and list (`listAtOnce`): the first
- * run of one lists every orphan as waiting at once, a later one leaves the last run's rows up.
+ * The lists of orphans this session has searched, by datastack and list (`listAtOnce`), with what
+ * the last run that finished answered for each orphan: the first run of a list lists every orphan
+ * as waiting at once; a later one — a reject on the review card starts one — **starts each orphan
+ * from its last answer** (`startOf`), so nothing on the card blanks out while the memory answers
+ * them again, and a rejected chain stays in view until its orphan's walk has a new answer.
  */
-const listedBefore = new LruMap<string, true>(200)
+const listedBefore = new LruMap<string, ReadonlyMap<string, OrphanState>>(20)
+
+/**
+ * Where a re-run starts an orphan: its last answer, as still to be redone (`more`, so the card
+ * counts it as being searched, and the walk's progress is drawn over it) — or waiting, where the
+ * last run gave it no chains to keep.
+ */
+export function startOf(
+  orphan: string,
+  before: ReadonlyMap<string, OrphanState> | undefined,
+): OrphanState {
+  const last = before?.get(orphan)
+  return last && 'result' in last
+    ? { orphan, result: last.result, more: true }
+    : { orphan, waiting: true }
+}
 
 /**
  * When Clear Cache was last pressed on this node for a datastack, epoch ms. Anything this node
@@ -537,14 +555,16 @@ export const findParentsNode = packNode({
      * **Only the first time this list is searched** (`listedBefore`): a later run is a re-run —
      * a reject on the review card, or one taken back, starts one — and an all-waiting list would
      * take every chain off the card, and the chain in view out of the Neuroglancer card, for the
-     * seconds until the memory has answered them again. There nothing is published until a turn
-     * has ended (`somethingSaid`), and the last run's rows stand until then, as they did before.
+     * seconds until the memory has answered them again. A re-run starts every orphan from its last
+     * answer instead (`startOf`), the rejected chain still on it, and says nothing until a turn has
+     * ended (`somethingSaid`); each orphan's row changes only when its own walk has a new answer.
      */
     const listKey = hashValue({ where, orphans })
     // Marked only by a run that ends with an answer: one that failed or was cancelled had its
     // partial dropped, and the run after it must list the orphans afresh. So must a Clear Cache.
-    const listAtOnce = ctx.refresh === true || listedBefore.get(listKey) === undefined
-    for (const orphan of orphans) states.set(orphan, { orphan, waiting: true })
+    const before = ctx.refresh === true ? undefined : listedBefore.get(listKey)
+    const listAtOnce = before === undefined
+    for (const orphan of orphans) states.set(orphan, startOf(orphan, before))
     if (listAtOnce) ctx.publish(answer())
 
     ctx.progress(0, 'reading the models')
@@ -557,14 +577,14 @@ export const findParentsNode = packNode({
       states.set(
         orphan,
         moments.has(orphan)
-          ? { orphan, waiting: true }
+          ? startOf(orphan, before)
           : { orphan, never: 'not a root at any moment' },
       )
     }
     if (listAtOnce && moments.size < orphans.length) ctx.publish(answer())
     const live = orphans.filter((id) => moments.has(id))
     if (live.length === 0) {
-      listedBefore.set(listKey, true)
+      listedBefore.set(listKey, new Map(states))
       return answer()
     }
     const identityOf = (orphan: string): RunIdentity =>
@@ -934,7 +954,7 @@ export const findParentsNode = packNode({
         `${plural(failedPieces, 'piece')} could not be searched; the chains go on without them.`,
       )
     }
-    listedBefore.set(listKey, true)
+    listedBefore.set(listKey, new Map(states))
     return answer()
   },
 })

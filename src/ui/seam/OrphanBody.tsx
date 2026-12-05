@@ -728,6 +728,11 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
   const searching = props.live ? row.searching : undefined
   const waiting = !searching && row.searched === null
   const search = searching && `searching ${progressText(searching)}`
+  /*
+   * The chain shown was rejected, and the search is finding the orphan's next best: it stays in
+   * view, struck out, until the new answer replaces it in place (`findParents`' `startOf`).
+   */
+  const replacing = said === 'reject' && shown !== undefined && (waiting || Boolean(searching))
   return (
     <li
       className="review-row"
@@ -737,6 +742,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
       data-hovered={props.hovered ? 'yes' : undefined}
       // The row with its merge buttons under it: it grows to hold them (`editor.css`).
       data-links={on && shown ? 'yes' : undefined}
+      data-replacing={replacing ? 'yes' : undefined}
       onContextMenu={(event) => {
         // Stopped, or the card's own menu opens over this one: React Flow's `onNodeContextMenu`
         // listens on the node wrapper the list sits inside.
@@ -835,7 +841,11 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
               props.sharedParent > 1 ? `${props.sharedParent} accepted into it` : undefined,
               row.chains.length > 1 ? `chain ${which + 1} of ${row.chains.length}` : undefined,
               // The best chain is final; the search for its alternatives is under way or to come.
-              waiting ? 'other chains still to come' : search && `other chains: ${search}`,
+              replacing
+                ? `rejected — looking for the next best${search ? ` (${search})` : ''}`
+                : waiting
+                  ? 'other chains still to come'
+                  : search && `other chains: ${search}`,
             ]
               .filter(Boolean)
               .join(' · ')

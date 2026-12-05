@@ -483,6 +483,19 @@ describe('the orphan card', () => {
     expect(ran).toEqual(['f1', 'f1'])
   })
 
+  /** A reject re-runs the search; the rejected chain stays in view until the next best arrives. */
+  it('keeps a rejected chain in view, struck out, while its orphan is searched again', () => {
+    const again = STATES.map((state) =>
+      state.orphan === '101' && 'result' in state ? { ...state, more: true as const } : state,
+    )
+    INPUTS = { chains: chainsTable(again), links: linksTable(again) }
+    draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=r' })
+    const row = rows()[0] as HTMLElement
+    expect(row.dataset['replacing']).toBe('yes')
+    expect(row.textContent).toContain('rejected — looking for the next best')
+    INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+  })
+
   describe('Submit', () => {
     const button = () => document.querySelector<HTMLButtonElement>('.review-body__submit')!
     afterEach(() => {
