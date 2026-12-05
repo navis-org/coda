@@ -180,6 +180,44 @@ requiring the sparsevol service. Tests: `test_verdicts.py`.
 - `src/test/writeGuard.ts` — no test reaches the verdict server, as none reaches a chunkedgraph
   edit.
 
+## Review Orphans' records (2026-12-05)
+
+Decided (user): **what** — every link of an accepted chain as `accept`, the candidates ranked
+above each link at its end as `auto-rejected`, and a rejected **one-link** chain as `reject` (a
+longer chain's reject blames no link and sends nothing). **When** — on the press, as Proofread
+Merges sends (`OrphanBody`'s `sendPresses`, `verdictRecords`): the user first chose "once Submit
+has merged the whole chain", built it, and changed it the same day after trying it on Aedes. A
+verdict taken back or changed — accepting another chain of the orphan takes the first's off —
+sends `cleared` for exactly what it sent (`SENT_RECORDS`, per card for the session). **Marked** — `context: 'orphan'` on every record, a new optional field on the
+server's `Record` (`transform_service`), absent on Proofread Merges' records so they keep working
+on a server from before. **Deploy the server's `context` before a Coda that sends it**: an orphan
+record is refused there (422), and `flushAll` drops that record alone (by the 422's `loc`) and
+sends the rest — every orphan record lost, at a refused round trip each; Proofread Merges' land.
+
+- A record per link (`orphanVerdicts.ts`): `piece` the piece whose end was searched (`link.from`),
+  `neuron` **the orphan** (never the parent: the server reads the latest record per `neuron` and
+  `candidate`, and every orphan's last link into one parent would share that pair), `candidate`
+  the piece found (`link.to`), at the link's best contact. Find Parent Neurons' `Links` carries
+  what that needs (`source`, `rank`, `tip_x/y/z`, `q`, `r`, `p_tip`, `organelle`); a table from
+  before does not, and its links are skipped.
+- `auto-rejected` comes from Find Parent Neurons' `Candidates`, a new optional input on Review
+  Orphans (wired in `seam-aedes`; unwired, none is sent), read once per table at a press
+  (`candidateLists`). It leaves out the chain's own pieces and parent, every piece of a chain
+  accepted now, and a candidate listed twice (one piece searched in two orphans' walks).
+- **Sent by pair, not by chain** (code review, 2026-12-05): the server keeps the latest record per
+  `neuron` and `candidate`, and two chains of one orphan can name one pair. A press works out what
+  each orphan it touches — and every orphan with something sent — should say now (a reader's word
+  over `auto-rejected`), and sends the difference from the last word sent per pair (`SENT`, per
+  card for the session): a changed word, or `cleared` where nothing stands. A rejected chain the
+  search dropped is read as last listed (`SEEN`). So an undone accept is cleared at the next press,
+  and an auto-reject another accept now takes in is taken back then. After a reload, what was
+  sent before is not known, and is not taken back.
+- **Known gap**: `Candidates` holds an orphan's ends only once its walk is wholly done, so a chain
+  accepted while its orphan's walk is still going sends its accepts without the `auto-rejected`
+  for those ends.
+- The server adds the `context` column to a store from before on first use (`_ADDED_COLUMNS`),
+  checked against a copy of the old schema; its old rows read `null`.
+
 ## Measured
 
 - Alignment of the foot, Chrome, 2× (`scratchpad` probe, injected into the running app): the old

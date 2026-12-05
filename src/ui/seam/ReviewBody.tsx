@@ -116,6 +116,7 @@ import {
   impliedOnPress,
   AUTO_REJECTED_NOTE,
   estimateLabel,
+  numberOr,
   sizeLabel,
   sizeOf,
   START_OVER_HELP,
@@ -182,7 +183,7 @@ import {
 } from './mergeSession'
 import { formatNumber, plural } from '../../style/format'
 import { cycleColor } from '../../style/colors'
-import { ParamField } from '../params/ParamField'
+import { CardFields, FilterFoldButton, useFilterFold } from './CardFilters'
 import { cardParams } from '../params/paramGroups'
 import type { NodeBodyProps } from '../nodes/nodeBodies'
 import { useGraphStore } from '../../store/graphStore'
@@ -230,15 +231,6 @@ import {
 /** Where the card remembers whether its filters are folded. Per node, per browser. */
 const FILTERS_KEY = 'coda.seam.review.filters'
 
-function foldedInitially(nodeId: string): boolean {
-  try {
-    return window.localStorage.getItem(`${FILTERS_KEY}.${nodeId}`) === 'folded'
-  } catch {
-    // Private windows, blocked site data, a thumbnail capture: shown is the safe answer.
-    return false
-  }
-}
-
 /** How old a "current" answer must be before a row click asks about the row's roots again. */
 const RECHECK_ROW_MS = 20_000
 /** How long a suggested edit waits for the chunkedgraph to call the neuron outdated. */
@@ -246,7 +238,7 @@ const SUGGESTED_WAIT_MS = 60_000
 
 export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBodyProps) {
   const def = getNodeDef(node.type)
-  const [folded, setFolded] = useState(() => foldedInitially(node.id))
+  const [folded, fold] = useFilterFold(FILTERS_KEY, node.id)
   /*
    * Is something else showing this pair? A primitive, not the edge list: `useSyncExternalStore`
    * compares snapshots by identity, so selecting the array would re-render on every graph change
@@ -265,14 +257,6 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * but it does hold a partial derived from one.
    */
   const filling = useGraphStore((s) => s.nodeInputsFilling(node.id))
-  const fold = (next: boolean) => {
-    setFolded(next)
-    try {
-      window.localStorage.setItem(`${FILTERS_KEY}.${node.id}`, next ? 'folded' : 'shown')
-    } catch {
-      // Remembering is the convenience; not remembering is not a failure worth reporting.
-    }
-  }
   const dataset = useDatasetInput(ctx, inputValues)
   const published = usePublishedScene(dataset.sourceId, dataset.datasetId)
 
@@ -1704,21 +1688,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
          * twice.
          */}
         {compact && !folded && (
-          <div className="list-body__fields">
-            {fields.map((param) => (
-              <label key={param.id} className="list-body__field">
-                <span className="param__label" title={param.help ?? param.label}>
-                  {param.label}
-                </span>
-                <ParamField
-                  param={param}
-                  value={node.params[param.id]}
-                  ctx={ctx}
-                  onChange={(value) => setParam(param.id, value)}
-                />
-              </label>
-            ))}
-          </div>
+          <CardFields fields={fields} node={node} ctx={ctx} setParam={setParam} />
         )}
 
         {listed.length === 0 ? (
@@ -2160,17 +2130,7 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
 
         <div className="list-body__foot">
           <VerdictSharing datastack={target?.datastack} />
-          {compact && (
-            <button
-              type="button"
-              className="review-body__fold"
-              aria-expanded={!folded}
-              onClick={() => fold(!folded)}
-              title="Show or hide the filter and sort controls on this card"
-            >
-              {folded ? 'Filters ▸' : 'Filters ▾'}
-            </button>
-          )}
+          {compact && <FilterFoldButton folded={folded} fold={fold} />}
           {/*
            * Every row is listed, so the count is the list's, and "of" appears only where a
            * filter has narrowed it. Counted in what a row *is*: per candidate the list is
@@ -2524,7 +2484,8 @@ export function submitPress(at: {
   const queue = at.queue
   return pressSubmit(at, {
     queue,
-    reviewedRoot: at.neuron,
+    reviewedRoots: [at.neuron],
+    overlay: 'pieces',
     // The card's own reading of its verdicts, Auto-extend's accepts with them.
     stateOf: (params) => ({ queue, ...reviewStateOf(params, queue) }),
   })
@@ -2539,14 +2500,6 @@ export function submitPress(at: {
  */
 function scoreInk(shown: boolean): string {
   return cycleColor(shown ? 1 : 0, 'dark')
-}
-
-/** A filter field as a number, or undefined for "no limit". Empty is a decision, not a zero. */
-function numberOr(raw: unknown): number | undefined {
-  const text = String(raw ?? '').trim()
-  if (!text) return undefined
-  const value = Number(text)
-  return Number.isFinite(value) ? value : undefined
 }
 
 /** One of the foot's small buttons for following the neuron through an edit. */

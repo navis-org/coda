@@ -6,7 +6,7 @@
  */
 
 import type { NotEnqueued, VerdictTarget } from '../../data/verdictLog'
-import { enqueueVerdict } from '../../data/verdictLog'
+import { enqueueVerdict, enqueueVerdicts } from '../../data/verdictLog'
 import type { Candidate, QueueTip, Verdict } from './reviewQueue'
 import { MODEL_SOURCE_PREFIX, SET_SOURCE_PREFIX } from './suggestionTables'
 
@@ -50,13 +50,94 @@ export interface VerdictInput {
   readonly searched_at: string | null
   /** Coda's version. */
   readonly coda: string | null
+  /**
+   * Which review it came from, where it is not Proofread Merges': `orphan`, a link of a chain a
+   * reader judged on Review Orphans (`orphanVerdicts.ts`). Absent on Proofread
+   * Merges' records, so they still go to a server from before the field.
+   */
+  readonly context?: 'orphan'
+}
+
+/** The end a record is about: the tip's side of it. */
+export interface RecordEnd {
+  readonly source: string
+  /** The neuron it goes into. */
+  readonly neuron: string
+  /** The root the end is on. */
+  readonly piece: string
+  readonly endUid: number
+  readonly kind: string | null
+  readonly nm: readonly number[]
+  readonly q: number | null
+  readonly r: number | null
+  readonly pTip: number | null
+}
+
+/** The candidate a record is about. */
+export interface RecordCandidate {
+  readonly id: string
+  readonly rank: number
+  readonly conf: number | null
+  readonly shown: boolean | null
+  readonly organelle: boolean | null | undefined
+}
+
+/**
+ * One record from an end and a candidate — **the one builder**, for Proofread Merges' tips
+ * (`verdictInput`) and Review Orphans' links (`orphanVerdicts.ts`), so a field cannot mean one
+ * thing in one and another in the other. `searched_at` is not known on either card and is left
+ * empty: the candidate ids and the moment of the press say which segmentation they were.
+ */
+export function recordOf(
+  end: RecordEnd,
+  candidate: RecordCandidate,
+  verdict: VerdictWord,
+  coda: string | null,
+  context?: 'orphan',
+): VerdictInput {
+  return {
+    source: end.source,
+    neuron: end.neuron,
+    piece: end.piece,
+    end_uid: end.endUid,
+    kind: end.kind,
+    x: end.nm[0]!,
+    y: end.nm[1]!,
+    z: end.nm[2]!,
+    candidate: candidate.id,
+    rank: candidate.rank,
+    q: end.q,
+    r: end.r,
+    p_tip: end.pTip,
+    conf: candidate.conf,
+    shown: candidate.shown,
+    // The organelle flag is only ever an explicit flag: absent is "not known", not "no".
+    organelle: candidate.organelle === true ? true : null,
+    verdict,
+    searched_at: null,
+    coda,
+    ...(context ? { context } : {}),
+  }
+}
+
+/** A listed candidate as a record says it; `shown` where the card's own is not the one to send. */
+export function candidateOf(
+  candidate: Candidate,
+  shown: boolean | null = candidate.shown,
+): RecordCandidate {
+  return {
+    id: candidate.candidateId,
+    rank: candidate.rank,
+    conf: candidate.conf ?? null,
+    shown,
+    organelle: candidate.organelle,
+  }
 }
 
 /**
  * A row's verdict as a record: the tip's numbers (`q`, `r` and `p_tip` describe its first
  * candidate, whichever is judged), the judged candidate's own (`rank`, `conf`, `shown`, the
- * organelle flag), and the word. `searched_at` is not known on the card and is left empty: the
- * candidate ids and the moment of the press say which segmentation they were.
+ * organelle flag), and the word.
  */
 export function verdictInput(
   tip: QueueTip,
@@ -64,30 +145,24 @@ export function verdictInput(
   verdict: VerdictWord,
   coda: string | null,
 ): VerdictInput {
-  return {
-    // No source for a hand pick, so `queueVerdict` never sends one: SEAM suggested nothing there
-    // to judge (user, 2026-11-19), whichever press or merge it comes from.
-    source: candidate.hand ? '' : (tip.source ?? ''),
-    neuron: tip.seed,
-    piece: tip.neuronId,
-    end_uid: tip.endUid,
-    kind: tip.kind,
-    x: tip.tipNm[0],
-    y: tip.tipNm[1],
-    z: tip.tipNm[2],
-    candidate: candidate.candidateId,
-    rank: candidate.rank,
-    q: tip.q ?? null,
-    r: tip.r ?? null,
-    p_tip: tip.pTip ?? null,
-    conf: candidate.conf ?? null,
-    shown: candidate.shown,
-    // `Candidate.organelle` is only ever an explicit flag: absent is "not known", not "no".
-    organelle: candidate.organelle === true ? true : null,
+  return recordOf(
+    {
+      // No source for a hand pick, so `queueVerdict` never sends one: SEAM suggested nothing
+      // there to judge (user, 2026-11-19), whichever press or merge it comes from.
+      source: candidate.hand ? '' : (tip.source ?? ''),
+      neuron: tip.seed,
+      piece: tip.neuronId,
+      endUid: tip.endUid,
+      kind: tip.kind,
+      nm: tip.tipNm,
+      q: tip.q ?? null,
+      r: tip.r ?? null,
+      pTip: tip.pTip ?? null,
+    },
+    candidateOf(candidate),
     verdict,
-    searched_at: null,
     coda,
-  }
+  )
 }
 
 /**
@@ -121,4 +196,18 @@ export function queueVerdict(
 ): NotQueued | undefined {
   if (!isSeamSource(input.source)) return 'no source'
   return enqueueVerdict(target, input, at)
+}
+
+/**
+ * Queue every record at one moment (`at`, now), in one write (`enqueueVerdicts`): whether any was
+ * queued, for the caller's flush. A record with no source of SEAM's is left out, as
+ * `queueVerdict` leaves it.
+ */
+export function queueRecords(
+  target: VerdictTarget,
+  records: readonly VerdictInput[],
+  at = new Date().toISOString(),
+): boolean {
+  const sendable = records.filter((record) => isSeamSource(record.source))
+  return sendable.length > 0 && enqueueVerdicts(target, sendable, at) === undefined
 }

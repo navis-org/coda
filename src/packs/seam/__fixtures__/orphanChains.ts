@@ -16,6 +16,13 @@ const contact = (x: number, more: Partial<LinkContact> = {}): LinkContact => ({
   tipSv: null,
   l2Chunks: 3,
   nucleus: null,
+  source: null,
+  rank: null,
+  tipNm: null,
+  q: null,
+  r: null,
+  pTip: null,
+  organelle: null,
   ...more,
 })
 

@@ -13,10 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addNode, emptyGraph } from '../../core/graph'
 import { registerWriteOut } from '../../data/cave/editWaits'
 import type * as VerdictLog from '../../data/verdictLog'
+import type * as MergePlanModule from '../../packs/seam/mergePlan'
 import '../../nodes'
 import type { BatchCallbacks, BatchResult } from '../../packs/seam/mergeBatch'
 import type {
   MergePlan,
+  NeuronsRequest,
   PlanRequest,
   PlannedMerge,
   ReadyPlan,
@@ -31,11 +33,21 @@ import { clearStorage } from '../../test/jsdomStubs'
 
 const planMerges = vi.fn<(request: PlanRequest) => Promise<MergePlan>>()
 const prepareMerges = vi.fn()
-vi.mock('../../packs/seam/mergePlan', () => ({
-  planMerges: (request: PlanRequest) => planMerges(request),
+/** Every neuron planned through `planMerges`, one after another, as `planNeurons` answers. */
+vi.mock('../../packs/seam/mergePlan', async (importOriginal) => ({
+  ...(await importOriginal<typeof MergePlanModule>()),
+  planNeurons: async (request: NeuronsRequest) => {
+    const plans: ReadyPlan[] = []
+    for (const reviewedRoot of request.reviewedRoots) {
+      const made = await planMerges({ ...request, reviewedRoot })
+      if (!made.ok) return made
+      plans.push(made)
+    }
+    return { ok: true, plans, failed: new Map() }
+  },
 }))
 vi.mock('../../packs/seam/mergeBatch', () => ({
-  prepareMerges: (...args: unknown[]) => prepareMerges(...args),
+  prepareBatch: (...args: unknown[]) => prepareMerges(...args),
 }))
 let touring = false
 vi.mock('../tour/tourState', () => ({ isTourActive: () => touring }))
@@ -48,6 +60,10 @@ const flushed = vi.fn(() => Promise.resolve())
 vi.mock('../../data/verdictLog', async (importOriginal) => ({
   ...(await importOriginal<typeof VerdictLog>()),
   enqueueVerdict: (target: unknown, input: { verdict: string }) => queued(target, input),
+  enqueueVerdicts: (target: unknown, inputs: readonly { verdict: string }[]) => {
+    for (const input of inputs) queued(target, input)
+    return undefined
+  },
   flushVerdicts: () => flushed(),
 }))
 
@@ -90,7 +106,8 @@ let REQUEST = {
       candidates: [],
     },
   ] as unknown as QueueTip[],
-  reviewedRoot: '100',
+  reviewedRoots: ['100'] as readonly string[],
+  overlay: 'pieces' as const,
   // Proofread Merges' own reading, as its card passes it (`submitPress`).
   stateOf: (params: Readonly<Record<string, unknown>>) => ({
     queue: REQUEST.queue,
@@ -182,7 +199,7 @@ describe('Submit', () => {
 
   it('opens the overlay with the plan, or says why not', async () => {
     await opened()
-    expect(currentSubmit()).toMatchObject({ phase: 'ready', plan: PLAN, running: false })
+    expect(currentSubmit()).toMatchObject({ phase: 'ready', plans: [PLAN], running: false })
     closeSubmit()
     await opened({ ok: false, message: 'Your CAVE account may not edit test.' })
     expect(currentSubmit()).toBeUndefined()
@@ -240,7 +257,11 @@ describe('Submit', () => {
    * The record keeps its last ten neurons in full (`appendRecorded`), shortened where it grows: in
    * the same write as the append, through the batch's own hold.
    */
-  it('shortens a neuron past the record’s last ten, as it appends', async () => {
+  /**
+   * A batch into more parents than the window would shorten its own first parents' rows while it
+   * is still sending: whole while it runs, shortened once as it ends, through its own hold.
+   */
+  it('shortens a neuron past the record’s last ten once the batch ends', async () => {
     const others = Array.from({ length: 10 }, (_, i) => ({
       ...entry('merged', `30${i}`),
       reviewedRoot: `20${i}`,
@@ -251,6 +272,14 @@ describe('Submit', () => {
     const batch = heldBatch()
     confirmSubmit([MERGE])
     batch.on().record(entry('merged', '201'), '201', ['7'])
+    expect(record()).toEqual([...others, entry('merged', '201')])
+    stopSubmit()
+    batch.finish({
+      state: 'stopped',
+      currentRoots: new Map([['100', '201']]),
+      message: 'Stopped.',
+    })
+    await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
     expect(record()[0]).toEqual({
       short: true,
       reviewedRoot: '200',
@@ -259,8 +288,6 @@ describe('Submit', () => {
       newRoot: '300',
     })
     expect(record().slice(1)).toEqual([...others.slice(1), entry('merged', '201')])
-    stopSubmit()
-    batch.finish({ state: 'stopped', currentRoot: '201', message: 'Stopped.' })
   })
 
   it('holds the card, appends the record live, and lets go when the batch ends', async () => {
@@ -268,7 +295,7 @@ describe('Submit', () => {
     const batch = heldBatch()
     const past = store().past.length
     confirmSubmit([MERGE])
-    expect(prepareMerges).toHaveBeenCalledWith(PLAN, [MERGE], {
+    expect(prepareMerges).toHaveBeenCalledWith([{ plan: PLAN, merges: [MERGE] }], {
       deployment: REQUEST.deployment,
     })
     expect(currentSubmit()).toMatchObject({ running: true })
@@ -285,7 +312,7 @@ describe('Submit', () => {
     store().setParam('review', 'verdicts', '1:7=accept') // an edit in between is kept
     // A merge onto pieces short of the neuron moves those, never the neuron.
     batch.on().record({ ...entry('merged', '250'), neuronRoot: '8' }, '201', [])
-    expect(currentSubmit()).toMatchObject({ neuronRoot: '201' })
+    expect(currentSubmit()).toMatchObject({ neuronRoots: new Map([['100', '201']]) })
     batch.on().record({ ...entry('merged', '202'), neuronRoot: '201' }, '202', ['7'])
     expect(record().map((e) => (e.outcome === 'merged' ? e.newRoot : ''))).toEqual([
       '201',
@@ -293,7 +320,7 @@ describe('Submit', () => {
       '202',
     ])
     expect(store().past).toHaveLength(past + 1)
-    expect(currentSubmit()).toMatchObject({ neuronRoot: '202' })
+    expect(currentSubmit()).toMatchObject({ neuronRoots: new Map([['100', '202']]) })
 
     expect(submitStopping()).toBe(false)
     stopSubmit()
@@ -301,7 +328,7 @@ describe('Submit', () => {
     expect(submitStopping()).toBe(true)
     batch.finish({
       state: 'stopped',
-      currentRoot: '202',
+      currentRoots: new Map([['100', '202']]),
       message: 'Stopped before this merge.',
     })
     await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
@@ -339,7 +366,7 @@ describe('Submit', () => {
     })
     // One post when the batch ends, not one per merge.
     expect(flushed).not.toHaveBeenCalled()
-    batch.finish({ state: 'done', currentRoot: '201', message: '' })
+    batch.finish({ state: 'done', currentRoots: new Map([['100', '201']]), message: '' })
     await vi.waitFor(() => expect(flushed).toHaveBeenCalledTimes(1))
   })
 
@@ -348,7 +375,7 @@ describe('Submit', () => {
     const batch = heldBatch()
     confirmSubmit([MERGE])
     batch.on().record(entry('merged'), '201', ['7'])
-    batch.finish({ state: 'done', currentRoot: '201', message: '' })
+    batch.finish({ state: 'done', currentRoots: new Map([['100', '201']]), message: '' })
     await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
     expect(queued).not.toHaveBeenCalled()
     expect(flushed).not.toHaveBeenCalled()
@@ -409,7 +436,10 @@ describe('Submit', () => {
     confirmSubmit([MERGE])
     answer({ ...PLAN, currentRoot: '999' })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(currentSubmit()).toMatchObject({ running: true, neuronRoot: '100' })
+    expect(currentSubmit()).toMatchObject({
+      running: true,
+      neuronRoots: new Map([['100', '100']]),
+    })
   })
 
   /** The plan was made from the pressed document's card; another on screen is not that one. */
@@ -436,7 +466,11 @@ describe('Submit', () => {
       let answer: (entry: MergeRecordEntry | undefined) => void = () => {}
       batch.on().record(entry('unknown'), '100', [])
       batch.on().stillOut(new Promise((resolve) => (answer = resolve)), true)
-      batch.finish({ state: 'failed', currentRoot: '100', message: 'The reply was lost.' })
+      batch.finish({
+        state: 'failed',
+        currentRoots: new Map([['100', '100']]),
+        message: 'The reply was lost.',
+      })
       await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
       closeSubmit()
       return (entry: MergeRecordEntry | undefined) => answer(entry)
@@ -502,7 +536,11 @@ describe('Submit', () => {
         batch.on().record(entry('unknown'), '100', [])
         batch.on().stillOut(new Promise((resolve) => answers.push(resolve)), true)
       }
-      batch.finish({ state: 'failed', currentRoot: '100', message: 'The reply was lost.' })
+      batch.finish({
+        state: 'failed',
+        currentRoots: new Map([['100', '100']]),
+        message: 'The reply was lost.',
+      })
       await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
       closeSubmit()
 
@@ -525,7 +563,11 @@ describe('Submit', () => {
         .stillOut(Promise.resolve({ ...entry('merged', '201') } as MergeRecordEntry), true)
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(record().map((e) => e.outcome)).toEqual(['unknown'])
-      batch.finish({ state: 'failed', currentRoot: '100', message: 'The reply was lost.' })
+      batch.finish({
+        state: 'failed',
+        currentRoots: new Map([['100', '100']]),
+        message: 'The reply was lost.',
+      })
       await vi.waitFor(() =>
         expect(record().map((e) => e.outcome)).toEqual(['unknown', 'merged']),
       )
@@ -554,6 +596,70 @@ describe('Submit', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+  })
+
+  /** Review Orphans' Submit: every parent planned, one batch for all (user, 2026-12-05). */
+  describe('several neurons', () => {
+    const OTHER = { ...MERGE, candidateRoot: '8' } as PlannedMerge
+    const SECOND: ReadyPlan = {
+      ...PLAN,
+      reviewedRoot: '300',
+      currentRoot: '300',
+      merges: [OTHER],
+    }
+    async function openedBoth() {
+      planMerges.mockImplementation(async (request) =>
+        request.reviewedRoot === '300' ? SECOND : PLAN,
+      )
+      openSubmit({ ...REQUEST, reviewedRoots: ['100', '300'] })
+      await vi.waitFor(() => expect(currentSubmit()?.phase).toBe('ready'))
+    }
+
+    it('plans each, and sends each plan its own ticked merges', async () => {
+      await openedBoth()
+      expect(currentSubmit()).toMatchObject({
+        plans: [PLAN, SECOND],
+        neuronRoots: new Map([
+          ['100', '100'],
+          ['300', '300'],
+        ]),
+      })
+      const batch = heldBatch()
+      confirmSubmit([OTHER, MERGE])
+      expect(prepareMerges).toHaveBeenCalledWith(
+        [
+          { plan: PLAN, merges: [MERGE] },
+          { plan: SECOND, merges: [OTHER] },
+        ],
+        { deployment: REQUEST.deployment },
+      )
+      // Each entry moves its own neuron's root.
+      batch.on().record({ ...entry('merged', '401'), reviewedRoot: '300' }, '401', ['8'])
+      expect(currentSubmit()).toMatchObject({
+        neuronRoots: new Map([
+          ['100', '100'],
+          ['300', '401'],
+        ]),
+      })
+      batch.finish({ state: 'done', currentRoots: new Map(), message: '' })
+      await vi.waitFor(() => expect(currentSubmit()).toMatchObject({ running: false }))
+    })
+
+    it('starts nothing for a merge no plan made', async () => {
+      await openedBoth()
+      const stranger = { ...MERGE, candidateRoot: '9' } as PlannedMerge
+      expect(() => confirmSubmit([MERGE, stranger])).toThrow(/not one this Submit planned/)
+      expect(prepareMerges).not.toHaveBeenCalled()
+    })
+
+    it('opens nothing where one neuron cannot be checked', async () => {
+      planMerges.mockImplementation(async (request) =>
+        request.reviewedRoot === '300' ? { ok: false, message: 'No permission.' } : PLAN,
+      )
+      openSubmit({ ...REQUEST, reviewedRoots: ['100', '300'] })
+      await vi.waitFor(() => expect(currentSubmit()).toBeUndefined())
+      expect(store().notice).toBe('No permission.')
     })
   })
 

@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
 import { decodeRecord } from './mergeRecord'
+import type { PlanRefusal, PlannedMerge, ReadyPlan, RejectedMerge } from './mergePlan'
 import { acceptedTree } from './mergePlan'
 import type { ChainVerdict } from './orphanReview'
 import { orphanRows } from './orphanReview'
-import { orphanSubmit, submitStanding } from './orphanSubmit'
+import {
+  orphanMergeRows,
+  orphanSubmit,
+  submitStanding,
+  tickRow,
+  tickedMerges,
+} from './orphanSubmit'
 import type { OrphanState } from './parentTables'
 import { chainsTable, linksTable } from './parentTables'
 import { acceptedPieces, tipsOf } from './reviewQueue'
@@ -161,5 +168,145 @@ describe('where the work stands', () => {
     expect([...now.locked]).toEqual(['3/901'])
     // With the Dataset away, the record is read for the datastack it names: the locks hold.
     expect([...submitStanding(submit, record, undefined).locked]).toEqual(['3/901'])
+  })
+})
+
+/** The overlay's rows: one per accepted chain, merged whole or not at all (user, 2026-12-05). */
+describe('the rows Submit lists', () => {
+  /** A planned merge, with what the rows read: its piece and the piece it waits for. */
+  const planned = (candidateRoot: string, parent?: string) =>
+    ({ candidateRoot, ...(parent ? { parent, needs: parent } : {}) }) as PlannedMerge
+  const refusal = (candidateRoot: string, reason: PlanRefusal) =>
+    ({
+      candidateRoot,
+      rows: [],
+      reason,
+      message: `${candidateRoot} ${reason}`,
+    }) as RejectedMerge
+  const plan = (
+    reviewedRoot: string,
+    merges: PlannedMerge[],
+    rejected: RejectedMerge[] = [],
+  ): ReadyPlan => ({
+    ...({} as ReadyPlan),
+    reviewedRoot,
+    currentRoot: reviewedRoot,
+    merges,
+    rejected,
+  })
+  const CHAINS = [chain(['1', '5', '900']), chain(['2', '5', '900']), chain(['3', '901'])]
+  const P900 = plan('900', [planned('5'), planned('1', '5'), planned('2', '5')])
+
+  it('lists a chain ready with its merges from the parent outwards, or refused with why', () => {
+    const rows = orphanMergeRows(CHAINS, [P900, plan('901', [], [refusal('3', 'outdated')])])
+    expect(rows.map((row) => [row.key, row.state])).toEqual([
+      ['1/5/900', 'ready'],
+      ['2/5/900', 'ready'],
+      ['3/901', 'refused'],
+    ])
+    expect(rows[0]!.merges.map((m) => m.candidateRoot)).toEqual(['5', '1'])
+    expect(rows[2]).toMatchObject({ piece: '3', reason: 'outdated', message: '3 outdated' })
+  })
+
+  it('refuses the whole chain for one piece, naming the cause, not its effect', () => {
+    const p900 = plan('900', [planned('5'), planned('2', '5')], [refusal('1', 'no-contact')])
+    const rows = orphanMergeRows(CHAINS.slice(0, 2), [p900])
+    expect(rows[0]).toMatchObject({ state: 'refused', piece: '1', reason: 'no-contact' })
+    expect(rows[1]!.state).toBe('ready')
+    // Refused nearer the parent, the pieces beyond are refused for it: the nearer is the cause.
+    const deep = plan('900', [], [refusal('5', 'outdated'), refusal('1', 'parent-refused')])
+    expect(orphanMergeRows(CHAINS.slice(0, 1), [deep])[0]).toMatchObject({
+      piece: '5',
+      reason: 'outdated',
+    })
+  })
+
+  it('leaves out a chain already in its parent, and keeps one partly in', () => {
+    const p900 = plan('900', [planned('1')], [refusal('5', 'already-merged')])
+    const rows = orphanMergeRows(CHAINS.slice(0, 1), [p900])
+    expect(rows).toMatchObject([{ state: 'ready' }])
+    expect(rows[0]!.merges.map((m) => m.candidateRoot)).toEqual(['1'])
+    const done = plan(
+      '900',
+      [],
+      [refusal('5', 'already-merged'), refusal('1', 'already-merged')],
+    )
+    expect(orphanMergeRows(CHAINS.slice(0, 1), [done])).toEqual([])
+  })
+
+  it('refuses the chains of a parent whose check could not be made, saying why', () => {
+    const rows = orphanMergeRows(CHAINS, [P900], new Map([['901', 'The server is away.']]))
+    expect(rows[2]).toMatchObject({
+      state: 'refused',
+      plan: undefined,
+      message: 'The server is away.',
+    })
+  })
+
+  it('refuses a chain that would join its parent to another neuron under review', () => {
+    const into901 = { ...planned('5'), pieceRoot: '901' } as PlannedMerge
+    const p900 = plan('900', [into901, planned('1', '5')])
+    const rows = orphanMergeRows(CHAINS.slice(0, 1), [p900, plan('901', [])])
+    expect(rows[0]).toMatchObject({ state: 'refused', piece: '5', reason: 'joins-neuron' })
+    const flagged = plan('900', [{ ...planned('5'), joinsNeuron: true }, planned('1', '5')])
+    expect(orphanMergeRows(CHAINS.slice(0, 1), [flagged])[0]).toMatchObject({
+      reason: 'joins-neuron',
+    })
+  })
+
+  it('refuses a chain whose joined piece goes in with a refused one', () => {
+    const joined = {
+      ...refusal('1', 'joined'),
+      onto: '7',
+    } as RejectedMerge
+    const p900 = plan('900', [planned('5')], [joined, refusal('7', 'outdated')])
+    expect(orphanMergeRows(CHAINS.slice(0, 1), [p900])[0]).toMatchObject({
+      state: 'refused',
+      piece: '7',
+      reason: 'outdated',
+    })
+  })
+
+  it('sends the ticked chains’ merges in plan order, with what they wait for', () => {
+    const rows = orphanMergeRows(CHAINS.slice(0, 2), [P900])
+    const sent = (keys: string[]) =>
+      tickedMerges(rows, new Set(keys)).map((m) => m.candidateRoot)
+    expect(sent(['2/5/900'])).toEqual(['5', '2'])
+    expect(sent(['2/5/900', '1/5/900'])).toEqual(['5', '1', '2'])
+    expect(sent([])).toEqual([])
+  })
+
+  /** On a shared tree, `piecesOf` can place a piece of one chain onto a piece of another. */
+  it('ticks the chain a chain needs with it, and refuses one that needs a refused chain', () => {
+    const across = plan('900', [planned('5'), planned('6', '5'), planned('4', '6')])
+    const [first, second] = orphanMergeRows(
+      [chain(['5', '900']), chain(['4', '6', '900'])],
+      [across],
+    )
+    expect(second).toMatchObject({ state: 'ready', needs: ['5/900'] })
+    expect([...tickRow([first!, second!], new Set(), '4/6/900', true)].sort()).toEqual([
+      '4/6/900',
+      '5/900',
+    ])
+    expect([
+      ...tickRow([first!, second!], new Set(['5/900', '4/6/900']), '5/900', false),
+    ]).toEqual([])
+    expect(
+      tickedMerges([first!, second!], new Set(['5/900', '4/6/900'])).map(
+        (m) => m.candidateRoot,
+      ),
+    ).toEqual(['5', '6', '4'])
+    // 5 is planned, but its chain is refused for its orphan 3: the chain needing 5 goes neither.
+    const refused3 = plan(
+      '900',
+      [planned('5'), planned('6', '5'), planned('4', '6')],
+      [refusal('3', 'no-contact')],
+    )
+    const rows = orphanMergeRows(
+      [chain(['3', '5', '900']), chain(['4', '6', '900'])],
+      [refused3],
+    )
+    expect(rows[0]).toMatchObject({ state: 'refused', piece: '3' })
+    expect(rows[1]).toMatchObject({ state: 'refused', piece: '5', reason: 'parent-refused' })
   })
 })

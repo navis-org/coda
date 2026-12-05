@@ -15,6 +15,7 @@ import {
   ANCHORS_IN_FLIGHT,
   acceptedTree,
   planMerges,
+  planNeurons,
   tickedWith,
   withoutOrphans,
 } from './mergePlan'
@@ -974,7 +975,7 @@ describe('planning a neuron grown piece by piece', () => {
         services().fake,
       )
       const refused = plan.rejected.find((r) => r.candidateRoot === '11')!
-      expect(refused.reason).toBe('joined')
+      expect(refused.reason).toBe('takes-unaccepted')
       expect(refused.message).toContain('9, which is no longer accepted')
       expect(plan.merges.map((m) => m.candidateRoot)).not.toContain('11')
     })
@@ -1295,5 +1296,90 @@ describe('reading the anchors of many pieces', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     cancel.abort()
     await expect(plan).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+/** Review Orphans' Submit: every parent checked in one go (user, 2026-12-05). */
+describe('planNeurons', () => {
+  const OTHER = '300'
+  const queue = [tip(1, [candidate('7', 1, 0.1)]), tip(2, [candidate('8', 1, 0.2)], OTHER)]
+  const verdicts = new Map<string, Verdict>([
+    [verdictKey(NEURON, '7'), 'accept'],
+    [verdictKey(OTHER, '8'), 'accept'],
+  ])
+  const ask = (
+    reviewedRoots: string[],
+    onProgress?: (done: number, total: number) => void,
+  ) => ({
+    datastack: 'test',
+    queue,
+    reviewedRoots,
+    verdicts,
+    record: [],
+    ...(onProgress ? { onProgress } : {}),
+  })
+
+  it('plans each neuron, in order, asking the shared things once', async () => {
+    const { asked, fake } = services()
+    let permissions = 0
+    const counted: PlanServices = {
+      ...fake,
+      permission: (...args) => {
+        permissions++
+        return fake.permission(...args)
+      },
+    }
+    const counts: [number, number][] = []
+    const made = await planNeurons(
+      ask([NEURON, OTHER], (done, total) => counts.push([done, total])),
+      OPTIONS,
+      counted,
+    )
+    if (!made.ok) throw new Error(made.message)
+    expect(made.plans.map((plan) => plan.reviewedRoot)).toEqual([NEURON, OTHER])
+    expect(made.plans.map((plan) => plan.merges.map((m) => m.candidateRoot))).toEqual([
+      ['7'],
+      ['8'],
+    ])
+    expect(permissions).toBe(1)
+    expect(asked.opened).toBe(1)
+    // One count for both neurons' anchors.
+    expect(counts.at(-1)).toEqual([2, 2])
+  })
+
+  it('holds back only the neuron that cannot be checked, and says why', async () => {
+    const { fake } = services()
+    const refusing: PlanServices = {
+      ...fake,
+      latest: async (graphene, roots, options) => {
+        if (roots[0] === OTHER) throw new Error('the server is away')
+        return fake.latest(graphene, roots, options)
+      },
+    }
+    const made = await planNeurons(ask([NEURON, OTHER]), OPTIONS, refusing)
+    if (!made.ok) throw new Error(made.message)
+    expect(made.plans.map((plan) => plan.reviewedRoot)).toEqual([NEURON])
+    expect(made.failed.get(OTHER)).toMatch(/server is away/)
+  })
+
+  it('makes no plan where no neuron can be checked', async () => {
+    const made = await planNeurons(
+      ask([NEURON, OTHER]),
+      OPTIONS,
+      services({ mayEdit: false }).fake,
+    )
+    expect(made).toMatchObject({ ok: false })
+  })
+
+  it('counts every neuron’s accepted pieces from the start, so the total never grows', async () => {
+    const counts: [number, number][] = []
+    await planNeurons(
+      ask([NEURON, OTHER], (done, total) => counts.push([done, total])),
+      OPTIONS,
+      services().fake,
+    )
+    const totals = counts.map(([, total]) => total)
+    expect(totals.every((total, at) => at === 0 || total <= totals[at - 1]!)).toBe(true)
+    expect(counts.at(-1)).toEqual([2, 2])
   })
 })

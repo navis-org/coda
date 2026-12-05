@@ -18,9 +18,11 @@ import { chain } from '../../packs/seam/__fixtures__/orphanChains'
 import { chainsTable, linksTable } from '../../packs/seam/parentTables'
 import { decodeChainVerdicts } from '../../packs/seam/orphanReview'
 import { setHoveredSegment } from '../viewers/segmentHover'
-import { OrphanBody } from './OrphanBody'
+import { OrphanBody, resetSentRecords } from './OrphanBody'
 import type { SubmitRequest, SubmitState } from './mergeSession'
 import type * as MergeSession from './mergeSession'
+import type * as VerdictRecord from '../../packs/seam/verdictRecord'
+import type * as VerdictLog from '../../data/verdictLog'
 import type { Value } from '../../core/values'
 import { resetCredentials, setToken } from '../../data/cave/credentials'
 import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
@@ -29,6 +31,28 @@ import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
 const openSubmit = vi.fn()
 let submitState: SubmitState = 'none'
 // The gate, the label and the hold are pure: the real ones. Only what opens or watches a session is faked.
+// Whether the reader shares verdicts, and what the server collects: faked, so nothing asks it.
+let sharing = false
+vi.mock('../../data/verdictLog', async (importOriginal) => ({
+  ...(await importOriginal<typeof VerdictLog>()),
+  readSharing: () => ({ on: sharing, name: '', email: '' }),
+  collectedDatastacks: () => Promise.resolve(new Set<string>()),
+  flushVerdicts: () => Promise.resolve(),
+}))
+// What a press sends to SEAM's log, watched rather than queued: nothing here reaches a server.
+const queued = vi.fn(
+  (_target: unknown, _input: { verdict: string; candidate?: string }) => undefined,
+)
+vi.mock('../../packs/seam/verdictRecord', async (importOriginal) => ({
+  ...(await importOriginal<typeof VerdictRecord>()),
+  queueRecords: (
+    target: unknown,
+    records: readonly { verdict: string; candidate?: string }[],
+  ) => {
+    for (const record of records) queued(target, record)
+    return records.length > 0
+  },
+}))
 vi.mock('./mergeSession', async (importOriginal) => ({
   ...(await importOriginal<typeof MergeSession>()),
   openSubmit: (...args: unknown[]) => openSubmit(...args),
@@ -69,6 +93,32 @@ const CAVE_DATASET: Value = {
   label: 'test',
 }
 let INPUTS: Record<string, Value> = { chains: chainsTable(STATES), links: linksTable(STATES) }
+
+/** `STATES` with what a record needs on every link (`LinkContact.source` and after). */
+function sendableStates(): OrphanState[] {
+  return STATES.map((state) =>
+    'result' in state
+      ? {
+          ...state,
+          result: {
+            ...state.result,
+            chains: state.result.chains.map((one) => ({
+              ...one,
+              links: one.links.map((link) => ({
+                ...link,
+                refs: link.refs.map((ref) => ({
+                  ...ref,
+                  source: 'model:r@1/a@2',
+                  rank: 1,
+                  tipNm: [1, 2, 3] as const,
+                })),
+              })),
+            })),
+          },
+        }
+      : state,
+  )
+}
 
 /** The card, drawn from the store's node so a write shows at once. */
 function Live() {
@@ -112,6 +162,9 @@ describe('the orphan card', () => {
     expect(rows()[0]!.textContent).toContain('0.300')
     expect(rows()[0]!.textContent).toContain('chain 1 of 2')
     expect(rows()[2]!.textContent).toContain('budget')
+    // The estimate for a best chain of 0.3, under its score; none where there is no chain.
+    expect(rows()[0]!.querySelector('.review-row__estimate')!.textContent).toBe('≈20%')
+    expect(rows()[2]!.querySelector('.review-row__estimate')).toBeNull()
   })
 
   it('tells an orphan with its best chain and more to come from one still waiting', () => {
@@ -126,7 +179,7 @@ describe('the orphan card', () => {
       // The best chain is shown and can be judged; the other two have nothing to show yet.
       expect(rows()[0]!.textContent).toContain('0.400')
       expect(rows()[0]!.textContent).toContain('other chains still to come')
-      expect(rows()[1]!.textContent).toContain('still searching')
+      expect(rows()[1]!.textContent).toContain('queued')
       const foot = document.querySelector('.list-body__foot')!.textContent
       expect(foot).toContain('still searching — 2 to go')
       expect(foot).not.toContain('other chains')
@@ -148,11 +201,164 @@ describe('the orphan card', () => {
     }
   })
 
+  it('tells an orphan being searched from one queued, with how far the piece has got', () => {
+    const states: OrphanState[] = [
+      { orphan: '104', waiting: true, searching: { piece: 3, endsDone: 12, endsTotal: 40 } },
+      {
+        orphan: '105',
+        waiting: true,
+        searching: { piece: 1, endsDone: 0, endsTotal: undefined },
+      },
+      { orphan: '106', waiting: true },
+      {
+        ...STATES[1]!,
+        more: true,
+        searching: { piece: 2, endsDone: 1, endsTotal: 4 },
+      } as OrphanState,
+    ]
+    INPUTS = { chains: chainsTable(states), links: linksTable(states) }
+    // `Chains` wired from a search that is running: only then is the progress on it live.
+    const wire = () =>
+      act(() => {
+        const { graph } = useGraphStore.getState()
+        const edge = {
+          id: 'e',
+          source: 'search',
+          sourceHandle: 'chains',
+          target: 'o1',
+          targetHandle: 'chains',
+        }
+        useGraphStore.setState({ graph: { ...graph, edges: [edge] } } as never)
+      })
+    const nodeInfo = useGraphStore.getState().nodeInfo
+    const running = (state: string) =>
+      act(() => {
+        useGraphStore.setState({
+          nodeInfo: (id: string) => (id === 'search' ? { state } : nodeInfo(id)),
+        } as never)
+      })
+    try {
+      draw()
+      wire()
+      running('running')
+      expect(rows()[0]!.textContent).toContain('searching piece 3 · 12 of 40 ends')
+      const bar = rows()[0]!.querySelector('progress')!
+      expect([bar.value, bar.max]).toEqual([12, 40])
+      // Its ends not found yet: a bar with no value, which the browser draws running.
+      expect(rows()[1]!.textContent).toContain('searching piece 1 · finding its ends')
+      expect(rows()[1]!.querySelector('progress')!.hasAttribute('value')).toBe(false)
+      expect(rows()[2]!.textContent).toContain('queued')
+      expect(rows()[2]!.querySelector('progress')).toBeNull()
+      expect(rows()[3]!.textContent).toContain('other chains: searching piece 2 · 1 of 4 ends')
+      // A retired run's partial still stands, but nothing is being searched any more.
+      running('stale')
+      expect(rows()[0]!.textContent).toContain('queued')
+      expect(rows()[3]!.textContent).toContain('other chains still to come')
+      expect(document.querySelector('progress')).toBeNull()
+    } finally {
+      useGraphStore.setState({ nodeInfo } as never)
+      INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+    }
+  })
+
+  it('lists what the filters pass, in the order asked for, and counts every orphan', () => {
+    draw({ sortBy: 'score' })
+    // 102 (0.4) before 101 (0.3); 103 has no chain and comes last.
+    expect(
+      rows().map((row) => row.querySelector('.review-row__id')!.getAttribute('title')),
+    ).toEqual(['102', '101', '103'])
+    cleanup()
+    draw({ minScore: '0.35' })
+    expect(rows()).toHaveLength(1)
+    expect(
+      document.querySelector('.list-body__foot:not(.list-body__foot--empty)')!.textContent,
+    ).toContain('1 of 3 orphans')
+    cleanup()
+    draw({ verdicts: '101/901=u', verdictFilter: 'unsure' })
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]!.textContent).toContain('0.300')
+    cleanup()
+    draw({ minScore: '0.9' })
+    expect(rows()).toHaveLength(0)
+    expect(document.body.textContent).toContain(
+      'No orphan passes the filters. 3 orphans in all.',
+    )
+  })
+
+  it('walks a second pass over one verdict, on the chain that carries it', () => {
+    draw({ verdicts: '101/901=u;102/902=u', verdictFilter: 'unsure', orphan: '102' })
+    expect(rows()).toHaveLength(2)
+    // G: every listed row has a verdict, so it is the next listed row, not the next unjudged —
+    // and on 101's second chain, the unsure one, not its best.
+    key('KeyG')
+    expect(params()).toMatchObject({ orphan: '101', chain: '101/901' })
+    // Rejected, 101 is out of the pass, and the cursor is on the row that is still in it.
+    key('KeyW')
+    expect(params().verdicts).toContain('101/901=r')
+    expect(params().orphan).toBe('102')
+    expect(rows()).toHaveLength(1)
+  })
+
+  it('keeps the cursor’s row listed when a button’s verdict or a filter would take it away', () => {
+    draw({ verdicts: '101/999=r;102/902=r', verdictFilter: 'reject', orphan: '101' })
+    expect(rows()).toHaveLength(2)
+    act(() => {
+      ;[...rows()[0]!.querySelectorAll('button')]
+        .find((one) => /rejected/.test(one.textContent ?? ''))!
+        .click()
+    })
+    expect(params().verdicts).toBe('102/902=r')
+    // No reject left on 101, but the cursor is on it: it stays where it is, still listed.
+    expect(params().orphan).toBe('101')
+    expect(rows()).toHaveLength(2)
+    cleanup()
+    // A floor its best chain (0.3) does not pass: listed all the same, as the cursor's row.
+    draw({ minScore: '0.35', orphan: '101' })
+    expect(rows()).toHaveLength(2)
+  })
+
+  it('shows no estimate where a better chain was rejected and passed over', () => {
+    draw({ verdicts: '102/999=r' })
+    expect(rows()[1]!.textContent).toContain('1 rejected')
+    expect(rows()[1]!.querySelector('.review-row__estimate')).toBeNull()
+    expect(rows()[0]!.querySelector('.review-row__estimate')).not.toBeNull()
+  })
+
+  it('copies the orphan’s id, or every id of the chain shown, from a right-click', async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => (written.push(text), Promise.resolve()) },
+    })
+    draw()
+    const open = () =>
+      act(() => {
+        rows()[0]!.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        )
+      })
+    const item = (name: RegExp) =>
+      [...document.querySelectorAll('.context-menu__item')].find((one) =>
+        name.test(one.textContent ?? ''),
+      ) as HTMLButtonElement
+    open()
+    await act(async () => item(/Copy orphan ID/).click())
+    open()
+    await act(async () => item(/Copy all 3 IDs/).click())
+    expect(written).toEqual(['101', '101, 501, 900'])
+  })
+
   it('puts the cursor on a row and its links, in one write', () => {
     draw()
     fireEvent.click(screen.getByRole('button', { name: 'Show orphan 102' }))
     expect(params()).toMatchObject({ orphan: '102', chain: '102/902', step: 1 })
     expect(useGraphStore.getState().past).toHaveLength(1)
+  })
+
+  it('shows no estimate on an orphan’s other chains', () => {
+    draw({ orphan: '101', chain: '101/901' })
+    expect(rows()[0]!.textContent).toContain('chain 2 of 2')
+    expect(rows()[0]!.querySelector('.review-row__estimate')).toBeNull()
   })
 
   it('pages through the orphan’s chains, and moves the camera along its links', () => {
@@ -281,6 +487,8 @@ describe('the orphan card', () => {
     const button = () => document.querySelector<HTMLButtonElement>('.review-body__submit')!
     afterEach(() => {
       resetCredentials()
+      resetSentRecords()
+      sharing = false
       openSubmit.mockReset()
       submitState = 'none'
       INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
@@ -300,15 +508,16 @@ describe('the orphan card', () => {
       expect(button().title).toMatch(/Accept a chain/)
     })
 
-    it('opens a session for the first parent, reading the chain verdicts live', () => {
+    it('opens one session for every parent, reading the chain verdicts live', () => {
       INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
       setToken(DEFAULT_CAVE_SERVER, 'test-token')
       draw({ verdicts: '101/501/900=a;102/902=a' })
-      expect(button().textContent).toBe('Submit 2 pieces into 900 (1 parent after)')
+      expect(button().textContent).toBe('Submit 2 chains')
       fireEvent.click(button())
       const request = openSubmit.mock.calls[0]![0] as SubmitRequest
       expect(request).toMatchObject({
-        reviewedRoot: '900',
+        reviewedRoots: ['900', '902'],
+        overlay: 'chains',
         datastack: 'test_stack',
         nodeId: 'o1',
       })
@@ -320,32 +529,33 @@ describe('the orphan card', () => {
         '101',
         '501',
       ])
+      // And the chains the overlay lists, a row each.
+      expect(live.chains!.map((one) => one.path.join('/'))).toEqual(['101/501/900'])
     })
 
-    it('moves on to the next parent once one has been shown, and comes back to it', () => {
+    it('counts the chains left, a merged one dropping out', () => {
       INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
       setToken(DEFAULT_CAVE_SERVER, 'test-token')
-      // A document of its own: the order is kept per card, outside the component.
-      useGraphStore.setState({ activeTabId: 'rotation' } as never)
-      draw({ verdicts: '101/501/900=a;102/902=a' })
-      let step = 1
-      const rerender = (state: SubmitState) => {
-        submitState = state
-        act(() => useGraphStore.getState().setParams('o1', { step: ++step }))
-      }
-      // A check cancelled before the overlay moves nothing.
-      rerender('planning')
-      rerender('none')
-      expect(button().textContent).toBe('Submit 2 pieces into 900 (1 parent after)')
-      // 900's overlay was shown and left a piece in it (unticked, say): 902 is next, 900 after.
-      rerender('planning')
-      rerender('open')
-      rerender('none')
-      expect(button().textContent).toBe('Submit 1 piece into 902 (1 parent after)')
-      rerender('planning')
-      rerender('running')
-      rerender('none')
-      expect(button().textContent).toBe('Submit 2 pieces into 900 (1 parent after)')
+      const merges = JSON.stringify([
+        {
+          deployment: DEFAULT_CAVE_SERVER,
+          datastack: 'test_stack',
+          reviewedRoot: '902',
+          candidateRoot: '102',
+          endUid: 1,
+          neuronRoot: '902',
+          neuron: { supervoxel: '11', positionNm: [1, 2, 3] },
+          candidate: { supervoxel: '12', positionNm: [1, 2, 3] },
+          at: '2026-11-30T10:00:00.000Z',
+          outcome: 'merged',
+          newRoot: '999',
+        },
+      ])
+      draw({ verdicts: '101/501/900=a;102/902=a', merges })
+      expect(button().textContent).toBe('Submit 1 chain')
+      fireEvent.click(button())
+      const request = openSubmit.mock.calls[0]![0] as SubmitRequest
+      expect(request.reviewedRoots).toEqual(['900'])
     })
 
     it('keeps a merged chain’s accept: no other chain of its orphan can be accepted', () => {
@@ -399,6 +609,84 @@ describe('the orphan card', () => {
       )
       fireEvent.click(rows()[0]!.querySelector('[data-verdict="accept"]')!)
       expect(params()['verdicts']).toBe('101/501/900=a')
+    })
+
+    /** An accept goes on the press too; accepting another of the orphan's chains clears it. */
+    it('sends an accept’s links on the press, and clears them when another chain is accepted', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET, links: linksTable(sendableStates()) }
+      sharing = true
+      queued.mockClear()
+      draw({ orphan: '101', chain: '101/501/900' })
+      const press = (verdict: string) =>
+        fireEvent.click(rows()[0]!.querySelector(`[data-verdict="${verdict}"]`)!)
+      press('accept')
+      expect(queued.mock.calls.map(([, input]) => input.verdict)).toEqual(['accept', 'accept'])
+      queued.mockClear()
+      act(() => useGraphStore.getState().setParams('o1', { chain: '101/901' }))
+      press('accept')
+      // The first chain's two links taken back, the second's one accepted, in one press.
+      expect(queued.mock.calls.map(([, input]) => input.verdict)).toEqual([
+        'cleared',
+        'cleared',
+        'accept',
+      ])
+      sharing = false
+    })
+
+    /** Undo sends nothing; the next press puts the log right, by pair, for the orphan. */
+    it('clears an accept that was undone, at the next press on its orphan', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET, links: linksTable(sendableStates()) }
+      sharing = true
+      draw({ orphan: '101', chain: '101/501/900' })
+      const press = (verdict: string) =>
+        fireEvent.click(rows()[0]!.querySelector(`[data-verdict="${verdict}"]`)!)
+      press('accept')
+      queued.mockClear()
+      // As Ctrl+Z does: the verdicts change, and no press is made.
+      act(() => useGraphStore.getState().setParams('o1', { verdicts: '', chain: '101/901' }))
+      expect(queued).not.toHaveBeenCalled()
+      press('unsure')
+      expect(queued.mock.calls.map(([, input]) => [input.verdict, input.candidate])).toEqual([
+        ['cleared', '501'],
+        ['cleared', '900'],
+      ])
+    })
+
+    /** "Help improve": a one-link chain's reject goes on the press (user, 2026-12-05). */
+    it('sends a one-link chain’s reject to SEAM’s log, and its taking back', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      const sendable = sendableStates()
+      INPUTS = { ...INPUTS, links: linksTable(sendable) }
+      queued.mockClear()
+      // Opted in, as the reader does in the foot; off, nothing is built at all.
+      sharing = true
+      draw({ orphan: '101', chain: '101/901' })
+      const reject = () => fireEvent.click(rows()[0]!.querySelector('[data-verdict="reject"]')!)
+      reject()
+      expect(queued.mock.calls.map(([, input]) => input.verdict)).toEqual(['reject'])
+      expect(queued.mock.calls[0]![0]).toMatchObject({ datastack: 'test_stack' })
+      reject()
+      expect(queued.mock.calls.map(([, input]) => input.verdict)).toEqual(['reject', 'cleared'])
+      // Rejected again, then the search drops the chain: taking it back still sends `cleared`.
+      reject()
+      cleanup()
+      const without = sendable.map((state) =>
+        'result' in state
+          ? {
+              ...state,
+              result: {
+                ...state.result,
+                chains: state.result.chains.filter((one) => one.path.join('/') !== '101/901'),
+              },
+            }
+          : state,
+      )
+      INPUTS = { ...INPUTS, chains: chainsTable(without), links: linksTable(without) }
+      draw({ orphan: '101', verdicts: '101/901=r' })
+      queued.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: /rejected/ }))
+      expect(queued.mock.calls.map(([, input]) => input.verdict)).toEqual(['cleared'])
+      sharing = false
     })
 
     it('holds the verdicts while a Submit is open', () => {

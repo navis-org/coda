@@ -413,6 +413,46 @@ not depend on the chain); `Assess top` 10-20 (the assessor stages are 44% of the
 a cap inflates the softmax, so the thresholds above would need re-measuring); a budget counted in
 ends rather than pieces (one 40-end piece on a wrong chain cost 65 s).
 
+## Review card and progress (2026-12-05)
+
+Asked for by the user after the first real runs:
+
+- **`Chains` lists every orphan at once**, all waiting, before a model is read. It used to
+  arrive with the first finished orphan. Only the first time a list is searched in a session
+  (`listedBefore`, marked by a run that ended with an answer): on a re-run, which a reject
+  starts, it would take every chain off the card until the memory had answered. A re-run's
+  first turn-end publish still lists the orphans not yet reached as waiting, as it always did.
+- **Queued or being searched**: `Chains` carries `piece`, `ends_done` and `ends_total` for an
+  orphan a walk is on (`saySearching`, at most one publish a second, a held-back one made when
+  the second ends), and the card draws them as text and a bar while the node feeding `Chains` is
+  running — a retired run leaves its partial, and its progress, standing. A 40-end piece took 65 s with nothing moving before.
+- **An estimate under the score** (`bestChainEstimate`, `chains.ts`): a four-step staircase from
+  the benchmark's 61 best chains, on best chains only, a label and never sorted or filtered on.
+  The steps and their counts are in the code. The benchmark's results file is gone, so the
+  counts are from the listing made on 2026-12-02; a refit needs the benchmark run again.
+- **`Min score`, `Verdict`, `Sort by`** on the card (`arrangeRows`), data params because the
+  cursor's fallback row is the first listed. They sit in a `filter` param group marked
+  `affectsData`, which is what puts them behind a dashboard cell's ⚙ and on the expanded card's
+  panel, where Proofread Merges' (presentational) ones are; the body draws them on the canvas
+  card alone. Submit and the counts read every orphan. The fold and the fields are shared with
+  Proofread Merges' card (`CardFilters.tsx`).
+- **The row the cursor is on grows for its merge buttons** (`data-links`): at the list's fixed
+  row height they pushed the id and facts out over the row's top. The list is not windowed, so
+  one taller row costs nothing. **Not yet looked at in a browser** (jsdom lays nothing out).
+- **A merge button is outlined by its link's weakness**: the red ramp over `1 − conf`
+  (`sequentialColor`, by the theme), strongest for the weakest link.
+- **Left as it is, to decide**: with a param group the expanded card and the pinned dock show a
+  `Style` button and a 268px panel with one `Filter` tab, where Proofread Merges has a strip of
+  fields across the top (`panelTabs` gives any grouped node the tabbed panel). A dashboard
+  cell, the surface with the ⚙, is the same on both. Making a node whose only group is one
+  `affectsData` group fall back to the strip would be a change to the shared panel policy.
+- **The cursor's orphan stays listed whatever the filters say** (`arrangeRows`' `pinned`): a
+  verdict under a `Verdict` pass, or a re-run whose first partial has not reached its chain yet
+  under `Min score`, would otherwise put the cursor, and the Neuroglancer card, on another orphan.
+- **A right-click copies** the orphan's id, or every id of the chain shown.
+- **`Layers` holds the current orphan's contacts only**: with every orphan's drawn, the points
+  of the others read as the current one's. The viewer takes the change in place.
+
 ## Phase 5 as built (2026-11-30)
 
 - **`coda.science/seam-orphans`** (user, 2026-11-30): a shortcut with a workflow of its own
@@ -424,7 +464,70 @@ ends rather than pieces (one 40-end piece on a wrong chain cost 65 s).
   orphans are the reader's. `shortcutWorkflows.test.ts` already excuses the `ids` card's error.
 - The help pages were written with phases 2–4; both now name the link.
 
+## Submit for every parent at once (2026-12-05)
+
+One parent a Submit was the bottleneck once the search got faster (user, 2026-12-05). Now one
+press plans every parent with merges left and lists every accepted chain in one overlay.
+
+- **A row per chain, merged whole** (user): one tick per row, ready rows ticked. A chain with any
+  piece the check refuses is listed with that piece and why, unticked, and sends nothing — the
+  piece named is the one nearest the parent with a reason of its own, since `parent-refused` is
+  the effect (`orphanMergeRows`, `orphanSubmit.ts`). `already-merged` and `joined` leave a chain
+  whole; a chain with nothing left to send is not listed. Ticked rows become merges through
+  `tickedWith`, so a piece `piecesOf` placed onto another chain's piece takes that piece along
+  (`tickedMerges`).
+- **The viewer shows the picked chain alone** (user): its parent see-through, its pieces, its
+  merge lines, the camera framed on its merges and contacts. Picking a row is a new scene and a
+  new camera; a tick changes no scene. ↑/↓ walk the list (`OrphanConfirm.tsx`).
+- **One check for all parents** (`planNeurons`, `mergePlan.ts`): `planMerges` per parent,
+  `NEURONS_IN_FLIGHT` (2) at a time, the chunkedgraph, permission and anchor volume asked once.
+  The first parent whose check cannot be made ends the check, named: such a failure is about the
+  datastack or the reader. One progress count across them.
+- **One batch, one pool** (user; `prepareBatch`, `mergeBatch.ts`): every parent's ticked merges
+  run out of the one `MERGES_IN_FLIGHT`, each parent keeping its own group and root. A chain's
+  merges share roots, so a lone parent keeps few out — three chains of three keep six where one
+  keeps two (`mergeBatch.test.ts`, "several neurons"). `prepareBatch` refuses two plans for one
+  neuron, two datastacks, and a piece that is another neuron of the batch (`parentTrees` already
+  holds those back). **The first failure still stops the whole batch**, whichever parent it was
+  about — the 2026-11-15 rule, unchanged.
+- **The session holds plans, not a plan**: `SubmitRequest.reviewedRoots`, `plans`, `neuronRoots`
+  by reviewed root; `stateOf` may return `chains`, which picks the orphan overlay. Proofread
+  Merges passes one root and draws `MergeConfirm` as before. What the two overlays share is in
+  `confirmParts.tsx`.
+- **What the reviews changed** (2× simplify, 2× code review, 2026-12-05):
+  - **A parent whose check fails holds back its own chains only** (`planNeurons`' `failed`,
+    listed `parent not checked` with why); Submit fails whole only where no parent can be checked.
+    The anchors of every parent share one `ANCHORS_IN_FLIGHT` (`sharedServices`), so six parents
+    are checked at once (`NEURONS_IN_FLIGHT`), and the progress total starts from every parent's
+    accepted pieces, so it only settles, never grows.
+  - **A chain is ticked with the chains it needs**: on a shared tree `piecesOf` can place one
+    chain's piece onto another's (`needs`, `tickRow`, `keptTicks`); a chain needing a refused one
+    is refused for it, and so is one whose `joined` piece goes in with a refused piece (followed
+    through `RejectedMerge.onto`). `IN_ANYWAY` (beside `PlanRefusal`) says which refusals leave a
+    piece going in; the plan's "would take in pieces no longer accepted" case is now its own
+    refusal, `takes-unaccepted`, not `joined`.
+  - **A chain that would join its parent to another neuron under review is refused**
+    (`joins-neuron`): the piece is `joinsNeuron`, or under another parent's root now. Without it,
+    `prepareBatch` would refuse the whole Submit at Merge. `prepareBatch` itself also refuses two
+    parents under one root now, a piece under a parent's root, a merge waiting on another
+    parent's piece, and one piece root holding two parents' pieces.
+  - **The record is appended whole during a batch and shortened once as it ends**, keeping every
+    neuron the batch merged into (`shortenRecord`): shortened per append, a batch into more than
+    `RECORD_KEPT_NEURONS` parents cut down its own first parents' rows while still sending.
+  - The two overlays share `confirmParts.tsx`; the overlay is chosen by `SubmitRequest.overlay`,
+    never by whether chains came back. `prepareMerges` (one plan) is a test helper now.
+- **Not looked at in a browser yet**, and no live write made: the batch was only run against the
+  fake segmentation in the tests.
+
+## Help improve (2026-12-05)
+
+Review Orphans sends to SEAM's verdict log as Proofread Merges does, on the press: an accepted
+chain's links, the candidates ranked above them, and a rejected one-link chain. Decisions and wiring in
+[seam-verdict-log-plan.md](seam-verdict-log-plan.md), "Review Orphans' records".
+
 ## Phase 4 as built (2026-11-30)
+
+*Superseded in part by the section above: Submit no longer goes one parent at a time.*
 
 - **One parent at a time** (user, 2026-11-30): Submit opens Proofread Merges' own session for
   the first parent with merges left; the button then names the next. Once a parent's overlay
@@ -467,6 +570,7 @@ ends rather than pieces (one 40-end piece on a wrong chain cost 65 s).
   link `step`'s best contact (`controlSchema`, `data/neuroglancer/control.ts`). **`Layers`** is
   every link of every listed chain (`scene.ts`' `chainContactLayer`), coloured by rank and
   never by verdict — the whole set, so neither a click nor a verdict rebuilds the scene.
+  (Since 2026-12-05 the current orphan's alone: "Review card and progress".)
 - **Accepted chains are checked before Submit** (`acceptedSummary`, over `parentTrees`): a row
   says `joins two parents` where Submit would refuse it, and how many accepted chains reach its
   parent.
@@ -479,7 +583,8 @@ ends rather than pieces (one 40-end piece on a wrong chain cost 65 s).
 - A rejected chain the search passes over is no longer listed; its row offers **↺ N rejected**
   to take the rejects back.
 - **The card** borrows Proofread Merges' list styles, keys (`useReviewKeys`: Q, W, Y, G) and hover;
-  no embedded viewer (it asks for a Neuroglancer card on `Current`), no filters, no windowing.
+  no embedded viewer (it asks for a Neuroglancer card on `Current`), no filters (added
+  2026-12-05), no windowing.
 - **Not yet**: the verdicts do not follow an edited root (a different root makes a different
   path, so the verdict simply stops applying); Submit is phase 4.
 

@@ -217,18 +217,36 @@ export function enqueueVerdict(
   fields: VerdictFields,
   at: string = new Date().toISOString(),
 ): NotEnqueued | undefined {
+  return enqueueVerdicts(target, [fields], at)
+}
+
+/**
+ * `enqueueVerdict` for several records of one moment, **with one read and one write of the queue**:
+ * an accepted chain sends a record per link and per candidate ranked above it, and one write each
+ * would re-read and re-write the whole queue that many times. Trimmed to its share of storage as
+one record is (oldest first): a batch larger than that share keeps only its own last records.
+ */
+export function enqueueVerdicts(
+  target: VerdictTarget,
+  many: readonly VerdictFields[],
+  at: string = new Date().toISOString(),
+): NotEnqueued | undefined {
   const sharing = readSharing()
   if (!sharing.on) return 'sharing off'
   // Where the server has said it does not collect this datastack; unknown is no refusal.
   if (freshlyCollected()?.has(target.datastack) === false) return 'not collected'
-  const record: VerdictRecord = {
-    ...fields,
-    id: crypto.randomUUID(),
-    at,
-    name: sharing.name.trim() || null,
-    email: sharing.email.trim() || null,
-  }
-  const queue = [...readQueue(), { target, record }]
+  if (many.length === 0) return undefined
+  const added = many.map((fields): { target: VerdictTarget; record: VerdictRecord } => ({
+    target,
+    record: {
+      ...fields,
+      id: crypto.randomUUID(),
+      at,
+      name: sharing.name.trim() || null,
+      email: sharing.email.trim() || null,
+    },
+  }))
+  const queue = [...readQueue(), ...added]
   let text = JSON.stringify(queue)
   let over = 0
   while (text.length > MAX_QUEUE_CHARS && over < queue.length - 1) {
@@ -243,7 +261,7 @@ export function enqueueVerdict(
   if (!writeStorage(QUEUE_KEY, text)) {
     // The only copy is the one that did not land: the click is lost, and the card says so.
     changed({
-      dropped: counts.dropped + 1,
+      dropped: counts.dropped + added.length,
       problem: 'This browser’s storage is full, so the verdict was not kept.',
     })
     return 'storage full'

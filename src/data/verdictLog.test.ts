@@ -17,6 +17,7 @@ import {
   COLLECTED_FOR_MS,
   collectedDatastacks,
   enqueueVerdict,
+  enqueueVerdicts,
   flushVerdicts,
   readSharing,
   resetVerdictLog,
@@ -188,6 +189,25 @@ describe('what is queued', () => {
     expect(second!['verdict']).toBe('cleared')
     expect(first!['id']).not.toBe(second!['id'])
     expect(Date.parse(String(first!['at']))).not.toBeNaN()
+  })
+
+  /** A merged chain's records go in one write (`enqueueVerdicts`), each its own id, one moment. */
+  it('queues several records of one moment in one write', async () => {
+    share()
+    const server = fakeServer()
+    const writes = vi.spyOn(window.localStorage, 'setItem')
+    enqueueVerdicts(
+      AEDES,
+      [INPUT, { ...INPUT, verdict: 'auto-rejected' }],
+      '2026-12-05T10:00:00Z',
+    )
+    expect(writes.mock.calls.filter(([key]) => key === 'coda.verdictQueue')).toHaveLength(1)
+    writes.mockRestore()
+    await flushVerdicts()
+    const [first, second] = server.records(0)
+    expect([first!['verdict'], second!['verdict']]).toEqual(['accept', 'auto-rejected'])
+    expect(first!['at']).toBe(second!['at'])
+    expect(first!['id']).not.toBe(second!['id'])
   })
 
   it('sends a blank name and email as none', async () => {

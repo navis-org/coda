@@ -48,7 +48,8 @@
  */
 
 import { errorMessage } from '../../core/errors'
-import { slots as slotsOf } from '../../data/concurrency'
+import { inFlight, slots as slotsOf } from '../../data/concurrency'
+import { memoPromise } from '../../data/memoPromise'
 import type { CaveRequestOptions } from '../../data/cave/client'
 import { datastackRecord } from '../../data/cave/datastack'
 import type { GrapheneSource } from '../../data/cave/graphene'
@@ -87,7 +88,39 @@ export type PlanRefusal =
    * that stopped part way): it goes in with that piece's merge, which is planned.
    */
   | 'joined'
+  /**
+   * This workflow merged it with pieces short of the neuron that the reader no longer accepts:
+   * merging it would take them in too, so it is not merged.
+   */
+  | 'takes-unaccepted'
   | AnchorRefusal
+
+/**
+ * Whether a refusal leaves the piece going into the neuron all the same: it is part of the neuron
+ * already, or joined to a piece that is planned and goes in with it. Every other refusal means it
+ * is not merged. A `Record`, so a refusal added later is decided here, beside its definition —
+ * what Review Orphans reads to tell a chain still whole from one with a piece missing
+ * (`orphanMergeRows`).
+ */
+export const IN_ANYWAY: Readonly<Record<PlanRefusal, boolean>> = {
+  'already-merged': true,
+  joined: true,
+  'takes-unaccepted': false,
+  'merged-elsewhere': false,
+  'split-off': false,
+  outdated: false,
+  'neuron-outdated': false,
+  'parent-refused': false,
+  'same-root': false,
+  'bad-id': false,
+  'no-contact': false,
+  'gap-too-wide': false,
+  'bad-gap': false,
+  'outside-volume': false,
+  'neuron-absent': false,
+  'candidate-absent': false,
+  'too-far': false,
+}
 
 export interface PlannedMerge {
   readonly candidateRoot: string
@@ -137,6 +170,8 @@ export interface RejectedMerge {
   readonly rows: readonly AcceptedRow[]
   readonly reason: PlanRefusal
   readonly message: string
+  /** For `joined`: the piece it goes into the neuron with, whose merge is planned. */
+  readonly onto?: string | undefined
 }
 
 export type MergePlan =
@@ -157,7 +192,7 @@ export type MergePlan =
        */
       readonly settled?: readonly MergeRecordEntry[] | undefined
       /**
-       * The chunkedgraph's id layout, from the anchor volume: what `prepareMerges` checks every
+       * The chunkedgraph's id layout, from the anchor volume: what `prepareBatch` checks every
        * end is a supervoxel with. Present whenever `merges` is not empty.
        */
       readonly layout?: GraphLayout | undefined
@@ -262,6 +297,130 @@ export async function planMerges(
   }
 }
 
+/**
+ * How many neurons are checked at once by one Submit that merges into several (Review Orphans').
+ * An orphan's parent has a piece or three to anchor, so one neuron alone keeps few of the six
+ * anchor reads busy; the anchors of every neuron share one `ANCHORS_IN_FLIGHT`
+ * (`sharedServices`), so this bounds the small round trips before them (permission, currency, a
+ * lost reply settled), not the bytes.
+ */
+const NEURONS_IN_FLIGHT = 6
+
+/**
+ * The pre-flight for several neurons: each one's plan, and why each of the rest has none — or,
+ * where no neuron could be checked, why.
+ */
+type NeuronsPlan =
+  | { readonly ok: false; readonly message: string }
+  | {
+      readonly ok: true
+      readonly plans: readonly ReadyPlan[]
+      /** The neurons whose check could not be made, with why: their merges are not planned. */
+      readonly failed: ReadonlyMap<string, string>
+    }
+
+/** What `planNeurons` asks: one request for every neuron in `reviewedRoots`. */
+export interface NeuronsRequest extends Omit<PlanRequest, 'reviewedRoot'> {
+  readonly reviewedRoots: readonly string[]
+}
+
+/**
+ * The pre-flight for every neuron of `reviewedRoots`, `NEURONS_IN_FLIGHT` at a time, in that
+ * order. **One check for all of them**: the chunkedgraph, the permission and the anchor volume are
+ * asked once, and the anchors share one budget (`sharedServices`).
+ *
+ * **A neuron whose check cannot be made holds back its own merges only** (`failed`): an anchor read
+ * that failed, a root that is no segment id. Where none could be checked — no permission, no
+ * chunkedgraph, every one failing alike — there is no plan, and the first reason is the answer.
+ *
+ * `onProgress` counts every neuron's pieces as one: a neuron not yet at its anchors counts its
+ * accepted pieces, so the total does not grow as neurons start, only settles as each finds how
+ * many reach the anchors. Throws only for a cancel.
+ */
+export async function planNeurons(
+  request: NeuronsRequest,
+  options: CaveRequestOptions,
+  services: PlanServices = LIVE,
+): Promise<NeuronsPlan> {
+  const { reviewedRoots, onProgress, ...rest } = request
+  const shared = sharedServices(services)
+  const counts = new Map<string, readonly [number, number]>(
+    reviewedRoots.map((root) => [
+      root,
+      [0, acceptedPieces(tipsOf(rest.queue, root), rest.verdicts).size],
+    ]),
+  )
+  const say = () => {
+    let done = 0
+    let total = 0
+    for (const [d, t] of counts.values()) {
+      done += d
+      total += t
+    }
+    onProgress?.(done, total)
+  }
+  const plans: (ReadyPlan | undefined)[] = []
+  const failed = new Map<string, string>()
+  const work = async (at: number) => {
+    const reviewedRoot = reviewedRoots[at]!
+    let reached = 0
+    const made = await planMerges(
+      {
+        ...rest,
+        reviewedRoot,
+        onProgress: (done, total) => {
+          reached = total
+          counts.set(reviewedRoot, [done, total])
+          say()
+        },
+      },
+      options,
+      shared,
+    )
+    // Done, or failed: either way none of it is still to come.
+    counts.set(reviewedRoot, [reached, reached])
+    say()
+    if (made.ok) plans[at] = made
+    else failed.set(reviewedRoot, made.message)
+  }
+  await inFlight([...reviewedRoots.keys()], NEURONS_IN_FLIGHT, work)
+  if (failed.size === reviewedRoots.length && reviewedRoots.length > 0) {
+    return { ok: false, message: failed.get(reviewedRoots[0]!)! }
+  }
+  return { ok: true, plans: plans.filter((made) => made !== undefined), failed }
+}
+
+/**
+ * `services` with what is the same for every neuron of one datastack asked once — the
+ * chunkedgraph, the permission and the anchor volume, whose chunks and root lookups the neurons
+ * then share too — and **every neuron's anchors out of one `ANCHORS_IN_FLIGHT`**, the number
+ * measured for one volume (each plan's own slots still bound it). For one Submit only: a later
+ * one asks again, at its own now.
+ */
+function sharedServices(services: PlanServices): PlanServices {
+  const graphs = new Map<string, Promise<GrapheneSource | undefined>>()
+  const permissions = new Map<string, Promise<EditPermission>>()
+  const volumes = new Map<string, Promise<AnchorVolume>>()
+  const anchors = slotsOf(ANCHORS_IN_FLIGHT)
+  const keep = { keep: 'resolved' } as const
+  return {
+    ...services,
+    chunkedgraph: (datastack, options) =>
+      memoPromise(graphs, datastack, () => services.chunkedgraph(datastack, options), keep),
+    permission: (graphene, options) =>
+      memoPromise(
+        permissions,
+        `${graphene.server}|${graphene.table}`,
+        () => services.permission(graphene, options),
+        keep,
+      ),
+    openVolume: (datastack, options) =>
+      memoPromise(volumes, datastack, () => services.openVolume(datastack, options), keep),
+    anchor: (volume, pair, options) =>
+      anchors.run(() => services.anchor(volume, pair, options), options.signal),
+  }
+}
+
 async function plan(
   request: PlanRequest,
   options: CaveRequestOptions,
@@ -316,8 +475,14 @@ async function plan(
     [reviewedRoot, ...inNeuron],
   )
   const rejected: RejectedMerge[] = []
-  const reject = (candidateRoot: string, reason: PlanRefusal, message: string) =>
-    rejected.push({ candidateRoot, rows: pieces.get(candidateRoot)!, reason, message })
+  const reject = (candidateRoot: string, reason: PlanRefusal, message: string, onto?: string) =>
+    rejected.push({
+      candidateRoot,
+      rows: pieces.get(candidateRoot)!,
+      reason,
+      message,
+      ...(onto === undefined ? {} : { onto }),
+    })
   // Every root this neuron has had, and every root another reviewed neuron has or has had.
   const ownRoots = new Set([...own.roots, currentRoot])
   // By `seed`: a piece this neuron or another is extended with is not a neuron under review.
@@ -367,12 +532,13 @@ async function plan(
         candidateRoot,
         'joined',
         `Merged onto ${onto} by this workflow already; it goes into the neuron with it.`,
+        onto,
       )
     } else if (dropped(candidateRoot).length > 0) {
       const names = dropped(candidateRoot)
       reject(
         candidateRoot,
-        'joined',
+        'takes-unaccepted',
         `This workflow merged it with ${names.join(', ')}, which ${names.length === 1 ? 'is' : 'are'} ` +
           'no longer accepted: merging it into the neuron would take them in too.',
       )
@@ -742,7 +908,7 @@ export function acceptedTree(
  *
  * A piece accepted on a piece is merged onto it, so: **unticking a piece unticks every piece
  * that waits for it, and ticking a piece ticks every piece it waits for** (`PlannedMerge.parent`
- * and `needs`). The batch refuses a selection that breaks this (`prepareMerges`); here it
+ * and `needs`). The batch refuses a selection that breaks this (`prepareBatch`); here it
  * cannot be made.
  */
 /**
@@ -760,21 +926,32 @@ export function tickedWith(
   candidateRoot: string,
   on: boolean,
 ): Set<string> {
+  if (on) return withWaitedFor(merges, [candidateRoot], ticked)
   const next = new Set(ticked)
-  if (on) {
-    // It, and everything it waits for, and everything those wait for.
-    const byRoot = new Map(merges.map((merge) => [merge.candidateRoot, merge]))
-    const todo = [candidateRoot]
-    for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
-      const merge = byRoot.get(at)
-      if (!merge || next.has(at)) continue
-      next.add(at)
-      todo.push(...waitsFor(merge))
-    }
-    return next
-  }
   next.delete(candidateRoot)
   return withoutOrphans(merges, next)
+}
+
+/**
+ * `roots`, everything they wait for, and everything those wait for (`waitsFor`), added to
+ * `start`: what ticking `roots` ticks. Read by the dialog's ticks and Review Orphans' chains
+ * (`tickedMerges`), so the two cannot close over different pieces.
+ */
+export function withWaitedFor(
+  merges: readonly PlannedMerge[],
+  roots: readonly string[],
+  start: ReadonlySet<string> = new Set(),
+): Set<string> {
+  const next = new Set(start)
+  const byRoot = new Map(merges.map((merge) => [merge.candidateRoot, merge]))
+  const todo = [...roots]
+  for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
+    const merge = byRoot.get(at)
+    if (!merge || next.has(at)) continue
+    next.add(at)
+    todo.push(...waitsFor(merge))
+  }
+  return next
 }
 
 /** `ticked` less every piece whose way to the neuron passes through an unticked one. */

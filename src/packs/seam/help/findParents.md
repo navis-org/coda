@@ -59,7 +59,7 @@ Searched ends and each piece's open ends are remembered for the session, and an 
 
 ## Time
 
-Three orphans are searched at once, and each piece's ends four at once. Every orphan is searched to its best chain first. That chain appears in `Chains` once nothing better is left to search for the orphan, which can be several pieces after it was first met. Once every orphan has started that turn, the node goes back for the other chains. An orphan with no chain to find uses up its pieces in the first turn. So you can start reviewing best chains while the alternatives are still being searched; [Review Orphans](#seam:reviewOrphans) marks such a row "other chains still to come".
+`Chains` lists every orphan as soon as the node starts, before any is searched (except on a run started by a reject in Review Orphans, where the last run's rows stay until new ones arrive). Three orphans are searched at once, and each piece's ends four at once. Every orphan is searched to its best chain first. That chain appears in `Chains` once nothing better is left to search for the orphan, which can be several pieces after it was first met. Once every orphan has started that turn, the node goes back for the other chains. An orphan with no chain to find uses up its pieces in the first turn. So you can start reviewing best chains while the alternatives are still being searched; [Review Orphans](#seam:reviewOrphans) marks such a row "other chains still to come".
 
 A piece of one or two chunks takes a few seconds; most of that is finding its ends. With the defaults, an orphan costs at most 20 pieces.
 
@@ -83,10 +83,11 @@ A piece of one or two chunks takes a few seconds; most of that is finding its en
 | `path`     | the orphan, every piece and the parent, joined by `/`: the chain's name, which `Links` joins on |
 | `parent_by` | "nucleus" or "size": which half of the parent rule the parent met |
 | `searched` | true once the orphan is done, empty while it waits or has only its best chain so far, false if it never will be |
+| `piece`    | while the orphan is being searched: which piece the search is on, 1 the orphan itself. `ends_done` and `ends_total` count that piece's ends. All three are empty before and after |
 
 `reason` is one of "already a parent", "rejected" (every chain found was one you rejected), "budget" (out of searches), "too long", "below floor", "all refused" (candidates were found but none could be taken, often because their size could not be read) and "no candidates". An orphan that was never searched has `searched` false and says why: "not a root at any moment" (the chunkedgraph never made that ID), or "could not be searched" with the error, for example a mesh that would not load.
 
-A merge in `Links` is between `from` and `to`, step `step` of the chain named by `path`. The contact is on the end of `from` named by `end_uid`, at `contact_x`, `contact_y` and `contact_z`, with `cand_sv` the supervoxel of `to` nearest it.
+A merge in `Links` is between `from` and `to`, step `step` of the chain named by `path`. The contact is on the end of `from` named by `end_uid`, at `contact_x`, `contact_y` and `contact_z`, with `cand_sv` the supervoxel of `to` nearest it. `rank` is `to`'s place in that end's list, the end itself is at `tip_x`, `tip_y` and `tip_z`, `q`, `r` and `p_tip` are the end's scores, and `source` names the models that scored it: what Review Orphans sends to SEAM with **Help improve**.
 
 ```coda-params
 seam:findParents: parentChunks, maxChains, maxLinks, maxSearches, minScore, stopScore, nucleusTable, download

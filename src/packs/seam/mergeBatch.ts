@@ -50,6 +50,16 @@
  *
  * What the per-merge check does not close: the moment between it and the server taking its lock.
  * No client closes that; Spelunker's check is the same.
+ *
+ * ## Several neurons, one pool
+ *
+ * Review Orphans' Submit sends every parent's merges in one batch (user, 2026-12-05): one plan per
+ * parent, each run by the rules above, **out of one pool of `MERGES_IN_FLIGHT`**. A chain's merges
+ * share roots — each piece is in the merge before it and the one after — so a lone parent keeps
+ * few out; side by side, the parents fill the pool, and the load on the server is the one a single
+ * neuron's batch makes.
+ * Each neuron keeps its own group and its own root, and the first failure still stops the whole
+ * batch, whichever neuron it was about.
  */
 
 import { errorMessage } from '../../core/errors'
@@ -74,8 +84,8 @@ import { Groups } from './mergeRecord'
 export interface BatchResult {
   /** `done`: every merge was decided. `stopped`: the reader stopped it. `failed`: a failure did. */
   readonly state: 'done' | 'stopped' | 'failed'
-  /** The neuron's root at the end. */
-  readonly currentRoot: string
+  /** Each neuron's root at the end, by the root its plan reviewed. */
+  readonly currentRoots: ReadonlyMap<string, string>
   /** What stopped it, where something did. */
   readonly message?: string | undefined
 }
@@ -85,8 +95,9 @@ export interface BatchCallbacks {
   progress(candidateRoot: string, progress: MergeProgress): void
   /**
    * One decision, to keep, as soon as it is made — merges out at once land in any order — with
-   * the neuron's root after it (a merge onto pieces short of the neuron does not move it) and the
-   * pieces this decision took into the neuron: its own, and any joined to it before.
+   * its neuron's root after it (a merge onto pieces short of the neuron does not move it) and the
+   * pieces this decision took into the neuron: its own, and any joined to it before. Which neuron
+   * is the entry's `reviewedRoot`.
    */
   record(entry: MergeRecordEntry, neuronRoot: string, intoNeuron: readonly string[]): void
   /**
@@ -132,11 +143,21 @@ export interface Batch {
   run(on: BatchCallbacks): Promise<BatchResult>
 }
 
+/** One neuron's share of a batch: its plan, and the merges of it the reader ticked. */
+export interface BatchPart {
+  readonly plan: ReadyPlan
+  readonly merges: readonly PlannedMerge[]
+}
+
 /**
  * Confirm the reader's merges: the step the Merge button takes. **Synchronous, and the only
- * place a batch can be refused before it starts** — merges that are not this plan's, one listed
+ * place a batch can be refused before it starts** — merges that are not their plan's, one listed
  * twice, an end that is not a supervoxel, anything `confirmMerge` refuses — so a throw here means
  * nothing was sent, and nothing after it can be mistaken for that.
+ *
+ * Several parts are several neurons (the header's last section): on one datastack, each neuron
+ * once, and no piece of one the neuron of another — the root lock and the groups would mix two
+ * neurons' merges, which `parentTrees` already keeps apart, and this says so beside the writer.
  *
  * **Every end must be a supervoxel** (layer 1 of the plan's `layout`), checked here, beside the
  * writer, rather than trusted to the anchors two modules away. The per-merge check — "this
@@ -144,14 +165,68 @@ export interface Batch {
  * already at the root layer to itself, retired or not, and looks a higher layer's supervoxel up
  * at that id's creation time (pychunkedgraph 2.20.0), which merges an outdated root silently.
  */
-export function prepareMerges(
-  plan: ReadyPlan,
-  merges: readonly PlannedMerge[],
+export function prepareBatch(
+  parts: readonly BatchPart[],
   options: WriteOptions,
   services: BatchServices = liveServices(options),
 ): Batch {
-  const planned = new Set(plan.merges)
+  const datastack = parts[0]?.plan.datastack
+  /** Every root a neuron of the batch goes by — the one reviewed and the one now — to it. */
+  const neurons = new Map<string, string>()
+  for (const { plan } of parts) {
+    if (plan.datastack !== datastack) {
+      throw new Error(
+        `One batch merges on one datastack, not ${datastack} and ${plan.datastack}.`,
+      )
+    }
+    if (neurons.get(plan.reviewedRoot) === plan.reviewedRoot) {
+      throw new Error(`${plan.reviewedRoot} has two plans in one batch.`)
+    }
+    for (const root of [plan.reviewedRoot, plan.currentRoot]) {
+      const other = neurons.get(root)
+      if (other !== undefined && other !== plan.reviewedRoot) {
+        throw new Error(`${plan.reviewedRoot} and ${other} are both under ${root} now.`)
+      }
+      neurons.set(root, plan.reviewedRoot)
+    }
+  }
   const seen = new Set<string>()
+  /** Every piece's root when planned, to the neuron it goes into: one group is one neuron's. */
+  const pieceRoots = new Map<string, string>()
+  const steps: Step[] = []
+  for (const { plan, merges } of parts) {
+    steps.push(...partSteps(plan, merges, neurons, seen))
+    for (const merge of merges) {
+      const root = merge.pieceRoot ?? merge.candidateRoot
+      const other = pieceRoots.get(root)
+      if (other !== undefined && other !== plan.reviewedRoot) {
+        throw new Error(`${root} holds pieces of ${other} and of ${plan.reviewedRoot}.`)
+      }
+      pieceRoots.set(root, plan.reviewedRoot)
+    }
+  }
+  const about: RecordScope = { deployment: options.deployment, datastack: datastack ?? '' }
+  const currentRoots = new Map(parts.map(({ plan }) => [plan.reviewedRoot, plan.currentRoot]))
+  let ran = false
+  return {
+    run: (on) => {
+      if (ran) return Promise.reject(new Error('A batch runs once.'))
+      ran = true
+      return runMerges(about, currentRoots, steps, on, services)
+    },
+  }
+}
+
+/** One part's merges checked and frozen (`prepareBatch`); `seen` is every piece so far. */
+function partSteps(
+  plan: ReadyPlan,
+  merges: readonly PlannedMerge[],
+  neurons: ReadonlyMap<string, string>,
+  seen: Set<string>,
+): Step[] {
+  const planned = new Set(plan.merges)
+  // What a merge waits for is its own neuron's: a piece of another would join the two groups.
+  const ownSeen = new Set<string>()
   const { layout } = plan
   if (merges.length > 0 && !layout) {
     throw new Error(
@@ -173,21 +248,29 @@ export function prepareMerges(
     if (seen.has(merge.candidateRoot)) {
       throw new Error(`${merge.candidateRoot} is listed twice.`)
     }
+    // Its own root or the one it is under now: a neuron's root in one group would mix the two.
+    for (const root of [merge.candidateRoot, merge.pieceRoot ?? merge.candidateRoot]) {
+      if (neurons.has(root)) {
+        throw new Error(`${root} is a neuron of this batch, and cannot be merged into another.`)
+      }
+    }
     // What it waits for has to be merged first, so it has to be here, and earlier.
     for (const first of waitsFor(merge)) {
-      if (seen.has(first)) continue
+      if (ownSeen.has(first)) continue
       throw new Error(
         `The merge of ${merge.candidateRoot} is made onto ${first}, which is not merged before it.`,
       )
     }
     seen.add(merge.candidateRoot)
+    ownSeen.add(merge.candidateRoot)
   }
   /*
    * Everything the run reads, taken now: the confirmations are frozen copies, and the rest is
    * copied out of the plan, so a caller that changes its objects after Merge (a Re-check reusing
    * them) cannot make the check, the request and the record disagree.
    */
-  const steps: Step[] = merges.map((merge) => ({
+  return merges.map((merge) => ({
+    neuron: plan.reviewedRoot,
     candidateRoot: merge.candidateRoot,
     endUid: merge.used.endUid,
     parentRoot: merge.used.neuronId === plan.reviewedRoot ? undefined : merge.used.neuronId,
@@ -196,27 +279,12 @@ export function prepareMerges(
     pieceRoot: merge.pieceRoot ?? merge.candidateRoot,
     sending: confirmMerge(plan.graphene, merge.neuron, merge.candidate),
   }))
-  const about: About = {
-    deployment: options.deployment,
-    datastack: plan.datastack,
-    reviewedRoot: plan.reviewedRoot,
-  }
-  const { currentRoot } = plan
-  let ran = false
-  return {
-    run: (on) => {
-      if (ran) return Promise.reject(new Error('A batch runs once.'))
-      ran = true
-      return runMerges(about, currentRoot, steps, on, services)
-    },
-  }
 }
-
-/** What every entry of one batch says alike: where it was made, and about which neuron. */
-type About = RecordScope & { readonly reviewedRoot: string }
 
 /** One merge as the run reads it: nothing in it is the caller's. */
 interface Step {
+  /** The neuron it goes into, as its plan reviewed it: its entries' `reviewedRoot`. */
+  readonly neuron: string
   readonly candidateRoot: string
   readonly endUid: number
   /** The piece it was accepted on, for the record; absent where that is the neuron itself. */
@@ -239,8 +307,8 @@ interface Step {
 export const MERGES_IN_FLIGHT = 8
 
 async function runMerges(
-  about: About,
-  currentRoot: string,
+  about: RecordScope,
+  currentRoots: ReadonlyMap<string, string>,
   steps: readonly Step[],
   on: BatchCallbacks,
   services: BatchServices,
@@ -249,15 +317,15 @@ async function runMerges(
 
   /*
    * Which root each piece is under, by the record this run writes (`Groups`, replaying each entry
-   * as it is kept), and which roots a merge is out on. The neuron's group is keyed by the reviewed
-   * root: a piece is never the neuron.
+   * as it is kept), and which roots a merge is out on. A neuron's group is keyed by its reviewed
+   * root: a piece is never a neuron (`prepareBatch`).
    */
-  const neuronKey = about.reviewedRoot
   const groups = new Groups()
-  groups.seed(neuronKey, currentRoot)
+  for (const [neuron, root] of currentRoots) groups.seed(neuron, root)
   for (const step of steps) groups.seed(step.candidateRoot, step.pieceRoot)
   const busy = new Set<string>()
-  const neuronRoot = () => groups.find(neuronKey)
+  const neuronRoot = (step: Step) => groups.find(step.neuron)
+  const roots = () => new Map([...currentRoots.keys()].map((id) => [id, groups.find(id)]))
   /** The pieces merged onto pieces not in the neuron yet: `merged` once their group is. */
   const joinedShort = new Set<string>()
 
@@ -265,13 +333,13 @@ async function runMerges(
     groups.replay(entry)
     const id = step.candidateRoot
     const landed = entry.outcome === 'merged' || entry.outcome === 'already-merged'
-    const inNeuron = landed && groups.find(id) === neuronRoot()
+    const inNeuron = landed && groups.find(id) === neuronRoot(step)
     // A group that reached the neuron takes every piece joined in it there too.
     const along =
       inNeuron && joinedShort.size > 0
-        ? groups.members(neuronKey).filter((member) => joinedShort.delete(member))
+        ? groups.members(step.neuron).filter((member) => joinedShort.delete(member))
         : []
-    on.record(entry, neuronRoot(), inNeuron ? [id, ...along] : [])
+    on.record(entry, neuronRoot(step), inNeuron ? [id, ...along] : [])
     if (!landed || inNeuron) {
       on.progress(id, { state: entry.outcome, message: entry.message })
     } else {
@@ -293,7 +361,7 @@ async function runMerges(
    * **From the tips in**: the farthest from the neuron first, then in the plan's order. A merge
    * onto a piece not in the neuron yet joins the two short of it, so different branches go side
    * by side, and only the neuron's own merges, each moving its root, have to wait for each other.
-   * `prepareMerges` has every piece after the one it continues, so one pass gives the depths.
+   * `prepareBatch` has every piece after the one it continues, so one pass gives the depths.
    */
   const depth = new Map<string, number>()
   for (const step of steps) {
@@ -319,16 +387,16 @@ async function runMerges(
    * first, or the piece would be in without the piece the reader accepted it as continuing.
    */
   const startIfReady = (step: Step): boolean => {
-    const onto = groups.find(step.onto ?? neuronKey)
+    const onto = groups.find(step.onto ?? step.neuron)
     const piece = groups.find(step.candidateRoot)
     if (busy.has(onto) || busy.has(piece)) return false
-    if (groups.find(step.parent ?? neuronKey) !== onto) return false
+    if (groups.find(step.parent ?? step.neuron) !== onto) return false
     busy.add(onto).add(piece)
     const merge = {
       step,
       ontoRoot: onto,
       pieceRoot: piece,
-      intoNeuron: onto === neuronRoot(),
+      intoNeuron: onto === neuronRoot(step),
       // A send that did not plainly land stops any more being started, before its check after.
       halt: () => (halted = true),
     }
@@ -383,7 +451,7 @@ async function runMerges(
     const message =
       ended.state === 'stopped' ? ended.message : `${ended.message} Nothing more is sent.`
     for (const step of pending) on.progress(step.candidateRoot, { state: 'not-sent', message })
-    return { state: ended.state, currentRoot: neuronRoot(), message: ended.message }
+    return { state: ended.state, currentRoots: roots(), message: ended.message }
   }
   /*
    * What is left waits for a piece that never joined what its end is on: nothing to merge it onto,
@@ -392,7 +460,7 @@ async function runMerges(
    */
   for (const step of pending) {
     // At the roots its ends are under now: pieces further out may have joined this one.
-    const onto = groups.find(step.onto ?? neuronKey)
+    const onto = groups.find(step.onto ?? step.neuron)
     const base = baseOf(about, step, onto, groups.find(step.candidateRoot))
     keep(
       step,
@@ -402,14 +470,15 @@ async function runMerges(
       }),
     )
   }
-  return { state: 'done', currentRoot: neuronRoot() }
+  return { state: 'done', currentRoots: roots() }
 }
 
 /** The entry `base` a merge is recorded with, its ends checked against these two roots. */
-function baseOf(about: About, step: Step, ontoRoot: string, pieceRoot: string): Base {
+function baseOf(about: RecordScope, step: Step, ontoRoot: string, pieceRoot: string): Base {
   const { candidateRoot: id, endUid, parentRoot, sending } = step
   return {
     ...about,
+    reviewedRoot: step.neuron,
     candidateRoot: id,
     endUid,
     ...(parentRoot === undefined ? {} : { parentRoot }),
@@ -436,7 +505,7 @@ interface Started {
  * Undefined where the batch may go on, else why it stops.
  */
 async function mergeOne(
-  about: About,
+  about: RecordScope,
   { step, ontoRoot, pieceRoot, intoNeuron, halt }: Started,
   keep: (entry: MergeRecordEntry) => void,
   on: BatchCallbacks,

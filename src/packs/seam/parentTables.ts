@@ -45,6 +45,22 @@ export interface LinkContact {
   readonly l2Chunks: number | null
   /** Whether the nucleus table holds a nucleus in the candidate; null where it was not asked. */
   readonly nucleus: boolean | null
+  /*
+   * What a verdict on the link sends to SEAM's log (`orphanVerdicts.ts`), as Find Merge
+   * Candidates' `Tips` and `Candidates` carry it for a tip: null from a table written before.
+   */
+  /** Which ranker and assessor scored the end (`runSource`). */
+  readonly source: string | null
+  /** The candidate's place in the end's published list, 1 the first. */
+  readonly rank: number | null
+  /** Where the end is, in nanometres. */
+  readonly tipNm: readonly [number, number, number] | null
+  /** The end's own numbers (`AssessedTip`), where an assessor ran. */
+  readonly q: number | null
+  readonly r: number | null
+  readonly pTip: number | null
+  /** The candidate's organelle flag, where the search set one. */
+  readonly organelle: boolean | null
 }
 
 /** One row's contact, where all three axes are known. */
@@ -65,10 +81,13 @@ function contactAt(
 export function linkCandidates(
   published: PublishedEnd,
   tip: TipRow,
+  /** The run's `source` (`runSource`). */
+  source: string,
 ): LinkCandidate<LinkContact>[] {
   const { end, order, scores } = published
   const out: LinkCandidate<LinkContact>[] = []
-  for (const row of order) {
+  const said = scores?.tip
+  for (const [at, row] of order.entries()) {
     const candidate = String(end.candRoot[row]!)
     const organelle = searchCell(end.columns, 'organelle', row)
     const l2Chunks = cell(end.columns['n_l2'], row)
@@ -87,6 +106,13 @@ export function linkCandidates(
         tipSv: idOrNull(end.tipSupervoxel),
         l2Chunks,
         nucleus: null,
+        source,
+        rank: at + 1,
+        tipNm: tip.nm,
+        q: said?.q ?? null,
+        r: said?.r ?? null,
+        pTip: said?.p_tip ?? null,
+        organelle: typeof organelle === 'boolean' ? organelle : null,
       },
     })
   }
@@ -97,7 +123,8 @@ export function linkCandidates(
  * `Chains`' columns. `path` is the chain's name (`pathKey`); `parent_by` says which half of the
  * parent rule it met (`nucleus` or `size`). `searched` is the run's own, three states as on Find
  * Merge Candidates' `Tips`: true once the orphan's walk is done, empty while it waits or has
- * only its best chain so far, false where it never will be.
+ * only its best chain so far, false where it never will be. `piece`, `ends_done` and `ends_total`
+ * are the run's own too: set only in what is published while a walk is on the orphan (`Searching`).
  */
 export const CHAIN_FIELDS: readonly Field[] = [
   field(ID_COLUMN_NAME, ID_COLUMN_NAME, 'str'),
@@ -112,6 +139,10 @@ export const CHAIN_FIELDS: readonly Field[] = [
   field('reason', 'reason', 'str'),
   field('searches', 'searches', 'i64'),
   field('searched', 'searched', 'bool'),
+  // While the orphan is being searched (`Searching`); empty before and after.
+  field('piece', 'piece', 'i64'),
+  field('ends_done', 'ends_done', 'i64'),
+  field('ends_total', 'ends_total', 'i64'),
 ]
 
 /** `Links`' columns: one row per contact of each link, `listing` 1 the best. Joined on `path`. */
@@ -132,28 +163,62 @@ export const LINK_FIELDS: readonly Field[] = [
   field('tip_sv', 'tip_sv', 'str'),
   field('cand_l2', 'cand_l2', 'i64'),
   field('nucleus', 'nucleus', 'bool'),
+  // For the verdict log (`LinkContact.source` and after).
+  field('source', 'source', 'str'),
+  field('rank', 'rank', 'i64'),
+  field('tip_x', 'tip_x', 'f64', 'nm'),
+  field('tip_y', 'tip_y', 'f64', 'nm'),
+  field('tip_z', 'tip_z', 'f64', 'nm'),
+  field('q', 'q', 'f64'),
+  field('r', 'r', 'f64'),
+  field('p_tip', 'p_tip', 'f64'),
+  field('organelle', 'organelle', 'bool'),
 ]
+
+/**
+ * How far the search of an orphan has got, while a walk is on it: which piece it is searching
+ * (1 the orphan itself), and how many of that piece's ends are done. An orphan without one is
+ * queued, or finished.
+ */
+export interface Searching {
+  readonly piece: number
+  readonly endsDone: number
+  /** Undefined until the piece's ends are found. */
+  readonly endsTotal: number | undefined
+}
 
 /**
  * Where one orphan stands: done (`result`), waiting, or never to be searched (`never`, why).
  * `more` is a walk paused at its best chain, its alternatives still to search: the chains listed
- * are final, and `searched` stays empty until the rest are in.
+ * are final, and `searched` stays empty until the rest are in. `searching` says a walk is on the
+ * orphan now.
  */
 export type OrphanState =
   | {
       readonly orphan: string
       readonly result: OrphanChains<LinkContact>
       readonly more?: true
+      readonly searching?: Searching
     }
-  | { readonly orphan: string; readonly waiting: true }
+  | { readonly orphan: string; readonly waiting: true; readonly searching?: Searching }
   | { readonly orphan: string; readonly never: string }
+
+/** `Chains`' three progress cells for an orphan a walk is on; none for any other. */
+const progressCells = (searching: Searching | undefined): Record<string, CellValue> =>
+  searching
+    ? {
+        piece: searching.piece,
+        ends_done: searching.endsDone,
+        ends_total: searching.endsTotal ?? null,
+      }
+    : {}
 
 /** One row per finished chain, best first within its orphan; one row for an orphan with none. */
 export function chainsTable(states: readonly OrphanState[]): TableValue {
   const rows: Record<string, CellValue>[] = []
   for (const state of states) {
     const orphan = { [ID_COLUMN_NAME]: state.orphan }
-    if ('waiting' in state) rows.push(orphan)
+    if ('waiting' in state) rows.push({ ...orphan, ...progressCells(state.searching) })
     else if ('never' in state) rows.push({ ...orphan, reason: state.never, searched: false })
     else if (state.result.chains.length === 0) {
       const { reason, searches } = state.result
@@ -178,6 +243,7 @@ export function chainsTable(states: readonly OrphanState[]): TableValue {
           weakest: chain.weakest,
           searches: state.result.searches,
           searched: state.more ? null : true,
+          ...progressCells(state.searching),
         })
       })
     }
@@ -211,6 +277,15 @@ export function linksTable(states: readonly OrphanState[]): TableValue {
             tip_sv: contact.tipSv,
             cand_l2: contact.l2Chunks,
             nucleus: contact.nucleus,
+            source: contact.source,
+            rank: contact.rank,
+            tip_x: contact.tipNm?.[0] ?? null,
+            tip_y: contact.tipNm?.[1] ?? null,
+            tip_z: contact.tipNm?.[2] ?? null,
+            q: contact.q,
+            r: contact.r,
+            p_tip: contact.pTip,
+            organelle: contact.organelle,
           })
         })
       })
@@ -236,6 +311,8 @@ export function chainsFromTables(chains: TableValue, links: TableValue): Chain<L
     const step = numberAt(links, 'step', i)
     if (typeof path !== 'string' || step === undefined) continue
     const nucleus = links.data['nucleus']?.[i]
+    const source = links.data['source']?.[i]
+    const organelle = links.data['organelle']?.[i]
     const contact: LinkContact = {
       endUid: numberAt(links, 'end_uid', i) ?? 0,
       conf: numberAt(links, 'conf', i) ?? null,
@@ -245,6 +322,13 @@ export function chainsFromTables(chains: TableValue, links: TableValue): Chain<L
       tipSv: id(links.data['tip_sv']?.[i]),
       l2Chunks: numberAt(links, 'cand_l2', i) ?? null,
       nucleus: typeof nucleus === 'boolean' ? nucleus : null,
+      source: typeof source === 'string' ? source : null,
+      rank: numberAt(links, 'rank', i) ?? null,
+      tipNm: pointAt(links, ['tip_x', 'tip_y', 'tip_z'], i) ?? null,
+      q: numberAt(links, 'q', i) ?? null,
+      r: numberAt(links, 'r', i) ?? null,
+      pTip: numberAt(links, 'p_tip', i) ?? null,
+      organelle: typeof organelle === 'boolean' ? organelle : null,
     }
     const key = `${path}|${step}`
     const held = contacts.get(key)

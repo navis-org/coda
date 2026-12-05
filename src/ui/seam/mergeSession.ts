@@ -42,11 +42,19 @@ import { errorMessage } from '../../core/errors'
 import { otherWriteOut, registerWriteOut } from '../../data/cave/editWaits'
 import { channel } from '../../data/channel'
 import { flushVerdicts } from '../../data/verdictLog'
-import { prepareMerges } from '../../packs/seam/mergeBatch'
+import type { Chain } from '../../packs/seam/chains'
+import { prepareBatch } from '../../packs/seam/mergeBatch'
 import type { PlannedMerge, ReadyPlan } from '../../packs/seam/mergePlan'
-import { planMerges } from '../../packs/seam/mergePlan'
+import { planNeurons } from '../../packs/seam/mergePlan'
+import type { LinkContact } from '../../packs/seam/parentTables'
 import type { MergeProgress, MergeRecordEntry } from '../../packs/seam/mergeRecord'
-import { MERGE_RECORD_PARAM, appendRecorded, decodeRecord } from '../../packs/seam/mergeRecord'
+import {
+  MERGE_RECORD_PARAM,
+  appendEntry,
+  appendRecorded,
+  decodeRecord,
+  shortenRecord,
+} from '../../packs/seam/mergeRecord'
 import type { QueueTip, Verdicts } from '../../packs/seam/reviewQueue'
 import { queueVerdict, verdictInput } from '../../packs/seam/verdictRecord'
 import type { WriteHold } from '../../store/graphStore'
@@ -76,7 +84,16 @@ export interface SubmitRequest {
   readonly sourceId: string
   readonly datasetId: string
   readonly queue: readonly QueueTip[]
-  readonly reviewedRoot: string
+  /**
+   * The neurons merged into: Proofread Merges' one, or every parent Review Orphans' accepted
+   * chains reach — one plan each, one batch for all (`prepareBatch`).
+   */
+  readonly reviewedRoots: readonly string[]
+  /**
+   * Which overlay lists the plan: Proofread Merges' pieces, a tick each (`MergeConfirm`), or
+   * Review Orphans' chains, a tick each, merged whole (`OrphanConfirm`).
+   */
+  readonly overlay: 'pieces' | 'chains'
   /**
    * The queue and its verdicts, read from the card's params **live**, at every plan, so a verdict
    * changed since the press is the one merged — one reading, so the two cannot disagree. The
@@ -86,6 +103,8 @@ export interface SubmitRequest {
     readonly queue: readonly QueueTip[]
     readonly verdicts: Verdicts
     readonly unjudged?: ReadonlyMap<string, string> | undefined
+    /** Review Orphans' accepted chains, those Submit may merge: the `chains` overlay's rows. */
+    readonly chains?: readonly Chain<LinkContact>[] | undefined
   }
 }
 
@@ -94,13 +113,18 @@ export type SubmitSession =
   | {
       readonly request: SubmitRequest
       readonly phase: 'ready'
-      readonly plan: ReadyPlan
+      /** One per neuron of `reviewedRoots` that could be checked, in that order. */
+      readonly plans: readonly ReadyPlan[]
+      /** The neurons whose check could not be made, with why (`planNeurons`). */
+      readonly failed: ReadonlyMap<string, string>
+      /** The chains the overlay lists, where the card has them (`stateOf`). */
+      readonly chains: readonly Chain<LinkContact>[] | undefined
       readonly plannedAt: number
       /** Per candidate root, from the moment Merge is pressed: `undefined` is not yet started. */
       readonly progress: ReadonlyMap<string, MergeProgress> | undefined
       readonly running: boolean
-      /** The neuron's root as the batch has moved it on. */
-      readonly neuronRoot: string
+      /** Each neuron's root as the batch has moved it on, by the root its plan reviewed. */
+      readonly neuronRoots: ReadonlyMap<string, string>
     }
 
 type ReadySession = Extract<SubmitSession, { phase: 'ready' }>
@@ -248,14 +272,14 @@ async function plan(request: SubmitRequest): Promise<void> {
   const params = liveParams(request.nodeId)
   // Live, as the record is: a verdict changed since the press is the reader's latest word.
   // Auto-extend's accepts with them, as the card reads them (`reviewStateOf`).
-  const { queue, verdicts, unjudged } = request.stateOf(params)
+  const { queue, verdicts, unjudged, chains } = request.stateOf(params)
   let made
   try {
-    made = await planMerges(
+    made = await planNeurons(
       {
         datastack: request.datastack,
         queue,
-        reviewedRoot: request.reviewedRoot,
+        reviewedRoots: request.reviewedRoots,
         verdicts,
         unjudged,
         record: decodeRecord(params[MERGE_RECORD_PARAM.id]),
@@ -286,7 +310,7 @@ async function plan(request: SubmitRequest): Promise<void> {
    * next Submit would start from the old ones. Through a hold, which refuses unless the card is
    * on screen in the document it was pressed in.
    */
-  for (const entry of made.settled ?? []) {
+  for (const entry of made.plans.flatMap((plan) => plan.settled ?? [])) {
     const refused = appendHeld(request, (now) => appendRecorded(now, entry))
     if (refused) return endWith(`Submit was not opened: ${refused}`)
   }
@@ -294,11 +318,13 @@ async function plan(request: SubmitRequest): Promise<void> {
     // With the queue planned from: what the overlay frames, which the press's may not be.
     request: { ...request, queue },
     phase: 'ready',
-    plan: made,
+    plans: made.plans,
+    failed: made.failed,
+    chains,
     plannedAt: Date.now(),
     progress: undefined,
     running: false,
-    neuronRoot: made.currentRoot,
+    neuronRoots: new Map(made.plans.map((plan) => [plan.reviewedRoot, plan.currentRoot])),
   })
 }
 
@@ -428,14 +454,22 @@ export function confirmSubmit(merges: readonly PlannedMerge[]): void {
    */
   const other = otherWriteOut('merge')
   if (other) throw new Error(other)
-  const { request, plan: confirmed } = session
+  const { request, plans } = session
+  // Each plan's ticked merges, in the plan's own order; a merge no plan made is refused.
+  const ticked = new Set(merges)
+  const parts = plans
+    .map((plan) => ({ plan, merges: plan.merges.filter((merge) => ticked.has(merge)) }))
+    .filter((part) => part.merges.length > 0)
+  if (parts.reduce((sum, part) => sum + part.merges.length, 0) !== ticked.size) {
+    throw new Error('A merge is not one this Submit planned.')
+  }
   const hold = useGraphStore.getState().holdForWrite(request.docId, request.nodeId)
   // A Re-check still out must not land a fresh plan over the batch: its answer is dropped.
   planning?.abort()
   planning = undefined
   let batch
   try {
-    batch = prepareMerges(confirmed, merges, { deployment: request.deployment })
+    batch = prepareBatch(parts, { deployment: request.deployment })
   } catch (error) {
     hold.release()
     throw error
@@ -464,9 +498,11 @@ export function confirmSubmit(merges: readonly PlannedMerge[]): void {
    * 2026-11-18) — once it is in the neuron, so it is what the reader let through, and never as
    * `accept`. A piece merged onto pieces short of the neuron goes when its group does: the batch
    * stopping first, it may never. Queued only where the reader shares verdicts ("Help improve";
-   * `enqueueVerdict` asks).
+   * `enqueueVerdict` asks). Review Orphans' verdicts go on the press, never here.
    */
   let autoSent = false
+  /** Whether the batch appended anything: then the record is shortened once it ends. */
+  let recorded = false
   const sendAutoAccepted = autoSender(merges, {
     deployment: request.deployment,
     datastack: request.datastack,
@@ -476,9 +512,13 @@ export function confirmSubmit(merges: readonly PlannedMerge[]): void {
       progress: (candidateRoot, state) =>
         show({ progress: new Map(live.progress).set(candidateRoot, state) }),
       record: (entry, neuronRoot, intoNeuron) => {
-        hold.update(MERGE_RECORD_PARAM.id, (now) => appendRecorded(now, entry))
+        // Whole while the batch runs; shortened once it ends (`shortenRecord`).
+        hold.update(MERGE_RECORD_PARAM.id, (now) => appendEntry(now, entry))
+        recorded = true
         // The batch says where the neuron is: a merge onto pieces short of it moves those.
-        if (neuronRoot !== live.neuronRoot) show({ neuronRoot })
+        if (neuronRoot !== live.neuronRoots.get(entry.reviewedRoot)) {
+          show({ neuronRoots: new Map(live.neuronRoots).set(entry.reviewedRoot, neuronRoot) })
+        }
         for (const id of intoNeuron) autoSent = sendAutoAccepted(id) || autoSent
       },
       stopRequested: () => sending.stop,
@@ -489,7 +529,17 @@ export function confirmSubmit(merges: readonly PlannedMerge[]): void {
       (error: unknown) => `The batch stopped: ${errorMessage(error)}`,
     )
     .then((message) => {
-      hold.release()
+      try {
+        // One write, through the batch's own hold, before it lets go of the card.
+        if (recorded) {
+          const neurons = parts.map((part) => part.plan.reviewedRoot)
+          hold.update(MERGE_RECORD_PARAM.id, (now) => shortenRecord(String(now), neurons))
+        }
+      } catch {
+        // Left whole: the next append shortens it, and nothing reads it the poorer meanwhile.
+      } finally {
+        hold.release()
+      }
       // Every Auto-extend piece merged, in one post, where the reader shares verdicts.
       if (autoSent) void flushVerdicts()
       if (inFlight === sending) inFlight = undefined
@@ -576,8 +626,11 @@ export interface SubmitPressAt {
   readonly submitting: SubmitState
 }
 
-/** What a card's Submit sends, beside what the gate fills in: its queue, root and reading. */
-export type SubmitFields = Pick<SubmitRequest, 'queue' | 'reviewedRoot' | 'stateOf'>
+/** What a card's Submit sends, beside what the gate fills in: its queue, roots and reading. */
+export type SubmitFields = Pick<
+  SubmitRequest,
+  'queue' | 'reviewedRoots' | 'overlay' | 'stateOf'
+>
 
 /**
  * What pressing a review card's Submit would do: open a session, or nothing, for the reason
@@ -614,7 +667,8 @@ export function pressSubmit(
   return {
     request: {
       queue: card.queue,
-      reviewedRoot: card.reviewedRoot,
+      reviewedRoots: card.reviewedRoots,
+      overlay: card.overlay,
       stateOf: card.stateOf,
       // The gate's own, last: where it merges is what it checked.
       docId: at.docId,

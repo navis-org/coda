@@ -89,6 +89,39 @@ export const CHAIN_LIMITS: ChainLimits = {
   parentChunks: 200,
 }
 
+/**
+ * How often an orphan's **best** chain was right at its score, on the benchmark's 61 best chains
+ * (`docs/seam-deorphan-plan.md`): a staircase of four wide steps, each `from` its score upward.
+ *
+ * | score | right |
+ * |---|---|
+ * | under 0.1 | 0 of 7 |
+ * | 0.1 to 0.6 | 6 of 29 |
+ * | 0.6 to 0.8 | 8 of 12 |
+ * | 0.8 and up | 13 of 13 |
+ *
+ * 0.1-0.4 (4 of 23) and 0.4-0.6 (2 of 6) are one step: six chains are too few to say the second
+ * is any better. Five of the 61 orphans have no known answer and count as wrong here, so the
+ * steps lean low. **A label only** (user, 2026-12-05), as SEAM's `r` is on Proofread Merges:
+ * never sorted, filtered or stopped on — the score is. One brain region of one dataset.
+ */
+const BEST_CHAIN_RIGHT: readonly { readonly from: number; readonly right: number }[] = [
+  { from: 0.8, right: 13 / 13 },
+  { from: 0.6, right: 8 / 12 },
+  { from: 0.1, right: 6 / 29 },
+  { from: 0, right: 0 / 7 },
+]
+
+/**
+ * The estimate for a best chain of this score: the share of benchmark best chains at its step
+ * that were right. Undefined for a score that is not one. **Only for an orphan's best chain** —
+ * its other chains were right 3 times in 122, whatever they scored.
+ */
+export function bestChainEstimate(score: number): number | undefined {
+  if (!Number.isFinite(score)) return undefined
+  return BEST_CHAIN_RIGHT.find((step) => score >= step.from)?.right
+}
+
 /** What decides whether a piece is a parent (D1). */
 export interface ParentFacts {
   /** The piece's level-2 chunk count; `null` or absent where it is not known. */

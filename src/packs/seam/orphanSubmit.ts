@@ -1,8 +1,9 @@
 /**
  * Review Orphans' Submit, as Proofread Merges' Submit reads it (`docs/seam-deorphan-plan.md`,
- * phase 4): the accepted chains turned around, one parent at a time, into the queue and verdicts
- * `planMerges` takes. The plan, the anchors, the batch and the record then run **unchanged**, on
- * the one write chain there is (`mergeBatch.ts` ← `mergeSession.ts`).
+ * phase 4): the accepted chains turned around into the queue and verdicts `planMerges` takes, one
+ * plan per parent (`planNeurons`), one batch for every parent out of one pool (`prepareBatch`), on
+ * the one write chain there is (`mergeBatch.ts` ← `mergeSession.ts`). The overlay lists a row per
+ * chain (`orphanMergeRows`), merged whole or not at all.
  *
  * ## A chain turned around is a tree Submit already merges
  *
@@ -25,7 +26,9 @@ import type { MergeRecord, MergedSoFar, RecordScope } from './mergeRecord'
 import { mergedSoFar } from './mergeRecord'
 import type { Chain } from './chains'
 import { parentTrees } from './chains'
-import { countStrings } from '../../core/collections'
+import { countStrings, groupBy } from '../../core/collections'
+import type { PlannedMerge, PlanRefusal, ReadyPlan, RejectedMerge } from './mergePlan'
+import { IN_ANYWAY, withWaitedFor, withoutOrphans } from './mergePlan'
 import type { LinkContact } from './parentTables'
 import type { ChainVerdict, OrphanRow } from './orphanReview'
 import { pathKey, verdictKey } from './pieces'
@@ -37,7 +40,7 @@ export interface OrphanSubmit {
   /**
    * Every accepted chain's merges, turned around: tips on the root merged onto, seeded with
    * their parent. One queue for every parent, so a piece that is another parent is flagged
-   * (`joinsNeuron`); each Submit plans the parent it is pressed for (`tipsOf`).
+   * (`joinsNeuron`); each parent's plan takes its own tips from it (`tipsOf`).
    */
   readonly queue: readonly QueueTip[]
   readonly verdicts: ReadonlyMap<string, Verdict>
@@ -212,4 +215,301 @@ export function submitStanding(
     if (as.some((one) => one === 'merged' || one === 'joined')) locked.add(pathKey(chain))
   }
   return { standings, merged, locked }
+}
+
+/**
+ * One accepted chain as Submit's overlay lists it (user, 2026-12-05): a row per chain, ticked
+ * whole. `ready`: every piece not yet in the parent has a planned merge, and `merges` are they.
+ * `refused`: some piece cannot be merged, so **none of the chain is** (user, 2026-12-05) —
+ * `piece` and `reason` say which and why (no reason: the parent could not be checked, or the plan
+ * does not list the piece), and `merges` are the pieces that could have been, for the viewer only.
+ */
+export type OrphanMergeRow = {
+  /** The chain's path (`pathKey`). */
+  readonly key: string
+  readonly chain: Chain<LinkContact>
+  readonly merges: readonly PlannedMerge[]
+} & (
+  | {
+      readonly state: 'ready'
+      readonly plan: ReadyPlan
+      /**
+       * The rows it cannot go without: on a tree two chains share, `piecesOf` can place a piece
+       * of this chain onto a piece of another, which then has to go too. Ticked with it.
+       */
+      readonly needs: readonly string[]
+    }
+  | {
+      readonly state: 'refused'
+      /** Its parent's plan, where the parent could be checked. */
+      readonly plan: ReadyPlan | undefined
+      readonly piece: string
+      /** `joins-neuron`: a piece is, or is under, another neuron under review. */
+      readonly reason: PlanRefusal | 'joins-neuron' | undefined
+      readonly message: string
+    }
+)
+
+/**
+ * The overlay's rows: each chain read against its parent's plan. A chain with nothing left to
+ * send (every piece in its parent already) is not listed. A refused chain names the piece nearest
+ * its parent with a reason of its own — `parent-refused` is the effect, never the cause — else the
+ * nearest refused at all. **A chain that cannot go without a refused chain is refused too**, its
+ * piece the one it waits for; `failed` are the parents whose check could not be made, with why.
+ */
+export function orphanMergeRows(
+  chains: readonly Chain<LinkContact>[],
+  plans: readonly ReadyPlan[],
+  failed: ReadonlyMap<string, string> = new Map(),
+): OrphanMergeRow[] {
+  // Each plan's pieces by root, read once for every chain into it.
+  const planOf = new Map(
+    plans.map((plan) => [
+      plan.reviewedRoot,
+      {
+        plan,
+        planned: new Map(plan.merges.map((merge) => [merge.candidateRoot, merge])),
+        refusedAs: new Map(plan.rejected.map((one) => [one.candidateRoot, one])),
+      },
+    ]),
+  )
+  /** Every root a neuron of this Submit goes by, to it: a piece under one joins two neurons. */
+  const neuronOf = new Map(
+    plans.flatMap((plan) => [
+      [plan.reviewedRoot, plan.reviewedRoot],
+      [plan.currentRoot, plan.reviewedRoot],
+    ]),
+  )
+  const rows: OrphanMergeRow[] = []
+  /** Per ready row, by key: the pieces outside its chain it waits for. */
+  const outside = new Map<string, string[]>()
+  for (const chain of chains) {
+    const key = pathKey(chain)
+    const read = planOf.get(chain.parent)
+    if (!read) {
+      rows.push({
+        key,
+        chain,
+        merges: [],
+        state: 'refused',
+        plan: undefined,
+        piece: chain.parent,
+        reason: undefined,
+        message: failed.get(chain.parent) ?? 'Its parent was not checked.',
+      })
+      continue
+    }
+    const { plan, planned, refusedAs } = read
+    // From the parent outwards: the path runs orphan first, parent last.
+    const pieces = chain.path.slice(0, -1).reverse()
+    const merges = pieces.map((id) => planned.get(id)).filter((merge) => merge !== undefined)
+    const refused = pieces
+      .map((id) => ({ id, refusal: refusedAs.get(id) }))
+      .filter(({ id, refusal }) => (refusal ? !IN_ANYWAY[refusal.reason] : !planned.has(id)))
+    const cause =
+      refused.find(({ refusal }) => refusal && refusal.reason !== 'parent-refused') ??
+      refused[0] ??
+      carrierRefused(pieces, planned, refusedAs)
+    const joins = merges.find((merge) => {
+      const other = neuronOf.get(merge.pieceRoot ?? merge.candidateRoot)
+      return merge.joinsNeuron || (other !== undefined && other !== plan.reviewedRoot)
+    })
+    if (!cause && joins) {
+      rows.push({
+        key,
+        chain,
+        merges,
+        state: 'refused',
+        plan,
+        piece: joins.candidateRoot,
+        reason: 'joins-neuron',
+        message:
+          'This piece is, or is now part of, another neuron under review: merging it would join the two.',
+      })
+      continue
+    }
+    if (cause) {
+      rows.push({
+        key,
+        chain,
+        merges,
+        state: 'refused',
+        plan,
+        piece: cause.id,
+        reason: cause.refusal?.reason,
+        message: cause.refusal?.message ?? 'Not in the plan for its parent.',
+      })
+      continue
+    }
+    // A joined piece goes in with the piece it was joined onto: that one is waited for too.
+    const carriers = pieces.flatMap((id) => carrierOf(id, planned, refusedAs) ?? [])
+    const roots = [...merges.map((merge) => merge.candidateRoot), ...carriers]
+    const own = new Set(pieces)
+    const waited = [...withWaitedFor(plan.merges, roots)].filter((id) => !own.has(id))
+    if (merges.length > 0 || waited.length > 0) {
+      outside.set(key, waited)
+      rows.push({ key, chain, merges, state: 'ready', plan, needs: [] })
+    }
+  }
+  return withNeeds(rows, outside)
+}
+
+/** A refusal as `orphanMergeRows` reads one: a piece, and what the plan says of it. */
+type Refusal = { readonly id: string; readonly refusal: RejectedMerge | undefined }
+
+/**
+ * Where a `joined` piece goes in: the planned merge its joins lead to, followed through pieces
+ * joined in turn — undefined where they end at a piece in already, or at a refused one.
+ */
+function carrierOf(
+  id: string,
+  planned: ReadonlyMap<string, PlannedMerge>,
+  refusedAs: ReadonlyMap<string, RejectedMerge>,
+): string | undefined {
+  const seen = new Set<string>()
+  for (let at = refusedAs.get(id); at?.reason === 'joined' && at.onto !== undefined;) {
+    const next = at.onto
+    if (planned.has(next)) return next
+    if (seen.has(next)) return undefined
+    seen.add(next)
+    at = refusedAs.get(next)
+  }
+  return undefined
+}
+
+/**
+ * The first refused piece a `joined` piece of `pieces` waits on through its joins: then it does not
+ * go in, whatever its own reason says.
+ */
+function carrierRefused(
+  pieces: readonly string[],
+  planned: ReadonlyMap<string, PlannedMerge>,
+  refusedAs: ReadonlyMap<string, RejectedMerge>,
+): Refusal | undefined {
+  for (const id of pieces) {
+    const seen = new Set<string>()
+    for (let at = refusedAs.get(id); at?.reason === 'joined' && at.onto !== undefined;) {
+      const next = at.onto
+      if (planned.has(next) || seen.has(next)) break
+      seen.add(next)
+      at = refusedAs.get(next)
+      if (at && !IN_ANYWAY[at.reason]) return { id: next, refusal: at }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Each ready row's `needs`, from the pieces outside its chain it waits for: the first other ready
+ * row of its parent whose chain holds each. Where no ready row holds one, the row is refused for
+ * it — and so, in turn, are the rows waiting for that row.
+ */
+function withNeeds(
+  rows: readonly OrphanMergeRow[],
+  outside: ReadonlyMap<string, readonly string[]>,
+): OrphanMergeRow[] {
+  const out = [...rows]
+  const holderOf = (piece: string, parent: string, self: string) =>
+    out.find(
+      (row) =>
+        row.state === 'ready' &&
+        row.key !== self &&
+        row.chain.parent === parent &&
+        row.chain.path.includes(piece),
+    )
+  for (let changed = true; changed;) {
+    changed = false
+    out.forEach((row, at) => {
+      if (row.state !== 'ready') return
+      const missing = (outside.get(row.key) ?? []).find(
+        (piece) => !holderOf(piece, row.chain.parent, row.key),
+      )
+      if (missing === undefined) return
+      changed = true
+      out[at] = {
+        key: row.key,
+        chain: row.chain,
+        merges: row.merges,
+        state: 'refused',
+        plan: row.plan,
+        piece: missing,
+        reason: 'parent-refused',
+        message: `Merged onto ${missing}, of a chain that cannot be merged.`,
+      }
+    })
+  }
+  return out.map((row) => {
+    if (row.state !== 'ready') return row
+    const needs = new Set(
+      (outside.get(row.key) ?? []).map(
+        (piece) => holderOf(piece, row.chain.parent, row.key)!.key,
+      ),
+    )
+    return { ...row, needs: [...needs] }
+  })
+}
+
+/**
+ * The ticks after one row is ticked or unticked, kept to what can be sent: **ticking a row ticks
+ * every row it needs, and unticking one unticks every row that needs it** — `tickedWith`'s rule,
+ * a chain at a time.
+ */
+export function tickRow(
+  rows: readonly OrphanMergeRow[],
+  ticked: ReadonlySet<string>,
+  key: string,
+  on: boolean,
+): Set<string> {
+  const next = new Set(ticked)
+  if (!on) {
+    next.delete(key)
+    return keptTicks(rows, next)
+  }
+  const byKey = new Map(rows.map((row) => [row.key, row]))
+  const todo = [key]
+  for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
+    const row = byKey.get(at)
+    if (row?.state !== 'ready' || next.has(at)) continue
+    next.add(at)
+    todo.push(...row.needs)
+  }
+  return next
+}
+
+/** `ticked` kept to ready rows whose every needed row is ticked too. */
+export function keptTicks(
+  rows: readonly OrphanMergeRow[],
+  ticked: ReadonlySet<string>,
+): Set<string> {
+  const ready = new Map(
+    rows.flatMap((row) =>
+      row.state === 'ready' && ticked.has(row.key) ? [[row.key, row]] : [],
+    ),
+  )
+  for (let changed = true; changed;) {
+    changed = false
+    for (const [key, row] of ready) {
+      if (row.needs.every((one) => ready.has(one))) continue
+      ready.delete(key)
+      changed = true
+    }
+  }
+  return new Set(ready.keys())
+}
+
+/**
+ * The merges the ticked rows send, each plan's in its own order — what `confirmSubmit` takes: a
+ * ready row's merges, with every merge they wait for (`withWaitedFor`), which `keptTicks` keeps
+ * to ticked rows.
+ */
+export function tickedMerges(
+  rows: readonly OrphanMergeRow[],
+  ticked: ReadonlySet<string>,
+): PlannedMerge[] {
+  const chosen = rows.filter((row) => row.state === 'ready' && ticked.has(row.key))
+  return [...groupBy(chosen, (row) => row.plan!)].flatMap(([plan, group]) => {
+    const roots = group.flatMap((row) => row.merges.map((merge) => merge.candidateRoot))
+    const sent = withoutOrphans(plan.merges, withWaitedFor(plan.merges, roots))
+    return plan.merges.filter((merge) => sent.has(merge.candidateRoot))
+  })
 }

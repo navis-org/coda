@@ -15,7 +15,11 @@ import type { LayersValue, Value } from '../../core/values'
 import { isTableValue, layersFrom } from '../../core/values'
 import { CHAIN_FIELDS, LINK_FIELDS } from './parentTables'
 import {
+  ORPHAN_SORTS,
+  ORPHAN_VERDICT_FILTERS,
   REJECTED_PORT,
+  arrangeRows,
+  rowFiltersOf,
   chainVerdictsSchema,
   chainVerdictsTable,
   currentTable,
@@ -30,7 +34,9 @@ import { controlSchema } from '../../data/neuroglancer/control'
 import { chainContactLayer } from './scene'
 import { schemaOf } from './suggestionTables'
 import { MERGE_RECORD_PARAM, decodeRecord, mergesSchema, mergesTable } from './mergeRecord'
-import { agree, formatNumber, plural } from '../../style/format'
+
+/** The param group of the filter and sort fields (`paramGroups`). */
+const FILTER_GROUP = 'filter'
 
 /** The contact layer's name where `Layer name` is left empty. */
 const LAYER_NAME = 'orphan merges'
@@ -48,11 +54,17 @@ export const reviewOrphansNode = packNode({
     'accept or reject the whole chain. Wire `Rejected` back into Find Parent Neurons’ `Review` ' +
     'so a rejected chain makes way for the next best.',
   cost: 'cheap',
+  paramGroups: [{ id: FILTER_GROUP, label: 'Filter', affectsData: true }],
 
   inputs: [
     // Not required: unwired, the card still publishes `Merges` (a record of real edits).
     { id: 'chains', label: 'Chains', type: T.table(schemaOf(CHAIN_FIELDS)), required: false },
     { id: 'links', label: 'Links', type: T.table(schemaOf(LINK_FIELDS)), required: false },
+    /*
+     * Find Parent Neurons' every searched end, read for "Help improve" alone: the candidates
+     * ranked above a merged link at its end, sent as `auto-rejected` (`orphanVerdicts.ts`).
+     */
+    { id: 'candidates', label: 'Candidates', type: T.table(), required: false },
     // The datastack Submit merges into, and the overlay's viewer: read by the card.
     { id: 'dataset', label: 'Dataset', type: T.dataset(), required: false },
     { id: 'layers', label: 'Layers', type: T.layers(), required: false },
@@ -118,6 +130,43 @@ export const reviewOrphansNode = packNode({
       help: 'Every verdict, as `path=a` (accept), `r` (reject) or `u` (unsure). Set by the buttons and the keys.',
     },
     /*
+     * Which orphans are listed, and in what order (`arrangeRows`), as Proofread Merges has them
+     * (user, 2026-12-05). **Data, not presentational**, unlike that card's: where the cursor names
+     * no listed orphan it falls back to the first *listed* one, so these shape `Current`. They
+     * re-key this node alone — the search reads `Rejected` from `sent`.
+     *
+     * In the `filter` group, which says so (`affectsData`): that is what puts them behind a
+     * dashboard cell's ⚙ and on the expanded card's panel, where Proofread Merges' are (user,
+     * 2026-12-05) — a panel otherwise lists presentational params only.
+     */
+    {
+      id: 'minScore',
+      kind: 'string',
+      group: FILTER_GROUP,
+      label: 'Min score',
+      default: '',
+      placeholder: '(any)',
+      help: 'List only orphans whose best chain scores at least this. An orphan with no chain yet, or none at all, is not listed while this is set.',
+    },
+    {
+      id: 'verdictFilter',
+      kind: 'enum',
+      group: FILTER_GROUP,
+      label: 'Verdict',
+      default: ORPHAN_VERDICT_FILTERS[0].value,
+      options: [...ORPHAN_VERDICT_FILTERS],
+      help: 'List only orphans with this verdict on one of their chains, for a second pass. “not judged” lists the orphans with a chain and no verdict yet.',
+    },
+    {
+      id: 'sortBy',
+      kind: 'enum',
+      group: FILTER_GROUP,
+      label: 'Sort by',
+      default: ORPHAN_SORTS[0].value,
+      options: [...ORPHAN_SORTS],
+      help: 'The order of the rows: as the orphans came in, or by the score of each orphan’s best chain, best first. By score, rows move as chains arrive while the search runs.',
+    },
+    /*
      * The rejects handed to Find Parent Neurons (`rejectedText`), which `Rejected` publishes and its
      * `Review` reads. **Apart from `verdicts`**, and written by the card only while the search is
      * not running: a reject moves the search's key, and mid-run that would stop it and start the
@@ -146,7 +195,7 @@ export const reviewOrphansNode = packNode({
       label: 'Layer name',
       default: LAYER_NAME,
       advanced: true,
-      help: 'The name of the annotation layer of contacts on `Layers`.',
+      help: 'The name of the annotation layer on `Layers`: the contacts of the chains of the orphan the card is on.',
     },
   ],
 
@@ -188,23 +237,24 @@ export const reviewOrphansNode = packNode({
       }
       return partial
     }
-    const rows = orphanRows(chains, links)
+    const rows = arrangeRows(
+      orphanRows(chains, links),
+      verdicts,
+      rowFiltersOf(ctx.params),
+      String(ctx.params.orphan),
+    )
     const row = rows[cursorRow(rows, String(ctx.params.orphan))]
+    // A filter can take the cursor's orphan off the list: the first listed row then stands in
+    // for it, at its own first merge rather than the link the cursor was on.
+    const onCursor = row?.orphan === String(ctx.params.orphan)
+    const shown = shownChain(row, String(ctx.params.chain))
     const name = String(ctx.params.layerName).trim() || LAYER_NAME
-    const map = chainContactLayer(rows, name)
-    if (map.dropped > 0) {
-      ctx.warn(
-        `${plural(map.dropped, 'merge')} past the first ${formatNumber(map.drawn)} ` +
-          `${agree(map.dropped, 'is', 'are')} left off ` +
-          '`Layers`: a layer that large slows the Neuroglancer card down. Every chain is still listed.',
-      )
-    }
     return {
       verdicts: chainVerdictsTable(verdicts),
-      current: currentTable(shownChain(row, String(ctx.params.chain)), Number(ctx.params.step)),
+      current: currentTable(shown, onCursor ? Number(ctx.params.step) : 1),
       layers: {
         kind: 'layers',
-        items: [...layersFrom(ctx.input('layers')), map.layer],
+        items: [...layersFrom(ctx.input('layers')), chainContactLayer(row, shown, name)],
       } satisfies LayersValue,
       [REJECTED_PORT]: rejectedTable(String(ctx.params.sent)),
       merges,

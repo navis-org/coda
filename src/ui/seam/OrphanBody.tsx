@@ -2,43 +2,69 @@
  * Review Orphans' card (`seam:reviewOrphans`, `docs/seam-deorphan-plan.md`, phase 3): one row
  * per orphan, its chain of merges, and Accept / Reject / Unsure on the whole chain.
  *
- * Lean beside Proofread Merges' card, whose list styles, verdict names and keys it borrows: a
- * de-orphaning is judged a chain at a time (D4), so there is no tip grain, no extend, no filter.
- * What a row holds:
+ * Lean beside Proofread Merges' card, whose list styles, verdict names, keys, filter fields and
+ * row menu it borrows: a de-orphaning is judged a chain at a time (D4), so there is no tip grain
+ * and no extend. What a row holds:
  *
  * - the chain's score and its weakest link, the parent and its size;
  * - `‹ ›` to page through the orphan's other chains, each to a different parent;
  * - a button per link, which puts the Neuroglancer card's camera on that merge;
  * - the three verdicts. Q, W, Y judge the row under the cursor and move on (G moves on alone),
- *   through the keys Proofread Merges uses (`useReviewKeys`).
+ *   through the keys Proofread Merges uses (`useReviewKeys`);
+ * - where the search is on the orphan now, which piece and how many of its ends are done; an
+ *   orphan the search has not reached reads `queued`.
  *
- * Every write is one `setParams`, so a press — a verdict and the move after it — is one undo
- * step. The rows are memoised (`OrphanRowView`): a hover in Neuroglancer redraws the row or two
- * whose piece it is, not the list.
+ * `Min score`, `Verdict` and `Sort by` decide which rows are listed and in what order
+ * (`arrangeRows`). Their fields are drawn on the canvas card only, as Proofread Merges' are:
+ * expanded, pinned or in a dashboard cell they are the panel's, behind the cell's ⚙ (the node's
+ * `filter` group). Submit and the counts read every orphan, listed or not. A right-click on a
+ * row copies its ids.
+ *
+ * A press — a verdict and the move after it — is one `setParams`, so one undo step; a filter
+ * field writes its own param. The rows are memoised by what they draw (`OrphanRowView`,
+ * `sameRowProps`): a hover in Neuroglancer, or the search saying its progress once a second, redraws
+ * the row or two it is about, not the list.
  */
 
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { NodeBodyProps } from '../nodes/nodeBodies'
 import { edgeInto, feedsFrom, referrerOf } from '../../core/graph'
-import { countStrings } from '../../core/collections'
+import { countStrings, groupBy } from '../../core/collections'
+import type { TableValue } from '../../core/values'
 import { isDatasetValue, isTableValue } from '../../core/values'
+import { errorMessage } from '../../core/errors'
+import { getNodeDef } from '../../core/registry'
+import { ContextMenu } from '../menu/ContextMenu'
+import { copyText } from '../export'
+import { cardParams } from '../params/paramGroups'
+import { CardFields, FilterFoldButton, useFilterFold } from './CardFilters'
 import { caveScopeOf } from '../../nodes/lib/caveParams'
 import { getToken, subscribeTokens } from '../../data/cave/credentials'
 import { MERGE_RECORD_PARAM, decodeRecord } from '../../packs/seam/mergeRecord'
-import type { OrphanSubmit, ParentStanding } from '../../packs/seam/orphanSubmit'
+import type { OrphanSubmit } from '../../packs/seam/orphanSubmit'
 import { orphanSubmit, submitStanding } from '../../packs/seam/orphanSubmit'
 import type { SubmitPressAt, SubmitRequest } from './mergeSession'
 import { pressSubmit, submitStateOf, useSubmitState, verdictsHeld } from './mergeSession'
 import { SubmitButton } from './SubmitControls'
+import { VerdictSharing } from './VerdictSharing'
+import { flushVerdicts, readSharing } from '../../data/verdictLog'
+import type { EndLists } from '../../packs/seam/orphanVerdicts'
+import { clearedRecords, verdictRecords } from '../../packs/seam/orphanVerdicts'
+import type { VerdictInput } from '../../packs/seam/verdictRecord'
+import { queueRecords } from '../../packs/seam/verdictRecord'
 import { useGraphStore } from '../../store/graphStore'
 import type { ReviewKey } from '../../data/neuroglancer/frameMessage'
 import type { Chain } from '../../packs/seam/chains'
-import { chainPath } from '../../packs/seam/chains'
+import { bestChainEstimate, chainPath } from '../../packs/seam/chains'
+import { candidateLists, estimateLabel } from '../../packs/seam/reviewQueue'
 import type { LinkContact } from '../../packs/seam/parentTables'
 import type { ChainVerdict, OrphanRow } from '../../packs/seam/orphanReview'
 import {
   CHAIN_VERDICTS,
   REJECTED_PORT,
+  arrangeRows,
+  rowFiltersOf,
+  orphanOf,
   decodeChainVerdicts,
   encodeChainVerdicts,
   nextToJudge,
@@ -51,13 +77,18 @@ import {
 } from '../../packs/seam/orphanReview'
 import { pathKey } from '../../packs/seam/pieces'
 import { formatNumber, plural } from '../../style/format'
+import { sequentialColor } from '../../style/colors'
 import { useLatest } from '../useLatest'
+import { useThemeMode } from '../useThemeMode'
 import { useHoveredSegment } from '../viewers/segmentHover'
 import { useReviewKeys } from './reviewKeys'
 import { VERDICT_LABEL, keyOf } from './VerdictButtons'
 import { shortcutKeys } from '../shortcuts'
 
 const ALL_JUDGED = 'Every orphan with a chain has a verdict.'
+const ALL_LISTED_JUDGED =
+  'Every listed orphan with a chain has a verdict. The filters hide others.'
+const NO_OTHER_LISTED = 'No other orphan is listed under this Verdict filter.'
 
 /** An id short enough for a row: its last six digits, the whole id in the title. */
 const shortId = (id: string) => (id.length > 9 ? `…${id.slice(-6)}` : id)
@@ -66,21 +97,77 @@ const shortId = (id: string) => (id.length > 9 ? `…${id.slice(-6)}` : id)
 interface RowActions {
   /** Put the cursor on the row's chain `path` (the best where absent), at link `step`. */
   go(index: number, path?: string, step?: number): void
-  /** Give the chain `path` a verdict; a button's press, so the cursor stays. */
+  /** Give the chain `path` a verdict; a button's press, so the cursor stays (`judge` below). */
   judge(path: string, verdict: ChainVerdict): void
   /** Take back every reject on the orphan's chains, listed or passed over. */
   unreject(orphan: string): void
+  menu(open: RowMenu): void
 }
 
-export function OrphanBody({ node, inputValues }: NodeBodyProps) {
+/** A row's menu: where on the screen, its orphan, and the ids of the chain it shows. */
+interface RowMenu {
+  readonly at: { readonly x: number; readonly y: number }
+  readonly orphan: string
+  readonly chain: readonly string[] | undefined
+}
+
+/** Where the card remembers whether its filter fields are folded (`useFilterFold`). */
+const FILTERS_KEY = 'coda.seam.orphans.filters'
+
+/** How far the search of a row's orphan has got, in words: the piece, and its ends where known. */
+function progressText(searching: NonNullable<OrphanRow['searching']>): string {
+  const ends =
+    searching.endsTotal === undefined
+      ? 'finding its ends'
+      : `${formatNumber(searching.endsDone)} of ${plural(searching.endsTotal, 'end')}`
+  return `piece ${formatNumber(searching.piece)} · ${ends}`
+}
+
+export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBodyProps) {
+  const def = getNodeDef(node.type)
+  const [folded, fold] = useFilterFold(FILTERS_KEY, node.id)
+  const [rowMenu, setRowMenu] = useState<RowMenu>()
+  const mode = useThemeMode()
+  /*
+   * Whether the node feeding `Chains` is running: a row's progress is drawn only then. The
+   * progress is part of a published partial. A cancelled or failed run drops its partial, but a
+   * retired one (a param of the search changed mid-run, the re-run not started) leaves it
+   * standing, and its rows would read "searching" with a moving bar until Run was pressed.
+   */
+  const searchRunning = useGraphStore((s) => {
+    // Up the wires from `Chains`: a Filter Table in between is never itself running, while
+    // the search above it is. A boolean, so the selector allocates nothing it returns.
+    // This card is not asked: its `Rejected` is wired back into the search, by reference, and
+    // through it the walk would reach everything above this card's other inputs too.
+    const seen = new Set<string>([node.id])
+    const ask = [edgeInto(s.graph, node.id, 'chains')?.source]
+    for (let id = ask.pop(); id !== undefined; id = ask.pop()) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      if (s.nodeInfo(id).state === 'running') return true
+      for (const edge of s.graph.edges) if (edge.target === id) ask.push(edge.source)
+    }
+    return false
+  })
   const chains = inputValues?.['chains']
   const links = inputValues?.['links']
-  const rows = useMemo(
+  const candidatesIn = inputValues?.['candidates']
+  const candidates = isTableValue(candidatesIn) ? candidatesIn : undefined
+  /** Every orphan of `Chains`: what Submit and the counts read, whatever is listed. */
+  const allRows = useMemo(
     () => (isTableValue(chains) && isTableValue(links) ? orphanRows(chains, links) : []),
     [chains, links],
   )
   const verdictsText = node.params['verdicts']
   const verdicts = useMemo(() => decodeChainVerdicts(verdictsText), [verdictsText])
+  const { minScore, verdictFilter, sortBy } = rowFiltersOf(node.params)
+  const cursorOrphan = String(node.params['orphan'])
+  /** The rows listed: those the filters pass, in the order asked for (`arrangeRows`). */
+  const rows = useMemo(
+    // The cursor's own row stays listed whatever the filters say (`arrangeRows`' `pinned`).
+    () => arrangeRows(allRows, verdicts, { minScore, verdictFilter, sortBy }, cursorOrphan),
+    [allRows, verdicts, minScore, verdictFilter, sortBy, cursorOrphan],
+  )
   const setParams = useGraphStore((s) => s.setParams)
   const setNotice = useGraphStore((s) => s.setNotice)
   // Primitives, so the selectors allocate nothing (invariant 7).
@@ -91,9 +178,10 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
   const hovered = useHoveredSegment()
 
   /*
-   * **Submit, one parent at a time** (user, 2026-11-30): the accepted chains turned around into the
-   * queue Proofread Merges' Submit plans (`orphanSubmit`), for the first parent with merges left.
-   * Its plan, batch, record and overlay are Proofread Merges' own (`mergeSession.ts`).
+   * **Submit, every parent at once** (user, 2026-12-05): the accepted chains turned around into the
+   * queue Proofread Merges' Submit plans (`orphanSubmit`), one plan per parent with merges left,
+   * one batch for all, and an overlay with a row per chain (`OrphanConfirm`). The session, batch
+   * and record are Proofread Merges' own (`mergeSession.ts`).
    */
   const dataset = inputValues?.['dataset']
   const sourceId = isDatasetValue(dataset) ? dataset.sourceId : undefined
@@ -112,53 +200,29 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
   const submitting = useSubmitState(docId, node.id)
   const recordText = node.params[MERGE_RECORD_PARAM.id]
   const record = useMemo(() => decodeRecord(recordText), [recordText])
-  const submit = useMemo(() => orphanSubmit(rows, verdicts), [rows, verdicts])
+  const submit = useMemo(() => orphanSubmit(allRows, verdicts), [allRows, verdicts])
   const {
     standings,
     merged: mergedPaths,
     locked,
   } = useMemo(() => submitStanding(submit, record, scope), [submit, record, scope])
-  /*
-   * The parents with merges left, the next first: those no session has been shown for, then the
-   * rest by how long ago. A parent its Submit left pieces in (unticked, or refused) goes to the back
-   * rather than holding the button, so it cannot stop the parents after it. Kept per card outside
-   * the component (`TRIED`), so every surface it is drawn on agrees.
-   */
-  const cardKey = `${docId}|${node.id}`
-  const [tried, setTried] = useState<readonly string[]>(() => TRIED.get(cardKey) ?? [])
+  /** The parents with merges left: one Submit merges into all of them (user, 2026-12-05). */
   const waiting = useMemo(
-    () =>
-      standings
-        .filter((one) => one.left > 0)
-        .map((one) => ({ one, at: tried.indexOf(one.parent) }))
-        .sort((a, b) => a.at - b.at)
-        .map(({ one }) => one),
-    [standings, tried],
+    () => new Set(standings.filter((one) => one.left > 0).map((one) => one.parent)),
+    [standings],
   )
-  const pressed = waiting[0]?.parent
-  const wasSubmitting = useRef(submitting)
-  const sessionFor = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    const from = wasSubmitting.current
-    wasSubmitting.current = submitting
-    // The press: the parent it planned. A check cancelled before the overlay moves nothing.
-    if (from === 'none' && submitting === 'planning') sessionFor.current = pressed
-    if (submitting !== 'none') return
-    const parent = sessionFor.current
-    sessionFor.current = undefined
-    if (parent === undefined || from === 'planning' || from === 'other') return
-    // Idempotent, so the same card drawn twice moves it once.
-    const now = [...(TRIED.get(cardKey) ?? []).filter((id) => id !== parent), parent]
-    TRIED.set(cardKey, now)
-    setTried(now)
-  }, [submitting, pressed, cardKey])
+  /** The chains that Submit would list: accepted, not held back, not merged, to such a parent. */
+  const toSubmit = useMemo(
+    () => submittable(submit, waiting).filter((one) => !mergedPaths.has(pathKey(one))),
+    [submit, waiting, mergedPaths],
+  )
   const press = orphanPress(
     { docId, nodeId: node.id, sourceId, datasetId, signedIn, submitting },
-    rows,
+    allRows,
     submit,
     standings.length,
     mergedPaths.size,
-    waiting[0],
+    waiting,
   )
   /** Whether a Submit holds the verdicts now (`verdictsHeld`), saying why on the status bar. */
   const heldBySubmit = (): boolean => {
@@ -170,7 +234,11 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
   const at = cursorRow(rows, String(node.params['orphan']))
   const row = rows[at]
   const chain = shownChain(row, String(node.params['chain']))
-  const step = stepOn(chain, Number(node.params['step']))
+  // A row standing in for a cursor the filters took off the list starts at its first merge.
+  const step = stepOn(
+    chain,
+    row?.orphan === node.params['orphan'] ? Number(node.params['step']) : 1,
+  )
 
   /** The cursor on row `index`'s chain `path` (its best where absent), at link `link`. */
   const cursorOf = (index: number, path?: string, link = 1) => {
@@ -178,13 +246,42 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
     const first = target.chains[0]
     return { orphan: target.orphan, chain: path ?? (first ? pathKey(first) : ''), step: link }
   }
-  /** The cursor on the next orphan to judge after `from`, or nothing and a notice at the end. */
+  /**
+   * A second pass over one verdict (`Verdict` = accepted, rejected or unsure): every listed row
+   * has a verdict already, so "the next one to judge" would never be found.
+   */
+  const secondPass = verdictFilter !== 'any' && verdictFilter !== 'none'
+  /** Whether the row at `index` passes the filters once the verdicts are `judged`. */
+  const staysListed = (index: number, judged: ReadonlyMap<string, ChainVerdict>) =>
+    arrangeRows([rows[index]!], judged, { minScore, verdictFilter, sortBy }).length > 0
+  /**
+   * The cursor on the next orphan after `from`, or nothing and a notice at the end: the next with
+   * no verdict — or, on a second pass, the next row that is still listed under `judged`.
+   */
   const advance = (from: number, judged: ReadonlyMap<string, ChainVerdict>) => {
+    if (secondPass) {
+      for (let k = 1; k < rows.length; k++) {
+        const to = (from + k) % rows.length
+        if (!staysListed(to, judged)) continue
+        // On the chain that carries the verdict the pass is over, not the orphan's best.
+        const carries = rows[to]!.chains.find(
+          (each) => judged.get(pathKey(each)) === verdictFilter,
+        )
+        return cursorOf(to, carries && pathKey(carries))
+      }
+      setNotice(NO_OTHER_LISTED)
+      return {}
+    }
     const to = nextToJudge(rows, judged, from)
     if (to !== undefined) return cursorOf(to)
-    setNotice(ALL_JUDGED)
+    setNotice(rows.length === allRows.length ? ALL_JUDGED : ALL_LISTED_JUDGED)
     return {}
   }
+  /**
+   * `moveOn` for a key; a button leaves the cursor where it is. A verdict that takes the row out
+   * of a `Verdict` pass does not move it either: the cursor's row stays listed until the cursor
+   * leaves it (`arrangeRows`' `pinned`).
+   */
   const judge = (index: number, path: string, verdict: ChainVerdict, moveOn: boolean) => {
     if (heldBySubmit()) return
     // A merged chain's verdict is what was merged — all of it, or part (`locked`).
@@ -203,6 +300,94 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
       verdicts: encodeChainVerdicts(next),
       ...(moveOn ? advance(index, next) : {}),
     })
+    sendPresses(verdicts, next)
+  }
+
+  /** Find Parent Neurons' `Candidates` by end (`candidateLists`), read once per table, at a press. */
+  const endLists = useRef<{ table: TableValue; lists: EndLists }>(undefined)
+  const listsNow = (): EndLists | undefined => {
+    if (!candidates) return undefined
+    if (endLists.current?.table !== candidates) {
+      endLists.current = { table: candidates, lists: candidateLists(candidates) }
+    }
+    return endLists.current.lists
+  }
+
+  /**
+   * **And to SEAM, where the reader opted in** (`verdictLog.ts`), on the press as on Proofread
+   * Merges (user, 2026-12-05): a press, never the param, so an undo or a loaded workflow sends
+   * nothing of its own.
+   *
+   * **By pair, not by chain.** The server keeps the latest record per `neuron` (the orphan) and
+   * `candidate`, and two chains of one orphan can name the same pair — one accepting a piece another
+   * ranks above, a one-link reject on a candidate an accept auto-rejects. So a press works out what
+   * each orphan it touches should say now, over all its chains (a reader's word over an inferred
+   * `auto-rejected`), and sends only the difference from what was sent (`SENT`): a changed word,
+   * or `cleared` where nothing stands any more. Every orphan with something sent is read again, so
+   * an accept a later press finds undone, or one whose auto-rejects another accept now takes in,
+   * is put right then.
+   */
+  const sendPresses = (
+    before: ReadonlyMap<string, ChainVerdict>,
+    after: ReadonlyMap<string, ChainVerdict>,
+  ) => {
+    if (!scope || !readSharing().on) return
+    const card = `${docId}|${node.id}`
+    const sent = SENT.get(card) ?? new Map<string, VerdictInput>()
+    const orphanOf = (path: string) => chainPath(path)?.[0]
+    const touched = new Set(
+      [...new Set([...before.keys(), ...after.keys()])]
+        .filter((path) => before.get(path) !== after.get(path))
+        .map(orphanOf)
+        .filter((id) => id !== undefined),
+    )
+    for (const record of sent.values()) touched.add(record.neuron)
+    if (touched.size === 0) return
+    // The chain of a path: as listed, or as last seen — a rejected one leaves the list.
+    const chainAt = (path: string) => {
+      const listed = allRows
+        .find((one) => one.orphan === orphanOf(path))
+        ?.chains.find((each) => pathKey(each) === path)
+      if (listed) SEEN.set(`${card}|${path}`, listed)
+      return listed ?? SEEN.get(`${card}|${path}`)
+    }
+    // What goes into a parent with the accepts as they now stand: never auto-rejected.
+    const goingIn = new Set(
+      [...after].flatMap(([path, verdict]) =>
+        verdict === 'accept' ? (chainPath(path) ?? []) : [],
+      ),
+    )
+    const lists = listsNow()
+    const wanted = new Map<string, VerdictInput>()
+    for (const [path, verdict] of after) {
+      if (!touched.has(orphanOf(path) ?? '')) continue
+      const chain = chainAt(path)
+      if (!chain) continue
+      for (const record of verdictRecords(chain, verdict, lists, goingIn, __APP_VERSION__)) {
+        const pair = pairOf(record)
+        const held = wanted.get(pair)
+        if (!held || (held.verdict === 'auto-rejected' && record.verdict !== 'auto-rejected')) {
+          wanted.set(pair, record)
+        }
+      }
+    }
+    const records: VerdictInput[] = []
+    for (const [pair, record] of sent) {
+      if (touched.has(record.neuron) && !wanted.has(pair)) {
+        records.push(...clearedRecords([record]))
+      }
+    }
+    for (const [pair, record] of wanted) {
+      if (sent.get(pair)?.verdict !== record.verdict) records.push(record)
+    }
+    // Kept only where queued: what the log never had is never taken back.
+    if (records.length === 0 || !queueRecords(scope, records)) return
+    for (const record of records) {
+      if (record.verdict === 'cleared') sent.delete(pairOf(record))
+      else sent.set(pairOf(record), record)
+    }
+    SENT.set(card, sent)
+    void flushVerdicts()
   }
 
   /*
@@ -217,17 +402,18 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
   const searching = useGraphStore(
     (s) => searchId !== undefined && s.nodeInfo(searchId).state === 'running',
   )
-  const setParam = useGraphStore((s) => s.setParam)
+  const setNodeParam = useGraphStore((s) => s.setParam)
   useEffect(() => {
     if (rejects === sent || searching) return
-    setParam(node.id, 'sent', rejects)
+    setNodeParam(node.id, 'sent', rejects)
     if (searchId !== undefined) void runNode(searchId)
-  }, [rejects, sent, searching, searchId, node.id, setParam, runNode])
+  }, [rejects, sent, searching, searchId, node.id, setNodeParam, runNode])
 
-  // The rows get one stable pair of callbacks, which reach this render's state through a ref.
+  // The rows get one stable set of callbacks, which reach this render's state through a ref.
   const actions = useLatest<RowActions>({
     go: (index, path, link) => setParams(node.id, cursorOf(index, path, link)),
     judge: (path, verdict) => judge(at, path, verdict, false),
+    menu: setRowMenu,
     unreject: (orphan) => {
       if (heldBySubmit()) return
       const next = new Map(verdicts)
@@ -235,6 +421,7 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
         if (verdict === 'reject' && path.startsWith(`${orphan}/`)) next.delete(path)
       }
       setParams(node.id, { verdicts: encodeChainVerdicts(next) })
+      sendPresses(verdicts, next)
     },
   })
   const stable = useMemo<RowActions>(
@@ -242,6 +429,7 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
       go: (...args) => actions.current.go(...args),
       judge: (...args) => actions.current.judge(...args),
       unreject: (...args) => actions.current.unreject(...args),
+      menu: (...args) => actions.current.menu(...args),
     }),
     [actions],
   )
@@ -256,6 +444,17 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
         return
       }
       const path = chain && pathKey(chain)
+      /*
+       * A row standing in for a cursor that names no listed orphan (none picked yet, or a filter
+       * took it away) is the *first listed*, and while the search runs that changes with every
+       * chain published under a sort or a filter. So a verdict key there only picks the row: the
+       * next press judges what the reader has then seen, not whatever arrived on top.
+       */
+      if (key !== 'skip' && searchRunning && row.orphan !== node.params['orphan']) {
+        setParams(node.id, cursorOf(at))
+        setNotice('Picked the first listed orphan. Press again to judge it.')
+        return
+      }
       // G moves on; so does a key on a chain that has its verdict already — a key never clears one.
       if (key === 'skip' || !path || verdicts.get(path) === key) {
         setParams(node.id, advance(at, verdicts))
@@ -267,9 +466,10 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
   )
 
   const counts = useMemo(() => {
-    // The listed chains' verdicts only: one on a path no longer listed applies to nothing.
+    // Of every orphan, whatever the filters list: these say where the work stands. The chains'
+    // verdicts only: one on a path `Chains` no longer holds applies to nothing.
     const said = countStrings(
-      rows.flatMap((one) => one.chains.map((each) => verdicts.get(pathKey(each)))),
+      allRows.flatMap((one) => one.chains.map((each) => verdicts.get(pathKey(each)))),
     )
     return {
       accepted: said.get('accept') ?? 0,
@@ -277,13 +477,25 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
       rejected: countStrings(verdicts.values()).get('reject') ?? 0,
       unsure: said.get('unsure') ?? 0,
       // A row with its best chain can be judged already: only one with no chain yet is waited for.
-      waiting: rows.filter((one) => one.searched === null && one.chains.length === 0).length,
-      more: rows.filter((one) => one.searched === null && one.chains.length > 0).length,
-      none: rows.filter((one) => one.searched !== null && one.chains.length === 0).length,
+      waiting: allRows.filter((one) => one.searched === null && one.chains.length === 0).length,
+      more: allRows.filter((one) => one.searched === null && one.chains.length > 0).length,
+      none: allRows.filter((one) => one.searched !== null && one.chains.length === 0).length,
     }
-  }, [verdicts, rows])
+  }, [verdicts, allRows])
+  /** Each orphan's rejected chains, by path: one pass, not every verdict asked of every row. */
+  const rejectedOf = useMemo(
+    () =>
+      groupBy(
+        [...verdicts].flatMap(([path, verdict]) => (verdict === 'reject' ? path : [])),
+        orphanOf,
+      ),
+    [verdicts],
+  )
+  const copy = (text: string) =>
+    void copyText(text).catch((error: unknown) => setNotice(errorMessage(error)))
+  const fields = cardParams(def, node.params)
 
-  if (rows.length === 0) {
+  if (allRows.length === 0) {
     return (
       <div className="review-body nodrag">
         <div className="list-body__foot list-body__foot--empty">
@@ -297,6 +509,15 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
 
   return (
     <div className="review-body nodrag">
+      {/* On the card only: on the other surfaces the same params are the panel's. */}
+      {compact && !folded && (
+        <CardFields fields={fields} node={node} ctx={ctx} setParam={setParam} />
+      )}
+      {rows.length === 0 && (
+        <div className="list-body__foot list-body__foot--empty">
+          {`No orphan passes the filters. ${plural(allRows.length, 'orphan')} in all.`}
+        </div>
+      )}
       <div className="review-list-frame">
         <ol className="review-list nowheel">
           {rows.map((one, index) => {
@@ -304,15 +525,9 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
             const shown = on ? chain : one.chains[0]
             const path = shown && pathKey(shown)
             const accepted = one.chains.find((each) => verdicts.get(pathKey(each)) === 'accept')
-            const listed = new Set(one.chains.map((each) => pathKey(each)))
-            const passedOver = [...verdicts]
-              .filter(
-                ([each, verdict]) =>
-                  verdict === 'reject' &&
-                  each.startsWith(`${one.orphan}/`) &&
-                  !listed.has(each),
-              )
-              .map(([each]) => each)
+            // Rejected, and no longer among the chains listed: the search passed it over.
+            const passedOver = (rejectedOf.get(one.orphan) ?? [])
+              .filter((each) => !one.chains.some((chain) => pathKey(chain) === each))
               .join('\n')
             return (
               <OrphanRowView
@@ -335,16 +550,53 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
                 }
                 sharedParent={shown ? (submit.perParent.get(shown.parent) ?? 0) : 0}
                 hovered={hovered !== undefined && shown?.path.includes(hovered) === true}
+                live={searchRunning}
+                mode={mode}
                 actions={stable}
               />
             )
           })}
         </ol>
       </div>
+      {rowMenu && (
+        // In a portal: on a canvas card the list sits inside React Flow's transformed viewport,
+        // where `position: fixed` would be relative to the card.
+        <ContextMenu at={rowMenu.at} onClose={() => setRowMenu(undefined)} portal>
+          <div className="context-menu__caption">{rowMenu.orphan}</div>
+          <button
+            type="button"
+            className="context-menu__item"
+            title="Put this orphan's id on the clipboard"
+            onClick={() => {
+              copy(rowMenu.orphan)
+              setRowMenu(undefined)
+            }}
+          >
+            Copy orphan ID
+          </button>
+          {rowMenu.chain && (
+            <button
+              type="button"
+              className="context-menu__item"
+              title="Put every id of the chain shown on the clipboard: the orphan, the pieces between and the parent, separated by commas"
+              onClick={() => {
+                copy(rowMenu.chain!.join(', '))
+                setRowMenu(undefined)
+              }}
+            >
+              Copy all {rowMenu.chain.length} IDs of the chain
+            </button>
+          )}
+        </ContextMenu>
+      )}
       <div className="list-body__foot">
+        <VerdictSharing datastack={scope?.datastack} />
+        {compact && <FilterFoldButton folded={folded} fold={fold} />}
         <span>
           {[
-            plural(rows.length, 'orphan'),
+            rows.length === allRows.length
+              ? plural(allRows.length, 'orphan')
+              : `${formatNumber(rows.length)} of ${plural(allRows.length, 'orphan')}`,
             `${formatNumber(counts.accepted)} accepted`,
             counts.rejected > 0 ? `${formatNumber(counts.rejected)} rejected` : undefined,
             counts.unsure > 0 ? `${formatNumber(counts.unsure)} unsure` : undefined,
@@ -363,13 +615,8 @@ export function OrphanBody({ node, inputValues }: NodeBodyProps) {
           nodeId={node.id}
           press={press}
           submitting={submitting}
-          help="Merge the accepted chains into this parent. Everything is checked and listed before anything is sent; the other parents follow, one Submit each."
-          idle={
-            waiting[0]
-              ? `Submit ${plural(waiting[0].left, 'piece')} into ${shortId(waiting[0].parent)}` +
-                (waiting.length > 1 ? ` (${plural(waiting.length - 1, 'parent')} after)` : '')
-              : 'Submit'
-          }
+          help="Merge the accepted chains into their parents. Everything is checked and listed, one row per chain, before anything is sent."
+          idle={toSubmit.length > 0 ? `Submit ${plural(toSubmit.length, 'chain')}` : 'Submit'}
         />
         {!drives && (
           <span className="review-body__ask">
@@ -407,15 +654,80 @@ interface OrphanRowProps {
   /** How much of the shown chain Submit has merged into its parent, where any. */
   readonly merged: 'all' | 'part' | undefined
   readonly hovered: boolean
+  /** Whether the search is running: only then is a row's progress live (`searchRunning`). */
+  readonly live: boolean
+  /** The theme, which the merge buttons' weakness ramp runs light-to-dark by. */
+  readonly mode: 'light' | 'dark'
   readonly actions: RowActions
 }
 
-/** One orphan's row. Memoised: its props are what it draws, and `actions` is stable. */
+/**
+ * Whether two readings of one orphan's row draw the same: the card's rows are rebuilt from the
+ * tables at every publish, a second apart while the search says its progress, and all but the
+ * two or three being searched are unchanged. **Every field `OrphanRowView` draws is compared
+ * here or in `sameChain`**: one left out is a row that silently stays as it was.
+ */
+function sameRow(a: OrphanRow, b: OrphanRow): boolean {
+  return (
+    a.orphan === b.orphan &&
+    a.searched === b.searched &&
+    a.reason === b.reason &&
+    a.searching?.piece === b.searching?.piece &&
+    a.searching?.endsDone === b.searching?.endsDone &&
+    a.searching?.endsTotal === b.searching?.endsTotal &&
+    a.chains.length === b.chains.length &&
+    a.chains.every((chain, at) => sameChain(chain, b.chains[at]))
+  )
+}
+
+/** Whether two readings of a chain are one chain as a row draws it: its path, score and parent. */
+function sameChain(
+  a: Chain<LinkContact> | undefined,
+  b: Chain<LinkContact> | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b
+  const into = (chain: Chain<LinkContact>) => chain.links.at(-1)?.refs[0]
+  return (
+    a.score === b.score &&
+    a.weakest === b.weakest &&
+    pathKey(a) === pathKey(b) &&
+    into(a)?.l2Chunks === into(b)?.l2Chunks &&
+    into(a)?.nucleus === into(b)?.nucleus &&
+    a.links.every(
+      (link, at) =>
+        link.conf === b.links[at]?.conf &&
+        // Whether the link has a place to go to: its button is disabled without one.
+        !link.refs[0]?.contactNm === !b.links[at]?.refs[0]?.contactNm,
+    )
+  )
+}
+
+/**
+ * Whether a row draws the same for two sets of props: the row and its chain by what they hold
+ * (`sameRow`), since both are rebuilt from the tables at every publish; the rest by identity.
+ */
+function sameRowProps(a: OrphanRowProps, b: OrphanRowProps): boolean {
+  for (const key of Object.keys(a) as (keyof OrphanRowProps)[]) {
+    if (key === 'row' || key === 'shown') continue
+    if (a[key] !== b[key]) return false
+  }
+  return sameRow(a.row, b.row) && sameChain(a.shown, b.shown)
+}
+
+/** One orphan's row. Memoised by what it draws (`sameRowProps`); `actions` is stable. */
 const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
   const { index, row, shown, on, step, said, actions } = props
   const path = shown && pathKey(shown)
   const which = shown ? row.chains.indexOf(shown) : -1
   const into = shown?.links.at(-1)?.refs[0]
+  // Fitted on best chains alone, so an orphan's other chains carry none — the first listed
+  // included, where a better one was rejected and the search has passed it over.
+  const estimate =
+    shown && which === 0 && !props.passedOver ? bestChainEstimate(shown.score) : undefined
+  // Where the search stands on this orphan: on it now, still to come, or over.
+  const searching = props.live ? row.searching : undefined
+  const waiting = !searching && row.searched === null
+  const search = searching && `searching ${progressText(searching)}`
   return (
     <li
       className="review-row"
@@ -423,6 +735,19 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
       data-current={on ? 'yes' : 'no'}
       data-verdict={said ?? 'none'}
       data-hovered={props.hovered ? 'yes' : undefined}
+      // The row with its merge buttons under it: it grows to hold them (`editor.css`).
+      data-links={on && shown ? 'yes' : undefined}
+      onContextMenu={(event) => {
+        // Stopped, or the card's own menu opens over this one: React Flow's `onNodeContextMenu`
+        // listens on the node wrapper the list sits inside.
+        event.preventDefault()
+        event.stopPropagation()
+        actions.menu({
+          at: { x: event.clientX, y: event.clientY },
+          orphan: row.orphan,
+          chain: shown?.path,
+        })
+      }}
     >
       <button
         type="button"
@@ -433,6 +758,14 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
       />
       <span className="review-row__score" title="The chain's score: its links' conf multiplied">
         <span>{shown ? shown.score.toFixed(3) : '—'}</span>
+        {estimate !== undefined && (
+          <span
+            className="review-row__estimate"
+            title="A rounded estimate of how often a best chain with this score was right, on 61 proofread Aedes orphans. A label only: the list sorts and filters on the score."
+          >
+            {estimateLabel(estimate)}
+          </span>
+        )}
       </span>
       <span
         className="review-row__id"
@@ -449,7 +782,12 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
           <button
             type="button"
             className="review-row__page"
-            onClick={() => actions.unreject(row.orphan)}
+            onClick={(event) => {
+              // Not a pick of the row as well: the click would bubble to the id's own handler,
+              // and put the cursor back on a row this may just have taken off the list.
+              event.stopPropagation()
+              actions.unreject(row.orphan)
+            }}
             title={`Rejected, and passed over by the search:\n${props.passedOver}\nClick to take the rejects back.`}
           >
             ↺ {props.passedOver.split('\n').length} rejected
@@ -477,6 +815,15 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
         )}
       </span>
       <span className="review-row__facts">
+        {searching && (
+          <progress
+            className="review-row__progress"
+            aria-label="Ends searched of this piece"
+            // No value while the piece's ends are being found: the bar then runs back and forth.
+            value={searching.endsTotal === undefined ? undefined : searching.endsDone}
+            max={searching.endsTotal}
+          />
+        )}
         {shown
           ? [
               `into ${shortId(shown.parent)}`,
@@ -487,14 +834,14 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
               `weakest ${shown.weakest.toFixed(2)}`,
               props.sharedParent > 1 ? `${props.sharedParent} accepted into it` : undefined,
               row.chains.length > 1 ? `chain ${which + 1} of ${row.chains.length}` : undefined,
-              // The best chain is final; the search for its alternatives is still to come.
-              row.searched === null ? 'other chains still to come' : undefined,
+              // The best chain is final; the search for its alternatives is under way or to come.
+              waiting ? 'other chains still to come' : search && `other chains: ${search}`,
             ]
               .filter(Boolean)
               .join(' · ')
-          : row.searched === null
-            ? 'still searching'
-            : (row.reason ?? 'no chain')}
+          : waiting
+            ? 'queued'
+            : (search ?? row.reason ?? 'no chain')}
       </span>
       {shown && path && (
         <div className="review-row__acts">
@@ -548,7 +895,14 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
               aria-pressed={step === k + 1}
               disabled={!link.refs[0]?.contactNm}
               onClick={() => actions.go(index, path, k + 1)}
-              title={`Merge ${k + 1}: ${link.from} → ${link.to}, conf ${link.conf.toFixed(3)}`}
+              /*
+               * Outlined by how weak the link is (user, 2026-12-05): the red ramp over
+               * `1 − conf`, so the chain's weak link stands out most and a sure one fades into
+               * the row. The validated ramp, not a colour picked by eye (`style/colors.ts`), run
+               * by the theme: it goes the other way on a light card.
+               */
+              style={{ borderColor: sequentialColor(1 - link.conf, props.mode, 'red') }}
+              title={`Merge ${k + 1}: ${link.from} → ${link.to}, conf ${link.conf.toFixed(3)}. The stronger the outline, the weaker the link.`}
             >
               {k + 1}
             </button>
@@ -557,16 +911,40 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
       )}
     </li>
   )
-})
+}, sameRowProps)
+
+/** A record's pair as the server keys it: the latest record per `neuron` and `candidate` stands. */
+const pairOf = (record: VerdictInput) => `${record.neuron}|${record.candidate}`
 
 /**
- * Per card (`docId|nodeId`), the parents a Submit session has been shown for this session, the
- * longest ago first: the order the button offers the parents with merges left in.
+ * Per card (`docId|nodeId`), the last word sent to SEAM's log for each pair (`pairOf`) this
+ * session: what a press sends the difference from. Not kept across a reload, after which a
+ * take-back of what was sent before sends nothing.
  */
-const TRIED = new Map<string, readonly string[]>()
+const SENT = new Map<string, Map<string, VerdictInput>>()
+
+/** Per card and chain (`docId|nodeId|path`), the chain as last listed: a rejected one leaves the list. */
+const SEEN = new Map<string, Chain<LinkContact>>()
+
+/** Test-only: forget what was sent, as a reload does. */
+export function resetSentRecords(): void {
+  SENT.clear()
+  SEEN.clear()
+}
 
 /**
- * What pressing Submit would do: open a session for the next parent with merges left, or
+ * The accepted chains Submit may merge: those not held back for joining two parents, to a parent
+ * in `parents` — those with merges left. What the overlay lists (`SubmitRequest.stateOf`); the
+ * button counts these less the ones its record shows merged.
+ */
+function submittable(submit: OrphanSubmit, parents: ReadonlySet<string>): Chain<LinkContact>[] {
+  return submit.accepted.filter(
+    (one) => parents.has(one.parent) && !submit.conflicting.has(pathKey(one)),
+  )
+}
+
+/**
+ * What pressing Submit would do: open a session for every parent with merges left, or
  * nothing, for the reason given — through the gate both review cards share (`pressSubmit`), with
  * this card's own word in the middle.
  */
@@ -576,9 +954,9 @@ function orphanPress(
   submit: OrphanSubmit,
   parents: number,
   merged: number,
-  next: ParentStanding | undefined,
+  waiting: ReadonlySet<string>,
 ): { blocked: string } | { request: SubmitRequest } {
-  if (!next) {
+  if (waiting.size === 0) {
     const joinsTwo = 'joins two parents. Reject one of each pair to submit'
     const why =
       parents > 0
@@ -596,12 +974,14 @@ function orphanPress(
   }
   return pressSubmit(at, {
     queue: submit.queue,
-    reviewedRoot: next.parent,
-    // The verdicts read live at every plan, the queue built from them with its accepts in one
-    // reading; the chains are those on the card when Submit was pressed.
+    reviewedRoots: [...waiting],
+    overlay: 'chains',
+    // The verdicts read live at every plan, the queue and the chains built from them in one
+    // reading; the rows are those on the card, and the parents those at the press.
     stateOf: (params) => {
       const now = orphanSubmit(rows, decodeChainVerdicts(params['verdicts']))
-      return { queue: now.queue, verdicts: now.verdicts }
+      const chains = submittable(now, waiting)
+      return { queue: now.queue, verdicts: now.verdicts, chains }
     },
   })
 }

@@ -16,10 +16,18 @@ import type { ConfirmedMerge, EditOutcome } from '../../data/cave/edits'
 import { parseGrapheneSource } from '../../data/cave/graphene'
 import type { GraphLayout } from '../../data/cave/graphLayout'
 import type { BatchServices } from './mergeBatch'
-import { MERGES_IN_FLIGHT, prepareMerges } from './mergeBatch'
+import { MERGES_IN_FLIGHT, prepareBatch } from './mergeBatch'
 import type { PlannedMerge, ReadyPlan } from './mergePlan'
 import type { MergeProgress, MergeRecordEntry } from './mergeRecord'
 import type { Candidate, QueueTip } from './reviewQueue'
+
+/** One neuron's batch: `prepareBatch` with one part. */
+const prepareMerges = (
+  plan: ReadyPlan,
+  merges: readonly PlannedMerge[],
+  options: typeof AS,
+  services?: BatchServices,
+) => prepareBatch([{ plan, merges }], options, services)
 
 const GRAPHENE = parseGrapheneSource(
   'graphene://https://cave.example.org/segmentation/table/test_table',
@@ -114,7 +122,7 @@ function segmentation() {
 
 /** Run a batch, keeping what it said. */
 async function run(
-  services: BatchServices,
+  services?: BatchServices,
   merges: readonly PlannedMerge[] = PLAN.merges,
   stopAfter = Infinity,
 ) {
@@ -142,7 +150,7 @@ describe('runMerges', () => {
   it('merges in order, each checked against the root the last one made', async () => {
     const world = segmentation()
     const { result, record, outcomes } = await run(world.services)
-    expect(result).toEqual({ state: 'done', currentRoot: '203' })
+    expect(result).toEqual({ state: 'done', currentRoots: new Map([[NEURON, '203']]) })
     expect(outcomes).toEqual([
       ['7', 'merged'],
       ['8', 'merged'],
@@ -199,7 +207,7 @@ describe('runMerges', () => {
       ['8', 'merged'],
       ['9', 'merged'],
     ])
-    expect(result).toEqual({ state: 'done', currentRoot: '202' })
+    expect(result).toEqual({ state: 'done', currentRoots: new Map([[NEURON, '202']]) })
     expect(world.sent.map((m) => m.candidate.supervoxel)).toEqual([SV('82'), SV('92')])
 
     const again = segmentation()
@@ -249,7 +257,7 @@ describe('runMerges', () => {
     ])
     expect(record[0]!.message).toContain('under 999 and 999')
     // The record says merged, so the neuron's root is the one the server named.
-    expect(result).toMatchObject({ state: 'failed', currentRoot: '201' })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, '201']]) })
     expect(states).toEqual([
       ['7', 'merged'],
       ['8', 'not-sent'],
@@ -272,7 +280,7 @@ describe('runMerges', () => {
     expect(record.map((e) => e.outcome)).toEqual(['unknown'])
     expect(record[0]).toMatchObject({ operationId: '4217' })
     expect(record[0]!.message).toContain('operation 4217')
-    expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, NEURON]]) })
   })
 
   it('stops when somebody else has edited the neuron, sending nothing more', async () => {
@@ -285,7 +293,7 @@ describe('runMerges', () => {
     ])
     expect(record[1]).toMatchObject({ neuronRoot: '201' })
     expect(record[1]!.message).toContain('somebody else edited it')
-    expect(result).toMatchObject({ state: 'failed', currentRoot: '201' })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, '201']]) })
     expect(world.sent).toHaveLength(1)
   })
 
@@ -302,7 +310,7 @@ describe('runMerges', () => {
     const { result, record, states } = await run(world.services)
     expect(record).toHaveLength(1)
     expect(record[0]).toMatchObject({ outcome: 'failed', status: 400 })
-    expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, NEURON]]) })
     expect(result.message).toContain('Supervoxels must belong to different objects.')
     expect(states.slice(1)).toEqual([
       ['8', 'not-sent'],
@@ -331,7 +339,10 @@ describe('runMerges', () => {
       const { result, record, stillOut } = await run(world.services)
       expect(record.map((e) => e.outcome)).toEqual(['unknown'])
       expect(record[0]!.message).toContain('The next Submit checks')
-      expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+      expect(result).toMatchObject({
+        state: 'failed',
+        currentRoots: new Map([[NEURON, NEURON]]),
+      })
       expect(world.sent).toHaveLength(1)
       // Answered, if not usefully: nothing is still out.
       expect(stillOut).toEqual([])
@@ -344,7 +355,10 @@ describe('runMerges', () => {
       const { result, record } = await run(world.services)
       expect(record.map((e) => e.outcome)).toEqual(['unknown'])
       expect(record[0]!.message).toContain('had not moved')
-      expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+      expect(result).toMatchObject({
+        state: 'failed',
+        currentRoots: new Map([[NEURON, NEURON]]),
+      })
     })
 
     it('is unknown, never a merge into no object, where both ends read as root 0', async () => {
@@ -356,7 +370,7 @@ describe('runMerges', () => {
         ++reads === 2 ? Promise.resolve(['0', '0']) : read(g, s)
       const { result, record } = await run(world.services)
       expect(record.map((e) => e.outcome)).toEqual(['unknown'])
-      expect(result.currentRoot).toBe(NEURON)
+      expect(result.currentRoots.get(NEURON)).toBe(NEURON)
     })
 
     it('is unknown where the roots cannot be read', async () => {
@@ -457,7 +471,7 @@ describe('runMerges', () => {
     const { result, record, states } = await run(world.services)
     expect(record).toEqual([])
     expect(world.sent).toEqual([])
-    expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, NEURON]]) })
     expect(states.every(([, state]) => state === 'not-sent')).toBe(true)
   })
 
@@ -502,7 +516,7 @@ describe('runMerges', () => {
     const world = segmentation()
     const { result, outcomes, states } = await run(world.services, PLAN.merges, 1)
     expect(outcomes).toEqual([['7', 'merged']])
-    expect(result).toMatchObject({ state: 'stopped', currentRoot: '201' })
+    expect(result).toMatchObject({ state: 'stopped', currentRoots: new Map([[NEURON, '201']]) })
     expect(states.slice(1)).toEqual([
       ['8', 'not-sent'],
       ['9', 'not-sent'],
@@ -545,7 +559,7 @@ describe('a merge made onto a piece that is merged too', () => {
   it('joins it to that piece first, then takes the two into the neuron as one', async () => {
     const world = grown()
     const { result, record, states } = await runTree(world.services)
-    expect(result).toEqual({ state: 'done', currentRoot: '202' })
+    expect(result).toEqual({ state: 'done', currentRoots: new Map([[NEURON, '202']]) })
     expect(record.map((e) => [e.candidateRoot, e.outcome, e.neuronRoot])).toEqual([
       ['9', 'merged', '7'],
       ['7', 'merged', NEURON],
@@ -715,16 +729,112 @@ describe('side by side', () => {
     // The tips joined short of the neuron, both before either branch went in.
     expect(world.order.slice(0, 2).sort()).toEqual([SV('122'), SV('222')])
     // Everything ends under the neuron's last root.
-    expect(new Set(world.rootOf.values())).toEqual(new Set([result.currentRoot]))
-    expect(record.at(-1)).toMatchObject({ newRoot: result.currentRoot })
+    expect(new Set(world.rootOf.values())).toEqual(new Set([result.currentRoots.get(NEURON)]))
+    expect(record.at(-1)).toMatchObject({ newRoot: result.currentRoots.get(NEURON) })
+  })
+
+  /** Review Orphans' Submit: a plan per parent, one pool for all (user, 2026-12-05). */
+  describe('several neurons', () => {
+    const NEURONS = [NEURON, '300', '400']
+    /** Neuron `n` gets a chain of three pieces, `n1` ← `n2` ← `n3`, each one onto the last. */
+    function chains() {
+      const tree: Record<string, string | undefined> = {}
+      const plans = NEURONS.map((neuron, at) => {
+        const ids = [1, 2, 3].map((k) => `${at + 1}${k}`)
+        const own: Record<string, string | undefined> = {}
+        ids.forEach((id, k) => (own[id] = tree[id] = k === 0 ? undefined : ids[k - 1]))
+        const plan = treePlan(own)
+        const merges = plan.merges.map((m) => {
+          if (m.parent !== undefined) return m
+          const used = { ...m.used, neuronId: neuron }
+          return { ...m, used, rows: [used] }
+        })
+        return { ...plan, reviewedRoot: neuron, currentRoot: neuron, merges }
+      })
+      const world = slowWorld(tree)
+      // Each chain's first piece touches its own neuron.
+      NEURONS.forEach((neuron, at) => world.rootOf.set(SV(`${at + 1}11`), neuron))
+      return { plans, world }
+    }
+
+    it('merges every neuron’s chain side by side, each into its own neuron', async () => {
+      const { plans, world } = chains()
+      const record: MergeRecordEntry[] = []
+      const result = await prepareBatch(
+        plans.map((plan) => ({ plan, merges: plan.merges })),
+        AS,
+        world.services,
+      ).run({
+        progress: () => {},
+        record: (entry) => record.push(entry),
+        stopRequested: () => false,
+        stillOut: () => {},
+      })
+      expect(result.state).toBe('done')
+      // A chain of three keeps two out (its middle piece is in both its other merges): three
+      // chains, six — out of the one pool.
+      expect(world.most()).toBe(6)
+      expect(world.clash()).toBe(false)
+      expect(record).toHaveLength(9)
+      expect(record.every((e) => e.outcome === 'merged')).toBe(true)
+      NEURONS.forEach((neuron, at) => {
+        const now = result.currentRoots.get(neuron)!
+        expect(now).not.toBe(neuron)
+        for (const k of [1, 2, 3]) {
+          const id = `${at + 1}${k}`
+          expect(world.rootOf.get(SV(`${id}2`))).toBe(now)
+          expect(record.find((e) => e.candidateRoot === id)?.reviewedRoot).toBe(neuron)
+        }
+      })
+    })
+
+    it('refuses, before anything is read, two neurons that would mix', () => {
+      const { plans, world } = chains()
+      const [first, second] = plans
+      const part = (plan: ReadyPlan) => ({ plan, merges: plan.merges })
+      expect(() => prepareBatch([part(first!), part(first!)], AS, world.services)).toThrow(
+        /two plans in one batch/,
+      )
+      expect(() =>
+        prepareBatch(
+          [part(first!), part({ ...second!, datastack: 'other' })],
+          AS,
+          world.services,
+        ),
+      ).toThrow(/one datastack/)
+      // A piece of one that is the other neuron.
+      const into = { ...second!, merges: [{ ...second!.merges[0]!, candidateRoot: NEURON }] }
+      expect(() => prepareBatch([part(first!), part(into)], AS, world.services)).toThrow(
+        /is a neuron of this batch/,
+      )
+      // Two neurons under one root now, or a piece under a neuron's root now.
+      expect(() =>
+        prepareBatch(
+          [part(first!), part({ ...second!, currentRoot: NEURON })],
+          AS,
+          world.services,
+        ),
+      ).toThrow(/both under 100 now/)
+      // A piece of each under one root: landing one would carry the other into the wrong neuron.
+      const shared = { ...second!, merges: [{ ...second!.merges[0]!, pieceRoot: '11' }] }
+      expect(() => prepareBatch([part(first!), part(shared)], AS, world.services)).toThrow(
+        /holds pieces of 100 and of 300/,
+      )
+      const under = { ...second!, merges: [{ ...second!.merges[0]!, pieceRoot: NEURON }] }
+      expect(() => prepareBatch([part(first!), part(under)], AS, world.services)).toThrow(
+        /is a neuron of this batch/,
+      )
+      expect(world.order).toEqual([])
+    })
   })
 
   it('has at most eight out at once', async () => {
     // Ten branches, each a piece and one on it: the ten tips can all go, eight at a time.
     const tree: Record<string, string | undefined> = {}
+    // Never `100`, the neuron: the batch refuses a piece that is a neuron of it.
     for (let i = 1; i <= 10; i++) {
-      tree[`${i}0`] = undefined
-      tree[`${i}5`] = `${i}0`
+      tree[`${i}1`] = undefined
+      tree[`${i}6`] = `${i}1`
     }
     const world = slowWorld(tree)
     const { result, record } = await runPlan(treePlan(tree), world.services)
@@ -753,7 +863,7 @@ describe('side by side', () => {
     expect(progress.get('11')).toMatchObject({ state: 'not-sent' })
     expect(progress.get('21')).toMatchObject({ state: 'not-sent' })
     // The neuron did not move; the record says where each tip went.
-    expect(result.currentRoot).toBe(NEURON)
+    expect(result.currentRoots.get(NEURON)).toBe(NEURON)
     expect(record.map((e) => e.neuronRoot).sort()).toEqual(['11', '21'])
   })
 
@@ -765,7 +875,7 @@ describe('side by side', () => {
         ? { kind: 'refused', status: 400, message: 'no' }
         : send(m)
     const { result, record } = await runPlan(treePlan(TWO), world.services)
-    expect(result).toMatchObject({ state: 'failed', currentRoot: NEURON })
+    expect(result).toMatchObject({ state: 'failed', currentRoots: new Map([[NEURON, NEURON]]) })
     expect(result.message).toBe('12: Refused (400): no')
     expect(Object.fromEntries(record.map((e) => [e.candidateRoot, e.outcome]))).toEqual({
       12: 'failed',
@@ -933,7 +1043,7 @@ describe('the live requests', () => {
       stopRequested: () => false,
       stillOut: () => {},
     })
-    expect(result).toEqual({ state: 'done', currentRoot: '201' })
+    expect(result).toEqual({ state: 'done', currentRoots: new Map([[NEURON, '201']]) })
     expect(record).toEqual([
       expect.objectContaining({ outcome: 'merged', operationId: '4217' }),
     ])

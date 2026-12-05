@@ -29,11 +29,11 @@ import type { ControlPart } from '../../data/neuroglancer/control'
 import { controlTable } from '../../data/neuroglancer/control'
 import type { Chain } from './chains'
 import { chainPath } from './chains'
-import type { LinkContact } from './parentTables'
+import type { LinkContact, Searching } from './parentTables'
 import { chainsFromTables } from './parentTables'
 import { pathKey } from './pieces'
 import type { Verdict } from './reviewQueue'
-import { decodeVerdicts, encodeVerdicts } from './reviewQueue'
+import { decodeVerdicts, encodeVerdicts, numberOr } from './reviewQueue'
 
 /** The verdicts a chain can have: Proofread Merges' less Ends and Ignore, which a chain lacks. */
 export const CHAIN_VERDICTS = [
@@ -60,7 +60,7 @@ export const encodeChainVerdicts = (verdicts: ReadonlyMap<string, ChainVerdict>)
   encodeVerdicts(verdicts)
 
 /** The orphan a chain's path starts at. */
-const orphanOf = (path: string): string => chainPath(path)?.[0] ?? path
+export const orphanOf = (path: string): string => chainPath(path)?.[0] ?? path
 
 /**
  * The verdicts with `verdict` given to the chain at `path`. The same verdict again clears it, as
@@ -97,6 +97,8 @@ export interface OrphanRow {
    * chain yet, and its best chain listed with the others to come where it has one.
    */
   readonly searched: boolean | null
+  /** How far the walk on this orphan has got, while one is on it (`Chains`' progress cells). */
+  readonly searching?: Searching | undefined
 }
 
 /** The orphans of the two tables, in `Chains`' order, each once. */
@@ -106,7 +108,12 @@ export function orphanRows(chains: TableValue, links: TableValue): OrphanRow[] {
   )
   const rows = new Map<
     string,
-    { chains: Chain<LinkContact>[]; reason?: string; searched: boolean | null }
+    {
+      chains: Chain<LinkContact>[]
+      reason?: string
+      searched: boolean | null
+      searching?: Searching
+    }
   >()
   const searching = chains.data['searched'] !== undefined
   for (let i = 0; i < chains.length; i++) {
@@ -119,11 +126,113 @@ export function orphanRows(chains: TableValue, links: TableValue): OrphanRow[] {
     if (typeof searched === 'boolean') row.searched = searched
     const reason = chains.data['reason']?.[i]
     if (typeof reason === 'string') row.reason = reason
+    const piece = chains.data['piece']?.[i]
+    if (typeof piece === 'number') {
+      const total = chains.data['ends_total']?.[i]
+      row.searching = {
+        piece,
+        endsDone: Number(chains.data['ends_done']?.[i] ?? 0),
+        endsTotal: typeof total === 'number' ? total : undefined,
+      }
+    }
     const path = chains.data['path']?.[i]
     const chain = typeof path === 'string' ? chainAt.get(path) : undefined
     if (chain) row.chains.push(chain)
   }
   return [...rows].map(([orphan, row]) => ({ orphan, ...row }))
+}
+
+/** Which rows the card lists, and in what order: the node's `Min score`, `Verdict`, `Sort by`. */
+export interface RowFilters {
+  /** Keep orphans whose best chain scores at least this. Undefined keeps every row. */
+  readonly minScore: number | undefined
+  readonly verdictFilter: OrphanVerdictFilter
+  readonly sortBy: OrphanSortBy
+}
+
+export const ORPHAN_VERDICT_FILTERS = [
+  { value: 'any', label: 'any' },
+  { value: 'none', label: 'not judged' },
+  { value: 'accept', label: 'accepted' },
+  { value: 'reject', label: 'rejected' },
+  { value: 'unsure', label: 'unsure' },
+] as const
+export type OrphanVerdictFilter = (typeof ORPHAN_VERDICT_FILTERS)[number]['value']
+
+export const ORPHAN_SORTS = [
+  { value: 'order', label: 'input order' },
+  { value: 'score', label: 'score' },
+] as const
+export type OrphanSortBy = (typeof ORPHAN_SORTS)[number]['value']
+
+/** The filters as the node's params hold them. An empty or unreadable `Min score` is no limit. */
+export function rowFiltersOf(params: {
+  readonly minScore?: unknown
+  readonly verdictFilter?: unknown
+  readonly sortBy?: unknown
+}): RowFilters {
+  const verdict = ORPHAN_VERDICT_FILTERS.find((one) => one.value === params.verdictFilter)
+  const sortBy = ORPHAN_SORTS.find((one) => one.value === params.sortBy)
+  return {
+    minScore: numberOr(params.minScore),
+    // The first of each list is its param's default (`reviewOrphans.ts`).
+    verdictFilter: verdict?.value ?? ORPHAN_VERDICT_FILTERS[0].value,
+    sortBy: sortBy?.value ?? ORPHAN_SORTS[0].value,
+  }
+}
+
+/**
+ * The rows the card lists: those passing the filters, in the order asked for. **One derivation
+ * for the card and the node**, as `cursorRow` is: the row the cursor falls back to is the first
+ * *listed*, so the chain the keys judge is the one the Neuroglancer card shows.
+ *
+ * - `Min score` is asked of the orphan's best chain; an orphan with no chain (queued, searching,
+ *   none found) does not pass one.
+ * - `Verdict` is asked of the orphan's listed chains, and for "rejected" of its rejected chains
+ *   the search has passed over too; "not judged" is an orphan with a chain and no verdict on any.
+ * - The cursor's own orphan (`pinned`) is listed whatever the two say.
+ * - By score, best first, orphans with no chain last; ties, and everything under "input order",
+ *   stay as `Chains` has them.
+ */
+export function arrangeRows(
+  rows: readonly OrphanRow[],
+  verdicts: ReadonlyMap<string, ChainVerdict>,
+  filters: RowFilters,
+  /**
+   * The orphan the cursor is on, which stays listed whatever the filters say: a verdict that
+   * takes its row out of a `Verdict` pass, or a re-run whose first partial has not reached its
+   * chain yet under `Min score`, must not put the cursor — and the big viewer — on another orphan.
+   * It leaves the list when the cursor moves on.
+   */
+  pinned?: string,
+): OrphanRow[] {
+  // Rejects by orphan, in one pass: a rejected chain the search has passed over is no longer
+  // among the row's chains, and is still what a pass over the rejected is about.
+  const rejected = new Set<string>()
+  if (filters.verdictFilter === 'reject') {
+    for (const [path, verdict] of verdicts)
+      if (verdict === 'reject') rejected.add(orphanOf(path))
+  }
+  const kept = rows.filter((row) => {
+    if (row.orphan === pinned) return true
+    const best = row.chains[0]
+    if (filters.minScore !== undefined && (best?.score ?? -Infinity) < filters.minScore) {
+      return false
+    }
+    if (filters.verdictFilter === 'any') return true
+    const said = row.chains.map((chain) => verdicts.get(pathKey(chain)))
+    if (filters.verdictFilter === 'none') {
+      return best !== undefined && said.every((verdict) => verdict === undefined)
+    }
+    // Asked of the chains listed: a verdict on a path `Chains` no longer holds is on nothing the
+    // row shows, and nothing on the row could clear it.
+    return said.includes(filters.verdictFilter) || rejected.has(row.orphan)
+  })
+  if (filters.sortBy === 'score') {
+    // `sort` is stable, so ties keep `Chains`' order.
+    kept.sort((a, b) => (b.chains[0]?.score ?? -Infinity) - (a.chains[0]?.score ?? -Infinity))
+  }
+  return kept
 }
 
 /**

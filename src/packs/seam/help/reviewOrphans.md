@@ -28,14 +28,30 @@ Wire `Chains` and `Links` from Find Parent Neurons, and `Current` into a [Neurog
 
 ## Reading a row
 
-The number on the left is the chain's score, the product of its links' `conf`. Beside the orphan's ID are the parent the chain ends at, its size in level-2 chunks (and `nucleus` where the nucleus table holds one in it), how many merges the chain makes, and its weakest link.
+The number on the left is the chain's score, the product of its links' `conf`. Under it, on an orphan's best chain, is a rounded estimate of how often a best chain with that score was right: `<10%` below 0.1, `≈20%` up to 0.6, `≈70%` up to 0.8 and `≥90%` from there. It comes from 61 proofread Aedes orphans in one brain region, so read it as a guide. The list sorts and filters on the score, never on the estimate, and an orphan's other chains show none: they were almost never right, whatever they scored. Beside the orphan's ID are the parent the chain ends at, its size in level-2 chunks (and `nucleus` where the nucleus table holds one in it), how many merges the chain makes, and its weakest link.
 
 On the row you are on:
 
 - **‹ ›** page through the orphan's other chains. Each ends at a different parent, best first.
-- The numbered buttons beneath are the chain's merges, 1 the orphan's own. Click one to move the camera to where that merge would be made.
+- The numbered buttons beneath are the chain's merges, 1 the orphan's own. Click one to move the camera to where that merge would be made. Each is outlined in red by how weak its link is: the stronger the outline, the lower the link's `conf`, so the weak link of a chain stands out.
 
-An orphan Find Parent Neurons is still searching reads `still searching`. One whose best chain is listed while its other chains are still being searched reads `other chains still to come`: the chain shown is final and can be judged. One with no chain says why, as `Chains`' `reason` does.
+The whole list appears as soon as Find Parent Neurons starts. (When it runs again because you rejected a chain, the rows you have stay up until the new ones arrive.) An orphan it has not reached yet reads `queued`. One it is searching now reads `searching`, with the piece it is on (1 is the orphan itself) and how many of that piece's ends are done, beside a small bar. A large piece has many ends, so the count is what shows it moving.
+
+An orphan whose best chain is listed while its other chains are still to be searched reads `other chains still to come`: the chain shown is final and can be judged. One with no chain says why, as `Chains`' `reason` does.
+
+Right-click a row to copy the orphan's ID, or every ID of the chain it shows (the orphan, the pieces between and the parent, separated by commas).
+
+## Filtering and sorting
+
+On the canvas card, **Filters ▾** in the foot shows three fields. In a dashboard cell they are behind the cell's ⚙, and on the expanded card in its panel, as Proofread Merges' are:
+
+- `Min score` lists only orphans whose best chain scores at least that. An orphan with no chain is not listed while it is set.
+- `Verdict` lists only orphans with that verdict on one of their chains, for a second pass. "not judged" is every orphan with a chain you have not judged yet. On a second pass, **G** and the verdict keys move to the next listed row, on the chain that carries the verdict.
+- `Sort by` orders the rows as the orphans came in, or by the score of each orphan's best chain, best first. By score, rows move while the search is still running.
+
+The orphan you are on stays listed whatever the filters say, until you move off it: a verdict or a filter never takes the row from under you.
+
+The counts in the foot and Submit read every orphan, listed or not: a filter never keeps an accepted chain from being merged.
 
 ## Verdicts
 
@@ -70,7 +86,7 @@ Your verdicts stay in `Verdicts` whether or not the chain is still listed.
 
 ## Submitting merges
 
-Once you have accepted chains, **Submit** at the foot of the card merges them, with your own CAVE token, **one parent at a time**. The button names the next parent and how many pieces go into it, for example `Submit 3 pieces into …482114 (2 parents after)`. When that parent is done, press it again for the next. Once a parent's merges have been listed, it goes to the back of the line, so a parent left with pieces you unticked, or merges that were refused, does not hold up the others.
+Once you have accepted chains, **Submit** at the foot of the card merges them, with your own CAVE token, into **all their parents at once**. The button says how many chains are left to merge, for example `Submit 12 chains`.
 
 You need a CAVE Dataset wired into `Dataset`, and to be signed in to its server (Sources). If Submit is greyed out, hover over it to see why.
 
@@ -78,17 +94,28 @@ You need a CAVE Dataset wired into `Dataset`, and to be signed in to its server 
 > **These are real edits**
 > Submit changes the shared segmentation, and everybody working on that datastack sees the result. There is no Undo button in Coda: to reverse a merge, take its operation ID from the `Merges` table and undo it with your usual tool, e.g. caveclient's `client.chunkedgraph.undo_operation(...)`.
 
-Submit is [Proofread Merges](#seam:proofreadMerges)' own, so it works as described there: pressing it first checks the merges (that you may edit, that nothing has changed since, and where exactly each merge goes) and lists them in an overlay, with the parent as the merges will make it. Untick anything you are not sure about, then confirm. Nothing is sent before that.
+Pressing Submit first checks the merges: that you may edit, that nothing has changed since the search, and where exactly each merge goes. It then lists every accepted chain in an overlay, one row per chain. Click a row to see that chain in the viewer: its parent drawn see-through, the pieces about to join it, and a line at each merge. The arrow keys move through the list.
 
-Each chain is planned from the parent outwards: every piece is merged onto the piece one step nearer the parent, and two orphans that reach the parent through the same piece share that merge. If a merge cannot be made, the pieces beyond it on that chain are listed under **not merged** with `nothing to merge onto`; other chains are not affected.
+A chain is merged as a whole or not at all. Untick a row to leave that chain out of this Submit; its verdict stays as it is. If the check refuses any piece of a chain, for example because it was edited since the search, the row says which piece and why, and none of that chain is merged. Confirm, and the ticked chains are sent. Nothing is sent before that.
 
-The merges are then sent from the orphan inwards, several at a time. If you stop part way, an orphan can be joined to the next pieces but not yet to the parent: its row reads **part merged**, and the next Submit for that parent finishes it.
+The merges are then sent from the orphan inwards, several at a time, for all parents together. Each row shows how far its chain has got. If you stop part way, or a merge fails (which stops the whole batch), an orphan can be joined to the next pieces but not yet to the parent: its row on the card reads **part merged**, and the next Submit finishes it.
 
 Chains tagged `joins two parents` are not submitted. Reject one of them first.
 
 A chain whose pieces are all merged into its parent reads **✓ merged**. Once any of a chain's merges is made, its verdict can no longer be changed, and no other chain of its orphan can be accepted. While a Submit is open or running, the verdicts are held.
 
-If somebody else edits a parent between your Submits, its merges are refused as outdated; run Find Parent Neurons again on the orphans.
+If somebody else edits a parent between your Submits, its chains are refused as outdated; run Find Parent Neurons again on those orphans.
+
+## Sending your verdicts to SEAM
+
+Tick **Help improve** in the card's foot to send what you decide to the lab's server, where it helps SEAM get better, as on [Proofread Merges](#seam:proofreadMerges). The setting is shared with Proofread Merges: ticked on one card, it is ticked on both.
+
+Each merge of a chain is an end of one piece and a candidate found there, so what is sent is about those pairs:
+
+- Accepting a chain sends every merge of it as an accept. Wire Find Parent Neurons' `Candidates` into this card's `Candidates` as well, and the candidates ranked above each merge at the same end are sent as rejected.
+- Rejecting a chain of one merge sends a reject. Rejecting a chain of several merges sends nothing, since it does not say which merge was wrong.
+
+Each is sent as you press it, as on Proofread Merges. Changing your mind, or accepting another chain of the same orphan, takes back what was sent. An undo does not: it changes the verdicts without a press. The records are marked as coming from Review Orphans, so SEAM never mixes them with Proofread Merges' tips. Chains found by a Find Parent Neurons run from before this was added carry too little to send, and are skipped; run it again to send them.
 
 ## Outputs
 
@@ -96,8 +123,8 @@ If somebody else edits a parent between your Submits, its merges are refused as 
 | ---------- | -------- |
 | `Verdicts` | one row per judged chain: the orphan, the chain's `path`, its parent, how many merges, and the verdict |
 | `Current`  | the chain you are on, for a Neuroglancer card's `Control`: each ID with a `part` (`candidate` the orphan, `accepted` the pieces, `neuron` the parent) and where to look |
-| `Layers`   | an annotation layer with a point at every merge of every listed chain: white for an orphan's best chain, grey for its others |
+| `Layers`   | an annotation layer with a point at every merge of the chains of the orphan you are on: white for the chain shown, grey for its others |
 | `Rejected` | the rejected chains, for Find Parent Neurons' `Review` |
 | `Merges`   | one row per merge Submit made or tried, for every parent, as on Proofread Merges |
 
-`Layers` holds every chain rather than the one you are on, and is not coloured by verdict, so neither moving through the list nor judging rebuilds the Neuroglancer card's scene.
+`Layers` changes as you move through the list; the Neuroglancer card takes the new points in place, without rebuilding its scene. It is not coloured by verdict.

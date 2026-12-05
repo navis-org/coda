@@ -11123,6 +11123,19 @@ details[open] > summary.tile__label {
 .merge-confirm__row[data-ticked='no'] .legend__swatch {
   opacity: 0.3;
 }
+/* Review Orphans' rows (`OrphanConfirm`): a row is picked for the viewer by a click. */
+.merge-confirm__row[data-current] {
+  cursor: pointer;
+}
+.merge-confirm__row[data-current='yes'] {
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.merge-confirm__row[data-current] .merge-confirm__joins,
+.merge-confirm__row[data-current] .merge-confirm__progress {
+  /* Under the row's id, past its tick box: these rows have no swatch. */
+  padding-left: 22px;
+}
 .merge-confirm__id {
   font-variant-numeric: tabular-nums;
 }
@@ -11413,6 +11426,11 @@ details[open] > summary.tile__label {
   pointer-events: auto;
   cursor: pointer;
 }
+/* The estimate under a score, whose title says what it is: the same, without the click. */
+.review-row__score > [title] {
+  pointer-events: auto;
+  cursor: help;
+}
 .review-row__score {
   grid-area: score;
   display: flex;
@@ -11543,6 +11561,14 @@ details[open] > summary.tile__label {
   cursor: default;
   opacity: 0.6;
 }
+/* A row's search progress: the ends done of the piece being searched. */
+.review-row__progress {
+  width: 56px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: middle;
+  accent-color: var(--text-muted);
+}
 .review-row__facts {
   grid-area: facts;
   font-size: 10px;
@@ -11594,12 +11620,18 @@ details[open] > summary.tile__label {
   opacity: 1;
 }
 .review-row__verdict[aria-pressed='true'],
-.review-row__extend[aria-pressed='true'],
-.review-row__link[aria-pressed='true'] {
+.review-row__extend[aria-pressed='true'] {
   color: var(--text-primary);
   border-color: currentColor;
 }
-/* Review Orphans: a button per merge of the chain in view, under the row's facts. */
+/*
+ * Review Orphans: a button per merge of the chain in view, under the row's facts. The row they
+ * are on grows to hold them — that list is not windowed, so a row need not keep the one height —
+ * where at the fixed height they pushed the id and the facts out over the row's top.
+ */
+.review-row[data-links='yes'] {
+  height: auto;
+}
 .review-row__links {
   grid-column: 1 / -1;
   display: flex;
@@ -11607,8 +11639,18 @@ details[open] > summary.tile__label {
   gap: 2px;
   position: relative;
 }
+/*
+ * Outlined by the link's weakness (an inline `border-color`), so a wider border than the other
+ * row buttons, and the link the camera is on is told by its fill rather than its outline.
+ */
 .review-row__link {
   min-width: 22px;
+  border-width: 2px;
+}
+.review-row__link[aria-pressed='true'] {
+  color: var(--text-primary);
+  background: var(--surface-3);
+  font-weight: 600;
 }
 /*
  * Reject, Ends and Unsure's split button (`VerdictButtons.tsx`), and Extend's (`ExtendButtons.tsx`),

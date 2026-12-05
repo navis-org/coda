@@ -605,13 +605,29 @@ export const RECORD_KEPT_NEURONS = 10
  * races a batch.
  */
 export function appendRecorded(raw: unknown, entry: MergeRecordEntry): string {
-  const next = appendEntry(raw, entry)
-  const kept = new Set<string>()
-  const record = decodeRecord(next)
-  for (let at = record.length - 1; at >= 0 && kept.size < RECORD_KEPT_NEURONS; at--) {
-    kept.add(record[at]!.reviewedRoot)
+  return shortenRecord(appendEntry(raw, entry))
+}
+
+/**
+ * The record with every neuron but the last `RECORD_KEPT_NEURONS` it names, and `alsoKept`,
+ * shortened, as `appendRecorded` leaves it. A batch appends with `appendEntry` and shortens **once,
+ * as it ends, keeping every neuron it merged into**: one batch into more parents than the window
+ * would otherwise shorten its own parents' rows — the audit of edits just made, and the
+ * supervoxels a later follow places pieces by — and replay the record at every merge.
+ */
+export function shortenRecord(
+  raw: string,
+  /** Neurons kept whole besides the window: a batch's own, every one of them. */
+  alsoKept: Iterable<string> = [],
+): string {
+  const kept = new Set<string>(alsoKept)
+  const window = new Set<string>()
+  const record = decodeRecord(raw)
+  for (let at = record.length - 1; at >= 0 && window.size < RECORD_KEPT_NEURONS; at--) {
+    window.add(record[at]!.reviewedRoot)
   }
-  return shortenedRecord(next, kept) ?? next
+  for (const root of window) kept.add(root)
+  return shortenedRecord(raw, kept) ?? raw
 }
 
 /**

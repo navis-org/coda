@@ -957,7 +957,8 @@ describe('Submit on the review card', () => {
         nodeId: 'r1',
         deployment: DEFAULT_CAVE_SERVER,
         datastack: 'test_stack',
-        reviewedRoot: '720575940621522189',
+        reviewedRoots: ['720575940621522189'],
+        overlay: 'pieces',
       }),
     )
   })
@@ -1655,7 +1656,8 @@ describe('submitPress', () => {
         sourceId: 'cave',
         datasetId: 'test_stack:1',
         queue: [],
-        reviewedRoot: '720575940621522189',
+        reviewedRoots: ['720575940621522189'],
+        overlay: 'pieces',
         stateOf: expect.any(Function),
       },
     })
@@ -2349,10 +2351,10 @@ describe('extending a neuron from the review card', () => {
     fireEvent.click(submit)
     // The whole live queue goes with it: the piece's tips are part of this neuron's.
     const request = openSubmit.mock.calls.at(-1)![0] as {
-      reviewedRoot: string
+      reviewedRoots: string[]
       queue: unknown[]
     }
-    expect(request.reviewedRoot).toBe(NEURON)
+    expect(request.reviewedRoots).toEqual([NEURON])
     expect(request.queue).toHaveLength(3)
     resetCredentials()
     openSubmit.mockReset()

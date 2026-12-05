@@ -9,6 +9,8 @@ import type { Chain, OrphanChains } from './chains'
 import type { LinkContact, OrphanState } from './parentTables'
 import { chainsTable, linksTable } from './parentTables'
 import {
+  arrangeRows,
+  rowFiltersOf,
   currentTable,
   decodeChainVerdicts,
   encodeChainVerdicts,
@@ -107,19 +109,67 @@ describe('what the card publishes', () => {
     expect(currentTable(undefined, 1).length).toBe(0)
   })
 
-  it('maps every merge of every listed chain, by rank and never by verdict', () => {
-    const { layer, drawn, dropped } = chainContactLayer(ROWS, 'merges')
-    const points = layer['annotations'] as { id: string; props: string[] }[]
-    expect(points.map((one) => one.id)).toEqual([
-      '1/5/900#1',
-      '1/5/900#2',
-      '1/901#1',
-      '4/902#1',
-    ])
-    expect([drawn, dropped]).toEqual([4, 0])
-    // The best chain of an orphan in one ink, its others in another.
-    expect(points[0]!.props).toEqual(points[3]!.props)
+  it('maps the merges of the orphan the card is on, the chain in view apart from its others', () => {
+    const row = ROWS[0]!
+    const points = chainContactLayer(row, row.chains[1], 'merges')['annotations'] as {
+      id: string
+      props: string[]
+    }[]
+    // Orphan 1's two chains, and nothing of orphan 4's.
+    expect(points.map((one) => one.id)).toEqual(['1/5/900#1', '1/5/900#2', '1/901#1'])
+    expect(points[0]!.props).toEqual(points[1]!.props)
     expect(points[2]!.props).not.toEqual(points[0]!.props)
+    // No orphan: nothing drawn.
+    expect(chainContactLayer(undefined, undefined, 'merges')['annotations']).toEqual([])
+  })
+
+  it('lists what the filters pass, in the order asked for', () => {
+    const ids = (rows: readonly { orphan: string }[]) => rows.map((row) => row.orphan)
+    const none = new Map<string, ChainVerdict>()
+    const any = rowFiltersOf({})
+    expect(any).toEqual({ minScore: undefined, verdictFilter: 'any', sortBy: 'order' })
+    expect(ids(arrangeRows(ROWS, none, any))).toEqual(['1', '2', '3', '4'])
+    // By score, best first; a tie (1 and 4, both 0.25) and the orphans with no chain keep
+    // `Chains`' order, the latter last.
+    const better: OrphanState = { orphan: '5', result: RESULT('5', [chain(['5', '903'], 0.6)]) }
+    const more = [...STATES, better]
+    const sorted = arrangeRows(orphanRows(chainsTable(more), linksTable(more)), none, {
+      ...any,
+      sortBy: 'score',
+    })
+    expect(ids(sorted)).toEqual(['5', '1', '4', '2', '3'])
+    // A floor is asked of the best chain, and an orphan with no chain does not pass one.
+    expect(ids(arrangeRows(ROWS, none, rowFiltersOf({ minScore: '0.25' })))).toEqual(['1', '4'])
+    expect(ids(arrangeRows(ROWS, none, rowFiltersOf({ minScore: 'x' })))).toHaveLength(4)
+    const said = new Map<string, ChainVerdict>([
+      ['1/901', 'unsure'],
+      // Rejected and passed over by the search: no longer listed among orphan 4's chains.
+      ['4/999', 'reject'],
+    ])
+    const by = (verdictFilter: string) =>
+      ids(arrangeRows(ROWS, said, rowFiltersOf({ verdictFilter })))
+    expect(by('unsure')).toEqual(['1'])
+    expect(by('reject')).toEqual(['4'])
+    expect(by('accept')).toEqual([])
+    // Not judged: a chain, and no verdict on any chain listed.
+    expect(by('none')).toEqual(['4'])
+    // A verdict on a path the orphan no longer lists is on nothing its row shows.
+    const stale = new Map<string, ChainVerdict>([['4/999', 'unsure']])
+    expect(ids(arrangeRows(ROWS, stale, rowFiltersOf({ verdictFilter: 'unsure' })))).toEqual([])
+    // The cursor's orphan is listed whatever the filters say, in its place.
+    const floor = rowFiltersOf({ minScore: '0.9' })
+    expect(ids(arrangeRows(ROWS, none, floor))).toEqual([])
+    expect(ids(arrangeRows(ROWS, none, floor, '3'))).toEqual(['3'])
+  })
+
+  it('reads how far the search of an orphan has got', () => {
+    const states: OrphanState[] = [
+      { orphan: '7', waiting: true, searching: { piece: 2, endsDone: 3, endsTotal: 9 } },
+      { orphan: '8', waiting: true },
+    ]
+    const [on, queued] = orphanRows(chainsTable(states), linksTable(states))
+    expect(on!.searching).toEqual({ piece: 2, endsDone: 3, endsTotal: 9 })
+    expect(queued!.searching).toBeUndefined()
   })
 
   it('hands Find Parent Neurons the rejects alone, by orphan', () => {

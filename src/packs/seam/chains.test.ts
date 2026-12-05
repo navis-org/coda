@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Chain, ChainLimits, LinkCandidate, ParentFacts } from './chains'
-import { CHAIN_LIMITS, ChainWalk, isParent, parentTrees } from './chains'
+import { CHAIN_LIMITS, ChainWalk, bestChainEstimate, isParent, parentTrees } from './chains'
 import { pathKey } from './pieces'
 
 /** A candidate: small (3 chunks) unless told otherwise, `ref` its own id. */
@@ -53,6 +53,22 @@ describe('the parent rule (D1)', () => {
     expect(isParent({ l2Chunks: 199 }, 200)).toBe(false)
     expect(isParent({ l2Chunks: 1, nucleus: true }, 200)).toBe(true)
     expect(isParent({ l2Chunks: null, nucleus: null }, 200)).toBe(false)
+  })
+})
+
+describe('the estimate for a best chain', () => {
+  it('is the benchmark’s share right at the score’s step', () => {
+    expect(bestChainEstimate(0.05)).toBe(0)
+    expect(bestChainEstimate(0.1)).toBeCloseTo(6 / 29)
+    expect(bestChainEstimate(0.59)).toBeCloseTo(6 / 29)
+    expect(bestChainEstimate(0.6)).toBeCloseTo(8 / 12)
+    expect(bestChainEstimate(0.8)).toBe(1)
+    expect(bestChainEstimate(NaN)).toBeUndefined()
+  })
+
+  it('never falls as the score rises', () => {
+    const at = [0, 0.09, 0.1, 0.3, 0.6, 0.79, 0.8, 1].map((score) => bestChainEstimate(score)!)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
   })
 })
 

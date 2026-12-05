@@ -348,45 +348,41 @@ interface OrphanChainsDrawn {
 }
 
 /**
- * Review Orphans' map: one point per merge of every listed chain, at its best contact — the
- * orphan's best chain in the ink's primary step, its other chains in the muted one.
+ * Review Orphans' map: one point per merge of the chains of **the orphan the card is on**, at its
+ * best contact — the chain in view in the ink's primary step, the orphan's other chains in the
+ * muted one. Nothing where the card is on no orphan.
  *
- * **Coloured by rank, never by verdict**, and the whole set rather than the chain in view: a
- * layer whose contents changed with a click would rebuild the Neuroglancer card's scene in any
- * frame that cannot take it in place (Proofread Merges' `Layers`, which is coloured by `q` for
- * the same reason). The verdicts are on the card's rows; the chain in view travels on `Current`.
- * Achromatic, so it never reads as one of the scene's three part hues.
+ * **One orphan's, not every orphan's** (user, 2026-12-05): drawn for all of them, the points of
+ * a few hundred orphans sat around the one being judged and read as its own. The layer changes
+ * with the cursor, which a local layer's annotations may: the viewer sets them in place
+ * (`inPlaceChanges`), as it does `mergeLineLayer`'s.
+ *
+ * **Never coloured by verdict**: the verdicts are on the card's rows. Achromatic, so it never
+ * reads as one of the scene's three part hues.
  */
 export function chainContactLayer(
-  rows: readonly OrphanChainsDrawn[],
+  row: OrphanChainsDrawn | undefined,
+  /** The chain in view: one of the row's. */
+  shown: Chain<LinkContact> | undefined,
   name: string,
-): ClusterLayer {
+): Readonly<Record<string, unknown>> {
+  const marker = 'setPointMarkerSize(8.0);'
+  if (!row) return localAnnotationLayer(name, marker, [])
   const ink = CHART_INK.dark
-  const annotations: Record<string, unknown>[] = []
-  let dropped = 0
-  for (const row of rows) {
-    row.chains.forEach((chain, rank) => {
-      const path = pathKey(chain)
-      chain.links.forEach((link, step) => {
-        const at = link.refs[0]?.contactNm
-        if (!at) return
-        if (annotations.length >= MAX_ANNOTATIONS) {
-          dropped += 1
-          return
-        }
-        annotations.push({
-          type: 'point',
-          id: `${path}#${step + 1}`,
-          point: [...at],
-          props: [rank === 0 ? ink.primary : ink.muted],
-          description: `${link.from} → ${link.to} (orphan ${row.orphan}, chain ${rank + 1})`,
-        })
-      })
-    })
-  }
-  return {
-    layer: localAnnotationLayer(name, 'setPointMarkerSize(8.0);', annotations),
-    drawn: annotations.length,
-    dropped,
-  }
+  // One orphan's chains: a few dozen points at most, far below `MAX_ANNOTATIONS`.
+  const annotations = row.chains.flatMap((chain, rank) =>
+    chain.links.flatMap((link, step) => {
+      const at = link.refs[0]?.contactNm
+      return at
+        ? {
+            type: 'point',
+            id: `${pathKey(chain)}#${step + 1}`,
+            point: [...at],
+            props: [chain === shown ? ink.primary : ink.muted],
+            description: `${link.from} → ${link.to} (orphan ${row.orphan}, chain ${rank + 1})`,
+          }
+        : []
+    }),
+  )
+  return localAnnotationLayer(name, marker, annotations)
 }

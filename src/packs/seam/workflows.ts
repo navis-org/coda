@@ -345,6 +345,8 @@ export function aedesOrphans(): CodaGraph {
       ['ids', 'neurons', 'parents', 'neurons'],
       ['parents', 'chains', 'review', 'chains'],
       ['parents', 'links', 'review', 'links'],
+      // For "Help improve": the candidates ranked above a merged link at its end.
+      ['parents', 'candidates', 'review', 'candidates'],
       ['dataset', 'dataset', 'review', 'dataset'],
       // The dotted wire: the rejected chains, so the search offers the next best. A reference.
       ['review', 'rejected', 'parents', 'review'],

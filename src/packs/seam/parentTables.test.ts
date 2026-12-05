@@ -45,7 +45,7 @@ function end(): PublishedEnd {
 
 describe('what one end offers the walk', () => {
   it('lists candidates in published order, each with its cells and contact', () => {
-    const offered = linkCandidates(end(), TIP)
+    const offered = linkCandidates(end(), TIP, 'model:r@1/a@2')
     expect(offered.map((one) => [one.id, one.conf, one.organelle, one.l2Chunks])).toEqual([
       ['202', 0.6, true, 500],
       ['201', 0.2, false, 3],
@@ -59,6 +59,14 @@ describe('what one end offers the walk', () => {
       tipSv: '8001',
       l2Chunks: 3,
       nucleus: null,
+      // What a verdict on it sends: the run, its place in the list, the end and its numbers.
+      source: 'model:r@1/a@2',
+      rank: 2,
+      tipNm: [0, 0, 0],
+      q: null,
+      r: null,
+      pTip: null,
+      organelle: false,
     })
     // A contact with a missing axis is no contact; a supervoxel of 0 is none.
     expect(offered[0]!.ref).toMatchObject({ contactNm: null, candSv: null })
@@ -74,6 +82,13 @@ const contact = (candidate: string, conf = 0.5): LinkContact => ({
   tipSv: null,
   l2Chunks: candidate === '900' ? 400 : 2,
   nucleus: candidate === '900' ? true : null,
+  source: 'model:r@1/a@2',
+  rank: 1,
+  tipNm: [4, 5, 6],
+  q: 0.7,
+  r: null,
+  pTip: 0.9,
+  organelle: null,
 })
 
 const CHAIN: Chain<LinkContact> = {

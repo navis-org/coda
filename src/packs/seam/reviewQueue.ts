@@ -333,7 +333,7 @@ export function tipsOf(queue: readonly QueueTip[], neuronId: string | undefined)
 export const tipKey = (neuronId: string, endUid: number) => `${neuronId}|${endUid}`
 
 /** Every tip's candidates, in rank order, by `tipKey`: a row naming no neuron is no tip's. */
-function candidateLists(table: TableValue | undefined): Map<string, Candidate[]> {
+export function candidateLists(table: TableValue | undefined): Map<string, Candidate[]> {
   const lists = new Map<string, Candidate[]>()
   if (!table) return lists
   // One unit per table (`sizeOf`): where any row has a chunk count, a row without one has no size.
@@ -531,6 +531,14 @@ export function estimateLabel(r: number): string {
   if (r >= 0.9) return '≥90%'
   if (r < 0.1) return '<10%'
   return `≈${Math.round(r * 10) * 10}%`
+}
+
+/** A filter field as a number, or undefined for "no limit". Empty is a decision, not a zero. */
+export function numberOr(raw: unknown): number | undefined {
+  const text = String(raw ?? '').trim()
+  if (!text) return undefined
+  const value = Number(text)
+  return Number.isFinite(value) ? value : undefined
 }
 
 export interface QueueFilters {

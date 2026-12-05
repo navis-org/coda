@@ -89,7 +89,7 @@ import {
 } from './openEnds'
 import { nucleiHeldAt, nucleusTableAt } from '../../data/cave/nuclei'
 import { caveServerFor } from '../../data/cave/datastack'
-import type { LinkContact, OrphanState } from './parentTables'
+import type { LinkContact, OrphanState, Searching } from './parentTables'
 import {
   CHAIN_FIELDS,
   LINK_FIELDS,
@@ -103,7 +103,7 @@ import { afterShare } from './progress'
 import { openTreeRanker, readRankerManifest } from './rankerConfig'
 import type { RankerConfig } from './rankerConfig'
 import type { PublishedEnd, TipRow } from './searchTips'
-import { candidateFields, candidatesTable } from './searchTips'
+import { candidateFields, candidatesTable, runSource } from './searchTips'
 import { schemaOf } from './suggestionTables'
 import { boxFits, openSearchVolume } from './searchVolume'
 import type { SearchVolume } from './searchVolume'
@@ -151,6 +151,12 @@ const endsMemo = new LruMap<
 >(20_000)
 
 /**
+ * The lists of orphans this session has searched, by datastack and list (`listAtOnce`): the first
+ * run of one lists every orphan as waiting at once, a later one leaves the last run's rows up.
+ */
+const listedBefore = new LruMap<string, true>(200)
+
+/**
  * When Clear Cache was last pressed on this node for a datastack, epoch ms. Anything this node
  * kept from before it — a piece's ends, a searched end — is not read again, **whether or not the
  * run that cleared it reached it**: a Clear Cache run cancelled at the third orphan would
@@ -190,6 +196,13 @@ function recipeOf(params: ParamValues): Recipe {
  * two 46 s an orphan, three 40, four 40 for a peak 0.6 GB higher.
  */
 const WALKS_AT_ONCE = 3
+
+/**
+ * How often, at most, `Chains` is published for progress alone (`saySearching`), counted from the
+ * last publish of either kind: each publish
+ * redraws the review card, and a second is as fine as a reader follows a count of ends.
+ */
+const PROGRESS_INTERVAL_MS = 1000
 
 /**
  * How much of an orphan's share of the bar its first turn takes, to its best chain. A guess, and
@@ -492,25 +505,53 @@ export const findParentsNode = packNode({
      * twice with its ends held in both.
      */
     const doneCandidates = new Map<string, TableValue>()
+    /**
+     * `Links` and `Candidates` as last built, dropped where a turn's end changes them
+     * (`walkOne`): a publish that only moves an orphan's progress (`saySearching`) changes
+     * `Chains` alone, and must not rebuild the other two — or hand everything downstream of them
+     * a new table once a second. `Links` reads results only (`linksTable`), so a state set to
+     * waiting or never changes nothing in it.
+     */
+    let links: TableValue | undefined
+    let candidates: TableValue | undefined
     const answer = () => {
       const list = [...states.values()]
-      const done = orphans.flatMap((orphan) => doneCandidates.get(orphan) ?? [])
-      return {
-        chains: chainsTable(list),
-        links: linksTable(list),
-        candidates:
+      links ??= linksTable(list)
+      if (!candidates) {
+        const done = orphans.flatMap((orphan) => doneCandidates.get(orphan) ?? [])
+        candidates =
           done.length === 0
             ? candidatesTable([], [], true)
             : done.length === 1
               ? done[0]!
-              : stackTables(done),
+              : stackTables(done)
       }
+      return { chains: chainsTable(list), links, candidates }
     }
     if (orphans.length === 0) return answer()
+    /*
+     * **The whole list at once, every orphan waiting** (user, 2026-12-05): before the models are
+     * read or a moment is asked for, so Review Orphans lists what is coming rather than nothing
+     * until the first orphan is done.
+     *
+     * **Only the first time this list is searched** (`listedBefore`): a later run is a re-run —
+     * a reject on the review card, or one taken back, starts one — and an all-waiting list would
+     * take every chain off the card, and the chain in view out of the Neuroglancer card, for the
+     * seconds until the memory has answered them again. There nothing is published until a turn
+     * has ended (`somethingSaid`), and the last run's rows stand until then, as they did before.
+     */
+    const listKey = hashValue({ where, orphans })
+    // Marked only by a run that ends with an answer: one that failed or was cancelled had its
+    // partial dropped, and the run after it must list the orphans afresh. So must a Clear Cache.
+    const listAtOnce = ctx.refresh === true || listedBefore.get(listKey) === undefined
+    for (const orphan of orphans) states.set(orphan, { orphan, waiting: true })
+    if (listAtOnce) ctx.publish(answer())
 
     ctx.progress(0, 'reading the models')
     const rankerManifest = await readRankerManifest(ranked.model, ctx.signal)
     const assessorManifest = await readAssessorManifest(assessed.model, ctx.signal)
+    // What the links' numbers come from, for a verdict on them (`LinkContact.source`).
+    const runFrom = runSource(rankerManifest.loaded, assessorManifest.loaded)
     const moments = await momentsOf(ctx, target, orphans, options, 'Neurons')
     for (const orphan of orphans) {
       states.set(
@@ -520,8 +561,12 @@ export const findParentsNode = packNode({
           : { orphan, never: 'not a root at any moment' },
       )
     }
+    if (listAtOnce && moments.size < orphans.length) ctx.publish(answer())
     const live = orphans.filter((id) => moments.has(id))
-    if (live.length === 0) return answer()
+    if (live.length === 0) {
+      listedBefore.set(listKey, true)
+      return answer()
+    }
     const identityOf = (orphan: string): RunIdentity =>
       runIdentity(
         rankerManifest.loaded,
@@ -575,6 +620,32 @@ export const findParentsNode = packNode({
     let walked = 0
     let timing: TimingReport | undefined
     let publishedAt = performance.now()
+    /** Whether this run has published anything: a re-run says no progress before a turn's end. */
+    let somethingSaid = listAtOnce
+    /** A publish held back by its interval, to be made when the interval ends, and when that is. */
+    let held:
+      { readonly timer: ReturnType<typeof setTimeout>; readonly due: number } | undefined
+    const publishNow = () => {
+      clearTimeout(held?.timer)
+      held = undefined
+      somethingSaid = true
+      ctx.publish(answer())
+      publishedAt = performance.now()
+    }
+    /**
+     * Publish no sooner than `interval` after the last publish: now where that has passed, else
+     * when it has. **Held back, never dropped**: the walks say nothing for seconds while a large
+     * piece's ends are found, and a finished orphan's chain, or an orphan just begun, would wait
+     * unsaid for the next of them to speak.
+     */
+    const publishWithin = (interval: number) => {
+      const now = performance.now()
+      const due = publishedAt + interval
+      if (due <= now) return publishNow()
+      if (held && held.due <= due) return
+      clearTimeout(held?.timer)
+      held = { timer: setTimeout(publishNow, due - now), due }
+    }
     try {
       if (download) void readyAssessorPatches().catch(() => {})
       ctx.progress(MODEL_SHARE, 'opening the segmentation')
@@ -631,6 +702,19 @@ export const findParentsNode = packNode({
       /** Why the run stops, where a walk met a refusal about the run: the others stop with it. */
       let stopped: { error: unknown } | undefined
 
+      /**
+       * Where the walk on `orphan` has got, said on `Chains` so the review card can tell an
+       * orphan being searched from one queued, and show a large piece moving (user, 2026-12-05).
+       * Published at most once a `PROGRESS_INTERVAL_MS`, whoever's progress it is.
+       */
+      const saySearching = (orphan: string, searching: Searching) => {
+        const state = states.get(orphan)
+        if (!state || 'never' in state) return
+        states.set(orphan, { ...state, searching })
+        // One clock with the turns' publishes, so a result just published delays this too.
+        if (somethingSaid) publishWithin(PROGRESS_INTERVAL_MS)
+      }
+
       /** Orphans whose first turn is over; those wholly done are `doneCandidates`'. */
       let bestFound = 0
 
@@ -685,8 +769,13 @@ export const findParentsNode = packNode({
                 : `${bestFound} of ${plural(live.length, 'orphan')} searched to a best chain; ${orphan}: ${at}`,
             )
             let found: LinkCandidate<LinkContact>[] = []
+            // The pieces asked for so far, this one included (1 the orphan itself).
+            const nth = walk.soFar().searches
+            saySearching(orphan, { piece: nth, endsDone: 0, endsTotal: undefined })
             try {
               const piece = await searchPiece({
+                onEnd: (endsDone, endsTotal) =>
+                  saySearching(orphan, { piece: nth, endsDone, endsTotal }),
                 ctx,
                 aging,
                 chain,
@@ -703,7 +792,7 @@ export const findParentsNode = packNode({
               measured += piece.measured
               patches += piece.patches
               found = await markNuclei(
-                piece.ends.flatMap(({ end, tip }) => linkCandidates(end, tip)),
+                piece.ends.flatMap(({ end, tip }) => linkCandidates(end, tip, runFrom)),
                 moment,
               )
             } catch (error) {
@@ -738,6 +827,7 @@ export const findParentsNode = packNode({
                 true,
               ),
             )
+            candidates = undefined
           }
           // An orphan whose own ends could not be searched has not answered "no candidates".
           states.set(
@@ -746,6 +836,7 @@ export const findParentsNode = packNode({
               ? { orphan, never: `could not be searched: ${orphanFailed}` }
               : { orphan, result, ...(done ? {} : { more: true as const }) },
           )
+          links = undefined
           /*
            * At most every `PUBLISH_INTERVAL_MS`, and the browser let in each time: a re-run the
            * memory answers finishes orphans in a tick each. By hand rather than `sliced`, as Find
@@ -755,10 +846,8 @@ export const findParentsNode = packNode({
           // And once every orphan has had its first turn, whatever the interval: the next turn to
           // end is a second one, and the last best chains must not wait for it unsaid.
           const lastFirst = !parked && bestFound === live.length
-          if (lastFirst || performance.now() - publishedAt >= PUBLISH_INTERVAL_MS) {
-            ctx.publish(answer())
-            publishedAt = performance.now()
-          }
+          if (lastFirst) publishNow()
+          else publishWithin(PUBLISH_INTERVAL_MS)
           await yieldToBrowser()
           return done ? undefined : own
         } finally {
@@ -832,6 +921,8 @@ export const findParentsNode = packNode({
             : 'lower `Pieces searched per orphan`.',
       })
     } finally {
+      // A publish still waiting must not land after the run has ended.
+      clearTimeout(held?.timer)
       closeNuclei()
       await assessor.close()
       await (await endModel?.catch(() => undefined))?.close()
@@ -843,6 +934,7 @@ export const findParentsNode = packNode({
         `${plural(failedPieces, 'piece')} could not be searched; the chains go on without them.`,
       )
     }
+    listedBefore.set(listKey, true)
     return answer()
   },
 })
@@ -1020,6 +1112,8 @@ interface PieceSearchRequest {
   readonly volume: SearchVolume
   readonly searcher: EndSearcher
   readonly plan: RankerConfig
+  /** Told how many of the piece's ends to search are done, of how many: at the start, then per end. */
+  readonly onEnd?: (done: number, total: number) => void
 }
 
 /**
@@ -1072,7 +1166,10 @@ async function searchPiece(request: PieceSearchRequest): Promise<{
   const ends: { end: PublishedEnd; tip: TipRow }[] = []
   let measured = 0
   let patches = 0
+  // A piece with no end to search (its one end is where it joins) has no count to show.
+  if (toSearch.length > 0) request.onEnd?.(0, toSearch.length)
   for await (const got of searcher.recall(toSearch, root, request.signal)) {
+    request.onEnd?.(ends.length + 1, toSearch.length)
     ctx.reportFetched(got.at)
     const tip = competing[got.end.end.tip]!
     ends.push({ end: got.end, tip })
