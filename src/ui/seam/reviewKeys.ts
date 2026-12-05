@@ -2,7 +2,7 @@
  * The review cards' keys (user, 2026-11-22): a verdict on the row under the cursor, then on to the
  * next row nobody has reviewed — `Q` Accept, `W` Reject, `T` Ends, `Y` Unsure, `U` Ignore — and `G`
  * to move on without one. Proofread Merges takes all six; Review Orphans, whose verdict is about a
- * chain, takes Q, W, Y and G. Which keys, and why bare letters, is `REVIEW_KEY_CODES`'; where the
+ * chain, takes Q, W, Y and G, and `E` for the next link in the chain. Which keys, and why bare letters, is `REVIEW_KEY_CODES`'; where the
  * cursor goes, `nextToReview`'s; what a verdict writes, the card's own `judge`.
  *
  * Bound here rather than in `Editor.tsx`, as the pick key is (`segmentHover.ts`), and for the same

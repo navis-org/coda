@@ -437,6 +437,10 @@ export function isFrameLayerMessage(data: unknown): data is FrameLayerMessage {
  * `G` is neuroglancer's multicut swap-group (`shift?+keyg`, Shift+G still does it). So the frame
  * claims them only while a review card is open (`FrameKeysMessage.review`) and hands them back, as
  * it does the pick key. By position (`code`), as a key handed back carries no `key`.
+ *
+ * `E` came later (user, 2026-12-05): Review Orphans' next link in the chain, asked for by name.
+ * It is neuroglancer's `rotate-relative-z+`, so while a review card is open that rotation is
+ * Coda's and only `R`, the other way, is left.
  */
 export const REVIEW_KEY_CODES = {
   accept: 'KeyQ',
@@ -445,6 +449,7 @@ export const REVIEW_KEY_CODES = {
   unsure: 'KeyY',
   ignore: 'KeyU',
   skip: 'KeyG',
+  link: 'KeyE',
 } as const
 
 export type ReviewKey = keyof typeof REVIEW_KEY_CODES

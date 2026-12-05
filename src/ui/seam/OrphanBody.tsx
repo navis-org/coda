@@ -8,7 +8,8 @@
  *
  * - the chain's score and its weakest link, the parent and its size;
  * - `‹ ›` to page through the orphan's other chains, each to a different parent;
- * - a button per link, which puts the Neuroglancer card's camera on that merge;
+ * - a button per link, which puts the Neuroglancer card's camera on that merge — E steps through
+ *   them;
  * - the three verdicts. Q, W, Y judge the row under the cursor and move on (G moves on alone),
  *   through the keys Proofread Merges uses (`useReviewKeys`);
  * - where the search is on the orphan now, which piece and how many of its ends are done; an
@@ -72,6 +73,7 @@ import {
   rejectedText,
   cursorRow,
   shownChain,
+  nextLink,
   stepOn,
   withChainVerdict,
 } from '../../packs/seam/orphanReview'
@@ -438,12 +440,25 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     node.id,
     (key: ReviewKey) => {
       if (!row) return
-      if (key !== 'accept' && key !== 'reject' && key !== 'unsure' && key !== 'skip') {
-        const keys = [...CHAIN_VERDICTS.map(keyOf), shortcutKeys('review-skip')].join(', ')
-        setNotice(`Review Orphans takes ${keys}: accept, reject, unsure and move on.`)
+      const path = chain && pathKey(chain)
+      // E: the camera on the chain's next link, the row staying where it is.
+      if (key === 'link') {
+        const to = nextLink(chain, step)
+        if (to === undefined) setNotice('This chain has no other link to go to.')
+        else setParams(node.id, cursorOf(at, path, to))
         return
       }
-      const path = chain && pathKey(chain)
+      if (key !== 'accept' && key !== 'reject' && key !== 'unsure' && key !== 'skip') {
+        const keys = [
+          ...CHAIN_VERDICTS.map(keyOf),
+          shortcutKeys('review-skip'),
+          shortcutKeys('review-link'),
+        ].join(', ')
+        setNotice(
+          `Review Orphans takes ${keys}: accept, reject, unsure, move on and next link.`,
+        )
+        return
+      }
       /*
        * A row standing in for a cursor that names no listed orphan (none picked yet, or a filter
        * took it away) is the *first listed*, and while the search runs that changes with every
@@ -912,7 +927,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
                * by the theme: it goes the other way on a light card.
                */
               style={{ borderColor: sequentialColor(1 - link.conf, props.mode, 'red') }}
-              title={`Merge ${k + 1}: ${link.from} → ${link.to}, conf ${link.conf.toFixed(3)}. The stronger the outline, the weaker the link.`}
+              title={`Merge ${k + 1}: ${link.from} → ${link.to}, conf ${link.conf.toFixed(3)}. The stronger the outline, the weaker the link. ${shortcutKeys('review-link')} steps through them.`}
             >
               {k + 1}
             </button>

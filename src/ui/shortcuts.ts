@@ -294,7 +294,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
      * a neuroglancer frame too, which hands them back (`REVIEW_KEY_CODES`).
      */
     title: 'Review cards',
-    note: 'With a Proofread Merges or Review Orphans card open, in Neuroglancer too. A verdict key moves on to the next row without one. Ends and Ignore are Proofread Merges’ alone.',
+    note: 'With a Proofread Merges or Review Orphans card open, in Neuroglancer too. A verdict key moves on to the next row without one. Ends and Ignore are Proofread Merges’ alone, the next link Review Orphans’.',
     items: [
       { id: 'review-accept', chords: reviewChord('accept'), label: 'Accept' },
       { id: 'review-reject', chords: reviewChord('reject'), label: 'Reject' },
@@ -315,6 +315,12 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         id: 'review-skip',
         chords: reviewChord('skip'),
         label: 'Skip to the next row without a verdict',
+      },
+      {
+        id: 'review-link',
+        chords: reviewChord('link'),
+        label: 'Next link in the chain',
+        hint: 'Review Orphans: the camera moves on to the next merge, back to the first after the last',
       },
       {
         id: 'pick-segment',

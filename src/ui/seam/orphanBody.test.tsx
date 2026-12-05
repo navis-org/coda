@@ -371,6 +371,16 @@ describe('the orphan card', () => {
     expect(params()).toMatchObject({ chain: '101/501/900', step: 2 })
   })
 
+  it('steps the camera along the chain’s links with E, and round again', () => {
+    draw({ orphan: '101', chain: '101/501/900' })
+    key('KeyE')
+    expect(params()).toMatchObject({ orphan: '101', chain: '101/501/900', step: 2 })
+    key('KeyE')
+    expect(params()).toMatchObject({ chain: '101/501/900', step: 1 })
+    // No verdict: E only moves the camera.
+    expect(params().verdicts).toBe('')
+  })
+
   it('judges the whole chain, and a second press clears it', () => {
     draw({ orphan: '101', chain: '101/501/900' })
     const accept = rows()[0]!.querySelector('[data-verdict="accept"]') as HTMLButtonElement

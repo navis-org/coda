@@ -1441,6 +1441,13 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   // The cursor moved by a key is scrolled to once the list has drawn it.
   const followCursor = useRef(false)
   useReviewKeys(node.id, (key) => {
+    // A tip's row has one candidate, no chain of links to step through.
+    if (key === 'link') {
+      setNotice(
+        `${shortcutKeys('review-link')} steps through a chain’s links on Review Orphans.`,
+      )
+      return
+    }
     /*
      * Not under a Submit window, this card's or another's: it covers the buttons, and its own
      * viewer hands the keys back like any frame — a verdict changed under the plan being confirmed

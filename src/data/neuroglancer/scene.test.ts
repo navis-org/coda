@@ -1365,18 +1365,14 @@ describe('the dashboard tab keys', () => {
         shiftKey: false,
         ...mods,
       })
-    expect(['KeyQ', 'KeyW', 'KeyT', 'KeyY', 'KeyU', 'KeyG'].map((code) => key(code))).toEqual([
-      'accept',
-      'reject',
-      'ends',
-      'unsure',
-      'ignore',
-      'skip',
-    ])
-    // Shift with a letter is a neuroglancer tool, and E and R rotate.
+    expect(
+      ['KeyQ', 'KeyW', 'KeyT', 'KeyY', 'KeyU', 'KeyG', 'KeyE'].map((code) => key(code)),
+    ).toEqual(['accept', 'reject', 'ends', 'unsure', 'ignore', 'skip', 'link'])
+    // Shift with a letter is a neuroglancer tool; R, rotating, is left to it.
     expect(key('KeyQ', { shiftKey: true })).toBeUndefined()
     expect(key('KeyQ', { ctrlKey: true })).toBeUndefined()
-    expect(key('KeyE')).toBeUndefined()
+    expect(key('KeyE', { shiftKey: true })).toBeUndefined()
+    expect(key('KeyR')).toBeUndefined()
     expect(key('KeyJ')).toBeUndefined()
   })
 })

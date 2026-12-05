@@ -72,7 +72,7 @@ Two tags warn about accepted chains before anything is merged:
 
 ### Reviewing from the keyboard
 
-With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsure; each then moves to the next orphan with no verdict. **G** moves on without one. Ctrl+Z takes back the verdict and the move together. These are Proofread Merges' keys, and with both cards open they go to the one you expanded, pinned or selected.
+With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsure; each then moves to the next orphan with no verdict. **G** moves on without one, and **E** puts the camera on the chain's next link, back to the first after the last. Ctrl+Z takes back the verdict and the move together. These are Proofread Merges' keys, and with both cards open they go to the one you expanded, pinned or selected.
 
 ## Rejected chains
 

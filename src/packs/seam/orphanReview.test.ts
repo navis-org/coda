@@ -14,6 +14,7 @@ import {
   currentTable,
   decodeChainVerdicts,
   encodeChainVerdicts,
+  nextLink,
   nextToJudge,
   orphanRows,
   rejectedByOrphan,
@@ -228,5 +229,29 @@ describe('the node', () => {
     expect(def.asReference!(params, 'current')).toBeUndefined()
     // Nothing sent answers as nothing wired, so the wire alone re-runs nothing.
     expect(def.asReference!({ ...params, sent: '' }, 'rejected')).toBeUndefined()
+  })
+})
+
+describe('the link E moves to', () => {
+  const three = chain(['1', '2', '3', '900'])
+
+  it('is the next, back to the first after the last', () => {
+    expect([1, 2, 3].map((step) => nextLink(three, step))).toEqual([2, 3, 1])
+  })
+
+  it('passes a link with no contact, as its disabled button cannot be clicked', () => {
+    const blind = {
+      ...three,
+      links: three.links.map((link, i) =>
+        i === 1 ? { ...link, refs: [{ ...link.refs[0]!, contactNm: null }] } : link,
+      ),
+    }
+    expect(nextLink(blind, 1)).toBe(3)
+    expect(nextLink(blind, 3)).toBe(1)
+  })
+
+  it('is none on a one-link chain, or where there is no chain', () => {
+    expect(nextLink(chain(['1', '900']), 1)).toBeUndefined()
+    expect(nextLink(undefined, 1)).toBeUndefined()
   })
 })

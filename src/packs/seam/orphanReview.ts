@@ -250,6 +250,23 @@ export function cursorRow(rows: readonly OrphanRow[], orphan: string): number {
 export const stepOn = (chain: Chain<LinkContact> | undefined, step: number): number =>
   Math.min(Math.max(Math.floor(step) || 1, 1), Math.max(chain?.links.length ?? 1, 1))
 
+/**
+ * The link `E` moves the camera to from `step` (user, 2026-12-05): the next one with a contact to
+ * go to, back to the first after the last — a link without one has its button disabled, so the
+ * key passes it by as a click cannot reach it. Undefined where no other link has a contact.
+ */
+export function nextLink(
+  chain: Chain<LinkContact> | undefined,
+  step: number,
+): number | undefined {
+  const count = chain?.links.length ?? 0
+  for (let k = 1; k < count; k++) {
+    const to = ((step - 1 + k) % count) + 1
+    if (chain!.links[to - 1]!.refs[0]?.contactNm) return to
+  }
+  return undefined
+}
+
 /** The chain of `row` the card shows: the one `path` names, else the best. */
 export function shownChain(
   row: OrphanRow | undefined,
