@@ -9,7 +9,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { NodeDefinition, ParamDef, ParamValues } from '../../core/node'
-import { defaultParams, visibleParams } from '../../core/node'
+import { columnsAdmit, defaultParams, makeInferContext, visibleParams } from '../../core/node'
+import { T, column, tableSchema } from '../../core/types'
 import { listableNodeDefs, requireNodeDef } from '../../core/registry'
 import '../../nodes'
 import type { CompositeRow, ParamRow } from './paramGroups'
@@ -18,6 +19,7 @@ import {
   bucketParams,
   facetLabel,
   groupParams,
+  panelTabs,
   paramsForPanel,
   railParams,
 } from './paramGroups'
@@ -594,5 +596,26 @@ describe('the 3D View’s per-node colour modes', () => {
     if (points?.kind !== 'enum' || !Array.isArray(points.options))
       throw new Error('expected options')
     expect(points.options.map((o) => o.value)).not.toContain('nodeValue')
+  })
+})
+
+describe("the styling sidebar asks a param's columns (`whenColumns`)", () => {
+  // The card and the inspector ask `paramShown`; the sidebar is where `Log X` and `Aspect`
+  // mostly live, so it has to ask too, or a date axis offers a log scale that does nothing.
+  const scatter = requireNodeDef('out.scatter')
+  const axesTab = (x: string) => {
+    const params = { ...defaultParams(scatter), x, y: 'n' }
+    const ctx = makeInferContext(scatter, params, {
+      in: T.table(tableSchema(column('when', 'time'), column('k', 'f64'), column('n', 'i64'))),
+    })
+    const tabs = panelTabs(scatter, params, 'auto', (p) => columnsAdmit(p, scatter, ctx))
+    const axes = tabs.find((t) => t.id === 'axes')
+    return axes ? axes.rows.flatMap((r) => (r.kind === 'single' ? [r.param.id] : [])) : []
+  }
+
+  it('drops Log X and Aspect for a time X, and keeps them for a number', () => {
+    expect(axesTab('when')).not.toContain('xLog')
+    expect(axesTab('when')).not.toContain('aspect')
+    expect(axesTab('k')).toEqual(expect.arrayContaining(['xLog', 'aspect']))
   })
 })

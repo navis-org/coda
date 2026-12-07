@@ -541,6 +541,7 @@ uses it ([ml.md](ml.md)).
 
 | File                                         | Covers                                                                                               |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ui/viewers/timeAxis.test.ts`  | calendar ticks for a time X: steps from hours to years, Monday weeks, quarters, labels as fine as needed |
 | `ui/viewers/ambientOcclusion.test.ts`        | the AO pass's override of an undeclared three method, and its sizing helpers                         |
 | `ui/viewers/arborPlot.test.ts`               | the arbor plot's arithmetic: fit, zoom/pan, picking, synapse marks, widths                           |
 | `ui/viewers/arborScene.test.ts`              | the arbor plot's scene: colouring, branch groups, the synapse key, SVG                               |
@@ -594,6 +595,7 @@ uses it ([ml.md](ml.md)).
 | `ui/viewers/scatterDraw.test.ts`             | scatter markers, batching, exported SVG                                                              |
 | `ui/viewers/scatterLabels.test.ts`           | scatter point-label placement                                                                        |
 | `ui/viewers/scatterPlot.test.ts`             | scatter scales, culling, trend, lasso                                                                |
+| `ui/viewers/scatterGl.test.ts`               | the GPU pass declines where float32 cannot place a mark within a quarter pixel (a time X zoomed in)  |
 | `ui/viewers/scatterRaster.test.ts`           | the scatter CPU pixel pass, and the GPU pass declining without WebGL2                                |
 | `ui/viewers/scatterRebuild.test.tsx`         | scatter rebuilds: nothing on an unrelated render, frame not marks on pan                             |
 | `ui/viewers/scatterViewer.test.tsx`          | the scatter caption, legend, tooltip and search                                                      |

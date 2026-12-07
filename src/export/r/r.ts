@@ -337,3 +337,11 @@ export function rMs(x: string): string {
 export function rTimesAsText(times: readonly string[]): string {
   return `mutate(across(all_of(${rVector(times)}), \\(x) ${rIsoText('x')}))`
 }
+
+/**
+ * A ggplot layer added only if `column` is not a time — `pyUnlessTime`'s twin, for an X-axis
+ * setting a time drops where X's type is not known at export. `NULL` adds nothing to a plot.
+ */
+export function rUnlessTime(column: string, layer: string): string {
+  return `(if (inherits(${column}, "POSIXct")) NULL else ${layer})`
+}

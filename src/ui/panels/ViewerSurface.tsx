@@ -41,8 +41,8 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { GraphNode } from '../../core/graph'
-import type { NodeDefinition } from '../../core/node'
-import { makeInferContext } from '../../core/node'
+import type { NodeDefinition, ParamDef } from '../../core/node'
+import { columnsAdmit, makeInferContext } from '../../core/node'
 import { firstOutputPort } from '../../core/ports'
 import { filledParams, getNodeDef } from '../../core/registry'
 import { describeValue } from '../../core/values'
@@ -229,10 +229,12 @@ export function ViewerSurface({
   // `railParams` in `paramGroups.ts`, which is where this policy is stated and tested. Note it
   // answers empty for a node with `ownControls`, which takes the tabbed sidebar with it below —
   // both are built from the same params, and a body that already carries them needs neither.
-  const rail = railParams(def, node.params)
+  // `whenColumns` too, so `Log X` is not offered on a date axis (`columnsAdmit`).
+  const shown = (p: ParamDef) => columnsAdmit(p, def, ctx)
+  const rail = railParams(def, node.params, shown)
   // Grouped nodes take the sidebar; everything else keeps the rail it has always had. Neither the
   // sidebar nor the tab strip that opens it fits a frame that asked for the rail — see `controls`.
-  const tabs = panelTabs(def, node.params, controls)
+  const tabs = panelTabs(def, node.params, controls, shown)
   const showRail =
     rail.length > 0 && (controls === 'auto' ? tabs.length === 0 : controls === 'rail')
   // Falling back to the first tab rather than storing a reset makes an id that no longer

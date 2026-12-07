@@ -210,9 +210,14 @@ export function paramsForPanel(def: NodeDefinition): (param: ParamDef) => boolea
  *   gets this rail, is where that looking happens. The rail marks each such item, as the sidebar
  *   puts a note on the tab.
  */
-export function railParams(def: NodeDefinition, params: ParamValues): ParamDef[] {
+export function railParams(
+  def: NodeDefinition,
+  params: ParamValues,
+  shown: (param: ParamDef) => boolean = () => true,
+): ParamDef[] {
   if (def.ownControls) return []
-  return visibleParams(def, params).filter(paramsForPanel(def))
+  const admits = paramsForPanel(def)
+  return visibleParams(def, params).filter((p) => admits(p) && shown(p))
 }
 
 /**
@@ -232,9 +237,11 @@ export function panelTabs(
   def: NodeDefinition,
   params: ParamValues,
   controls: 'auto' | 'rail' | 'hidden',
+  shown: (param: ParamDef) => boolean = () => true,
 ): ReturnType<typeof groupParams> {
   if (controls !== 'auto' || def.ownControls || !def.paramGroups?.length) return []
-  return groupParams(def, params, paramsForPanel(def))
+  const admits = paramsForPanel(def)
+  return groupParams(def, params, (p) => admits(p) && shown(p))
 }
 
 /**

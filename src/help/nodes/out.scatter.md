@@ -1,10 +1,12 @@
-The Scatter Plot plots two numeric columns against each other, with colour, size and shape available as additional channels. It is the usual way to look at an [Embedding](#core.embed) (UMAP), but works on any table. The input table passes through to the `Table` output unchanged, and points you lasso come out of `Selected`.
+The Scatter Plot plots two numeric columns against each other, or a numeric column against a time, with colour, size and shape available as additional channels. It is the usual way to look at an [Embedding](#core.embed) (UMAP), but works on any table. The input table passes through to the `Table` output unchanged, and points you lasso come out of `Selected`.
 
 ## Drawing and export
 
 Every row is drawn, however large the table: a whole-dataset embedding of more than a hundred thousand neurons still pans smoothly. With more than 10,000 points in view the marks are drawn as pixels; zoom in and they become exact shapes again.
 
 `Log X` and `Log Y` put an axis on a log scale. Values at or below zero can't be shown on a log axis and are dropped; the caption says how many. For an embedding, set `Aspect` to "equal scale" so both axes use the same units per pixel.
+
+If `X` is a time column, the axis is ticked in calendar steps (years, months, weeks from Monday, days, hours and so on) and labelled only as finely as the step needs, e.g. `2024-06` or `14:00`, as on the [Line Chart](#out.lineChart). Times are in UTC. `Log X` and `Aspect` do not apply to a time and are hidden.
 
 Export (SVG, PDF, PNG) redraws the current view. With more than 10,000 points in view, the exported points are a single high-resolution image inside an otherwise vector file, because a file with a hundred thousand vector shapes is too slow to open in most programs. Tick `Vector marks` if you want every point as a vector shape regardless.
 

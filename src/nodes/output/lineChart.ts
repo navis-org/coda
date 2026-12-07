@@ -1,5 +1,5 @@
 /**
- * Line Chart: numeric columns against one numeric X, a line each — voltage traces against time, a
+ * Line Chart: numeric columns against one numeric or time X, a line each — voltage traces against time, a
  * measure along a path, anything where the order along X is the point.
  *
  * **A tap**: the table passes through by identity and every param is presentational, so nothing
@@ -18,9 +18,9 @@ registerNode({
   label: 'Line Chart',
   category: 'visualisation',
   description:
-    'Plot numeric columns against one numeric X as lines: one per Y column, per series value, or both. Voltage traces, time courses, profiles.',
+    'Plot numeric columns against one numeric or time X as lines: one per Y column, per series value, or both. Voltage traces, time courses, counts per month.',
   guide:
-    'Draws one line per Y column against a numeric X, or one per value of a Series column for a long table — or both. With no Y picked it draws every numeric column, so a table of traces such as Simulate Model’s needs no setting; Y2 puts columns in other units, such as a current, dashed on a second axis. Long lines keep every spike.',
+    'Draws one line per Y column against a numeric or time X (a time draws as dates), or one per value of a Series column for a long table — or both. With no Y picked it draws every numeric column, so a table of traces such as Simulate Model’s needs no setting; Y2 puts columns in other units, such as a current, dashed on a second axis. Long lines keep every spike.',
   cost: 'cheap',
   defaultSize: { width: 560, height: 380 },
 
@@ -39,11 +39,12 @@ registerNode({
       kind: 'column',
       label: 'X',
       from: 'in',
-      dtypes: NUMERIC_DTYPES,
+      // A time column too: a date axis, e.g. edits per month out of a Group By.
+      dtypes: [...NUMERIC_DTYPES, 'time'],
       default: '',
       presentational: true,
       group: 'axes',
-      help: 'The axis the lines run along, e.g. time `t` on a table of traces.',
+      help: 'The axis the lines run along, e.g. time `t` on a table of traces, or a time column, drawn as dates (UTC).',
     },
     {
       id: 'ys',
@@ -80,6 +81,8 @@ registerNode({
       default: false,
       presentational: true,
       group: 'axes',
+      // A date axis has no log scale; the viewer draws one linear.
+      whenColumns: { param: 'x', dtypes: NUMERIC_DTYPES },
       help: 'A log scale for X. Values at or below zero are dropped; the caption counts them.',
     },
     {

@@ -15,11 +15,13 @@ import type { TableSchema } from '../../core/types'
 import { encodeRange } from '../../nodes/lib/chartSelection'
 import { encodeClauses, resolveFilters } from '../../nodes/lib/tableFilter'
 import { readColorSpec } from '../../nodes/lib/encodingParams'
+import { column, tableSchema } from '../../core/types'
 import {
   barChartPlan,
   dendrogramSelection,
   distributionPlan,
   histogramPlan,
+  lineChartPlan,
   neuroglancerPlan,
   pickedIds,
   piePlan,
@@ -240,5 +242,66 @@ describe("a Neuroglancer node's colours", () => {
       kind: 'none',
     })
     expect(colors({ segmentColorMode: 'literal' }, false)).toEqual({ kind: 'none' })
+  })
+})
+
+describe("the Line Chart's Log X", () => {
+  // A stored Log X survives the param being hidden for a time X, so the plan drops it itself:
+  // `scale_x_log10()` on a POSIXct, or `plt.xscale('log')` on datetimes, would error or mislead.
+  const plan = (x: string) =>
+    lineChartPlan(
+      fakeNeutralContext({
+        type: 'out.lineChart',
+        params: { x, ys: ['n'], xLog: true },
+        schemas: {
+          in: tableSchema(column('month', 'time'), column('t', 'f64'), column('n', 'i64')),
+        },
+      }),
+    )
+
+  it('is dropped for a time X and kept for a number', () => {
+    const logOf = (x: string) => {
+      const built = plan(x)
+      return 'xLog' in built ? built.xLog : undefined
+    }
+    expect(logOf('month')).toBe(false)
+    expect(logOf('t')).toBe(true)
+  })
+})
+
+describe("the Scatter's time X", () => {
+  // Log X and an equal aspect survive the params being hidden, so the plan drops both for a
+  // time X, as the viewer does.
+  const plan = (x: string) =>
+    scatterPlan(
+      fakeNeutralContext({
+        type: 'out.scatter',
+        params: { x, y: 'n', xLog: true, yLog: true, aspect: 'equal' },
+        schemas: {
+          in: tableSchema(column('month', 'time'), column('t', 'f64'), column('n', 'i64')),
+        },
+      }),
+    ).drawn
+
+  it('draws a time X on a date axis, with no log scale and no equal aspect', () => {
+    expect(plan('month')).toEqual({
+      x: 'month',
+      y: 'n',
+      xTime: true,
+      xLog: false,
+      yLog: true,
+      equalAspect: false,
+    })
+    expect(plan('t')).toMatchObject({ xTime: false, xLog: true, equalAspect: true })
+  })
+
+  it('leaves an X whose type is not known to the code, drawing the axes as asked', () => {
+    const unknown = scatterPlan(
+      fakeNeutralContext({
+        type: 'out.scatter',
+        params: { x: 'created', y: 'n', xLog: true },
+      }),
+    ).drawn
+    expect(unknown).toMatchObject({ xTime: 'unknown', xLog: true })
   })
 })

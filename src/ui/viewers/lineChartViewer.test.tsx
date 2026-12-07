@@ -120,6 +120,42 @@ describe('LineChartViewer', () => {
     expect(screen.getByText('0.2')).toBeTruthy()
   })
 
+  it('draws a time X on calendar ticks, and never on a log scale', () => {
+    const day = Date.UTC(2024, 5, 3)
+    const edits = makeTable(tableSchema(column('when', 'time'), column('n', 'i64')), {
+      when: [day, day + 86_400_000, day + 2 * 86_400_000, day + 3 * 86_400_000],
+      n: [3, 5, 4, 6],
+    })
+    const { container } = render(<LineChartViewer table={edits} x="when" ys={['n']} xLog />)
+    // Every row drawn: a log scale would refuse none of these, but would place them as 1.7e12.
+    expect(screen.getByText('1 line · 4 points')).toBeTruthy()
+    expect(screen.queryByText(/not plotted/)).toBeNull()
+    const ticks = [...container.querySelectorAll('text')].map((t) => t.textContent)
+    expect(ticks).toContain('2024-06-04')
+  })
+
+  it("names each line's own time where its nearest sample is at another", () => {
+    // A by month on Jan and Mar, B on Feb: hovering on Feb reads A from a month beside it.
+    const month = (m: number) => Date.UTC(2024, m, 1)
+    const counts = makeTable(
+      tableSchema(column('when', 'time'), column('n', 'i64'), column('who', 'str')),
+      { when: [month(0), month(2), month(1)], n: [3, 5, 4], who: ['A', 'A', 'B'] },
+    )
+    const { container } = render(
+      <LineChartViewer table={counts} x="when" ys={['n']} series="who" />,
+    )
+    const zoom = 800 / 1200
+    const across = (month(1) - month(0)) / (month(2) - month(0))
+    fireEvent.mouseMove(container.querySelector('svg')!, {
+      clientX: (54 + (800 - 70) * across) * zoom,
+      clientY: 100 * zoom,
+    })
+    const tooltip = container.querySelector('.chart-tooltip')!.textContent ?? ''
+    expect(tooltip).toMatch(/^when 2024-02-01/)
+    expect(tooltip).toMatch(/B 4(?! at)/)
+    expect(tooltip).toMatch(/A [35] at 2024-0[13]-01/)
+  })
+
   it('says when there is nothing to draw', () => {
     const empty = makeTable(tableSchema(column('t', 'f64'), column('v', 'f64')), {
       t: [null],

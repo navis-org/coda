@@ -31,7 +31,15 @@ import { CHART_INK, chartSurface } from '../../style/colors'
 import { currentMode } from '../useThemeMode'
 import { rampLabel, resolveColor, resolveShape, resolveSize } from '../../style/encoding'
 import { exportBaseName as makeBaseName, tableToCsvParts } from '../export'
-import { formatCell, formatCompact, formatNumber, plural } from '../../style/format'
+import {
+  cellFormatter,
+  formatCompact,
+  formatNumber,
+  formatTableCell,
+  plural,
+} from '../../style/format'
+import { xSettingApplies } from '../../nodes/lib/chartAxes'
+import { findColumn } from '../../core/types'
 import { GestureMarquee } from './GestureMarquee'
 import { ColorKey, ShapeKey, SizeKey } from './LegendKeys'
 import type { LegendItem } from './scatterDraw'
@@ -133,9 +141,9 @@ export function ScatterViewer({
   table,
   xColumn,
   yColumn,
-  xScale,
+  xScale: xScaleAsked,
   yScale,
-  aspect,
+  aspect: aspectAsked,
   color,
   size,
   shape,
@@ -183,6 +191,10 @@ export function ScatterViewer({
 
   const xValues = table.data[xColumn]
   const yValues = table.data[yColumn]
+  // A time X is a calendar axis: no log scale, no equal aspect (`xSettingApplies`).
+  const xIsTime = findColumn(table.schema, xColumn)?.dtype === 'time'
+  const xScale: ScaleKind = xSettingApplies(xIsTime, xScaleAsked === 'log') ? 'log' : 'linear'
+  const aspect = xSettingApplies(xIsTime, aspectAsked === 'equal') ? 'equal' : 'fit'
 
   // --- encodings ---------------------------------------------------------
   /*
@@ -264,9 +276,10 @@ export function ScatterViewer({
       plot,
       ...(framed ? { view: framed } : {}),
       aspect,
+      xTime: xIsTime,
       trendColor: ink.primary,
     })
-  }, [marks, plot, framed, aspect, ink.primary])
+  }, [marks, plot, framed, aspect, xIsTime, ink.primary])
 
   const hitIndex = useMemo(() => (spec ? buildHitIndex(spec) : undefined), [spec])
 
@@ -307,14 +320,11 @@ export function ScatterViewer({
     | undefined => {
     if (!stableLabels || !spec) return undefined
     if (!labelsApply(spec, stableLabels.limit)) return { withheld: true }
+    // The column looked up once, not per mark.
+    const label = labelColumn ? cellFormatter(table, labelColumn) : keyAt
     const { requests, obstacles } = labelRequests(
       spec,
-      (mark) => {
-        const row = spec.marks.rows[mark]!
-        return labelColumn
-          ? formatCell(table.data[labelColumn]?.[row] ?? null, labelColumn)
-          : keyAt(row)
-      },
+      (mark) => label(spec.marks.rows[mark]!),
       measureLabel,
       (mark) => (selectedIndices.has(mark) ? 0 : 1),
     )
@@ -361,9 +371,9 @@ export function ScatterViewer({
   // column of 129,325 rows through `toLocaleString` was 1.5 s a keystroke, matching it 4 ms.
   const searchTexts = useMemo(() => {
     if (!searching || !marks) return undefined
-    const column = prefs.column && prefs.column in table.data ? prefs.column : labelColumn
-    const text = (row: number) =>
-      column ? formatCell(table.data[column]?.[row] ?? null, column) : ''
+    const name = prefs.column && prefs.column in table.data ? prefs.column : labelColumn
+    // The column looked up once, not per mark: a time is drawn as one.
+    const text = name ? cellFormatter(table, name) : () => ''
     return {
       names: Array.from(marks.rows, text),
       // The id alongside the label, unless one column was picked to search instead.
@@ -872,37 +882,30 @@ export function ScatterViewer({
       {tipped && hoveredRow !== undefined && (
         <ChartTooltip at={tipped}>
           <strong>
-            {labelColumn
-              ? formatCell(table.data[labelColumn]?.[hoveredRow] ?? null, labelColumn)
-              : keyAt(hoveredRow)}
+            {labelColumn ? formatTableCell(table, labelColumn, hoveredRow) : keyAt(hoveredRow)}
           </strong>
           <TooltipRow swatch={colors.at(hoveredRow)}>
-            {xColumn}: {formatNumber(cellNumber(xValues[hoveredRow]))}
+            {xColumn}:{' '}
+            {xIsTime
+              ? formatTableCell(table, xColumn, hoveredRow)
+              : formatNumber(cellNumber(xValues[hoveredRow]))}
           </TooltipRow>
           <TooltipRow>
             {yColumn}: {formatNumber(cellNumber(yValues[hoveredRow]))}
           </TooltipRow>
           {stableColor.column && (
             <TooltipRow>
-              {stableColor.column}:{' '}
-              {formatCell(
-                table.data[stableColor.column]?.[hoveredRow] ?? null,
-                stableColor.column,
-              )}
+              {stableColor.column}: {formatTableCell(table, stableColor.column, hoveredRow)}
             </TooltipRow>
           )}
           {shapes.legend && shapes.legend.column !== stableColor.column && (
             <TooltipRow>
-              {shapes.legend.column}:{' '}
-              {formatCell(
-                table.data[shapes.legend.column]?.[hoveredRow] ?? null,
-                shapes.legend.column,
-              )}
+              {shapes.legend.column}: {formatTableCell(table, shapes.legend.column, hoveredRow)}
             </TooltipRow>
           )}
           {extraTipColumns.map((name) => (
             <TooltipRow key={name}>
-              {name}: {formatCell(table.data[name]?.[hoveredRow] ?? null, name)}
+              {name}: {formatTableCell(table, name, hoveredRow)}
             </TooltipRow>
           ))}
         </ChartTooltip>

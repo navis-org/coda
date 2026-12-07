@@ -111,6 +111,28 @@ interface Uploaded {
   count: number
 }
 
+/** float32's spacing over a 24-bit significand, relative to the value. */
+const FLOAT32_STEP = 2 ** -23
+
+/**
+ * Whether every uploaded position, held as float32 less the centre, lands within a quarter device
+ * pixel at this scale (`sx`, `sy` in device pixels per unit).
+ */
+export function placesExactly(
+  marks: Pick<ScatterMarks, 'extent'>,
+  set: { readonly cx: number; readonly cy: number },
+  sx: number,
+  sy: number,
+): boolean {
+  if (!marks.extent) return true
+  const { x, y } = marks.extent
+  const reachX = Math.max(Math.abs(x.min - set.cx), Math.abs(x.max - set.cx))
+  const reachY = Math.max(Math.abs(y.min - set.cy), Math.abs(y.max - set.cy))
+  return (
+    reachX * FLOAT32_STEP * Math.abs(sx) <= 0.25 && reachY * FLOAT32_STEP * Math.abs(sy) <= 0.25
+  )
+}
+
 /** One marks set's upload, with the centre its positions were taken relative to. */
 interface UploadedMarks extends Uploaded {
   cx: number
@@ -428,6 +450,11 @@ export function drawMarksGl(
 
   // The centre folded into the offset in float64, so float32 only ever sees small numbers.
   const { sx, ox, sy, oy } = viewAffine(view, plot)
+  // Less the centre is small next to the extent, but not next to every view: a time X spanning
+  // years zoomed to seconds (float32 holds 4.7e10 ms to 4 s), or a cluster beside one far
+  // outlier. Where a position cannot land within a quarter pixel, the CPU raster draws instead,
+  // from the float64 `px`/`py` that hover and the lasso use too.
+  if (!placesExactly(marks, set, sx * ratio, sy * ratio)) return false
   gl.uniform2f(uniforms.scale, sx, sy)
   gl.uniform2f(uniforms.offset, ox + set.cx * sx, oy + set.cy * sy)
   gl.uniform2f(uniforms.origin, box.originX, box.originY)

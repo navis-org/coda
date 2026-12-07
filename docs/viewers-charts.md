@@ -220,6 +220,37 @@ state distinguishes _not known yet_ from _nothing to pick_. See invariant 5's co
 the marks have not been looked at by anyone; what is checked is the geometry, the exported SVG
 and the caption. Same standing as the WebGL viewers.
 
+### A time X (2026-12-07)
+
+`X` takes a `time` column too ([nodes-tables.md](nodes-tables.md), "The time dtype"); `Y` stays a
+quantity. The axis is the Line Chart's: both call `xAxisTicks` (`scatterPlot.ts`: `timeTicks` at
+one tick per 120 px, or numbers) and `tickAnchor`; the Scatter through `buildScatter`'s `xTime`,
+which gives the spec its `xTickLabels` — the one list both the canvas and the SVG export write, so
+they cannot spell a tick differently. The tooltip
+writes the cell as the table does. **`Log X` and `Aspect` are hidden for one** (`whenColumns`) and
+ignored if stored — one rule, `xSettingApplies` (`nodes/lib/chartAxes.ts`), asked by both viewers
+and both plans (`lineChartPlan`, `scatterPlan`): a calendar has no log and no unit to equalise against Y. Epoch milliseconds survive the trend, whose fit is centred (`fitLine`), and
+mostly the GPU pass, which uploads float32 positions less the data's centre: three years hold the
+farthest mark to ~4 s, a hundredth of a pixel at the narrowest window 10,000 marks of a real log
+fill. Where a position cannot land within a quarter pixel (a cluster beside one stray timestamp,
+zoomed to seconds) the pass declines (`placesExactly`) and the CPU raster draws from the float64
+positions hover and the lasso use.
+
+The exports: seaborn and ggplot2 draw a datetime X as dates as they are, and `geom_smooth(lm)`
+fits POSIXct as it is. **seaborn's `regplot` cannot multiply a datetime**, so a time X's trend is
+fitted on `mdates.date2num(x.dt.tz_convert(None))` — matplotlib's date units, so the line lands on
+the points; the zone is dropped first because `date2num` throws on a missing time in a zoned
+column and gives NaN (dropped, as the canvas drops it) in a plain one. An X whose type is not
+known at export (an Upload's rows are in the browser) is asked when the cell runs
+(`isinstance(x.dtype, pd.DatetimeTZDtype)`), `scatterPlan.xTime` being `'unknown'` — for the
+trend, and for a stored `Log X` and equal aspect too (`pyUnlessTime`/`rUnlessTime`; ggplot2 4
+keeps `coord_equal` as `ratio = 1` on a `CoordCartesian`). Run on a time and a number X in both
+languages: date axis and no fixed aspect for the one, log and equal for the other. Both emitted
+documents were run on a CSV with a bad cell: canvas, seaborn and ggplot2 put the trend at
+3.5525 → 5.9829 at the first and last time. Drawn by `drawScatter` in Chrome and Firefox (a year,
+three days, 90 s across midnight at 1,136 px; 160 days and 4.5 s at 336 px): every tick label
+measured in the painter's font, none overlapping or off the canvas.
+
 ### Labels beside the points, and the tooltip's extra columns
 
 From BigClust: once at most `Label up to` (400) points are in view, each is named beside its dot
@@ -599,7 +630,7 @@ written and never once executed by a golden, with every coverage test passing �
 that the node *type* is in the graph, not that its cell reached the document. Hence two fixture
 nodes, and the plain one is fed from Connectivity.
 
-## Line Chart: numeric columns against one numeric X
+## Line Chart: numeric columns against one numeric or time X
 
 `out.lineChart` (`nodes/output/lineChart.ts`, `ui/viewers/LineChartViewer.tsx`, the rules in
 `ui/viewers/lineSeries.ts`). Built for voltage traces (the biophysics pack's Simulate Model), and
@@ -646,6 +677,31 @@ several-Y picker would turn a row into several marks and give each of those a sp
   the Heatmap's notes' rule rather than a refusal. The `(right)` tag is one constant (`Y2_TAG`,
   beside `yColumnsOf`) for the key, the crosshair and both legends. Both emitted cells were run on
   a synthetic table, the R one with a series too.
+- **X may be a `time` column** (2026-12-07; [nodes-tables.md](nodes-tables.md), "The time dtype"):
+  a date axis, for counts per month out of a Group By. Ticks are calendar steps (`timeAxis.ts`:
+  milliseconds, seconds through hours, days, weeks and fortnights counted from a fixed Monday
+  (1970-01-05) so they do not jump during a pan, months — a quarter on January, April, July,
+  October — years, and whole centuries past those, so millennia stay few), labelled only as finely
+  as the step needs (`2024`, `2024-06`, `2024-06-03`, `06-03 14:00`, `14:00:30.250`) and built from
+  the date's parts, so a year past 9999 is not cut short. **The finest step whose ticks in the
+  window number two to `count`** — counted, not the span divided, since `count` steps across hold
+  `count` or `count + 1` by where the window starts — or one over `count` where no calendar step
+  gives both (a 5 s window asking for two: 2 s gives three, 5 s one), and failing that the most
+  ticks a step gives within `count + 1`. Calendar steps grow by up to 2.5×, so a window can fall
+  between one giving too many and one giving too few: over 40,000 random windows (5 ms to a
+  century, `count` 2–6) none drew no tick and 1.2% one, against 14% one and 0.05% none before. A
+  time axis asks for one per 120 px, its labels being several times a number's width. A sub-day axis's first tick
+  carries the date, and so does a sub-minute tick after midnight; a lone X (every row on one date,
+  the viewer padding it half a millisecond each way) is that date, not `00:00:00`. The crosshair
+  shows the X of the row it reads nearest the pointer (`isoTime`), never the pointer cut to the
+  step, and a line whose nearest sample is at another time says `at …` on its own row. **`Log X` is
+  hidden for one** (`whenColumns` on `x`'s numeric dtypes; shown while X's type is unknown, so it
+  does not vanish until a run) and ignored if stored, in the viewer and the export plan alike. matplotlib and ggplot2 draw a datetime X as dates as they are; where X's type is not known at
+  export, a stored `Log X` is asked of the column when the code runs (`pyUnlessTime`,
+  `rUnlessTime`: `scale_x_log10()` on a POSIXct is an error). A time X's tick within 24 px of the
+  plot's edge is anchored inward (`tickAnchor`), or a date ran off the card (seen in Chrome:
+  `2024-0`); a number stays centred, short enough for the margin. Checked in Chrome and Firefox on Table from URL (`Time columns`) → Group By (month,
+  user) → Line Chart: four month ticks, three lines, the one unreadable cell counted.
 - **A tap**: every param presentational, the table through by identity with its `neurons`-ness.
 
 Measured in Chrome on Simulate Model's traces (1,001 samples, soma and three named record sites): four

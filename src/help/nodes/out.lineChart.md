@@ -1,4 +1,4 @@
-The Line Chart plots one or more numeric columns against a numeric X, one line each. Use it for any table where the order along X matters: voltage traces, a time course, a measure along a path, a profile. The input table passes through to the `Table` output unchanged.
+The Line Chart plots one or more numeric columns against a numeric or time X, one line each. Use it for any table where the order along X matters: voltage traces, a time course, a measure along a path, a profile. The input table passes through to the `Table` output unchanged.
 
 ## Choosing lines
 
@@ -12,6 +12,10 @@ You can use both at once: with two `Y` columns and a `Series` column you get eve
 ```coda-params
 out.lineChart: x, ys, series
 ```
+
+## Dates on X
+
+If `X` is a time column, the axis is ticked in calendar steps (years, months, weeks from Monday, days, hours and so on down to milliseconds) and labelled only as finely as the step needs, e.g. `2024-06` or `14:00`. Times are in UTC. To plot a count per day or per month, e.g. edits from a CAVE operations log, first group the rows with [Group By](#core.groupBy) and its `Time bucket`. `Log X` does not apply to a time and is hidden.
 
 ## A second Y axis
 

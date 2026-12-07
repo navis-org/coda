@@ -70,7 +70,7 @@ viewer:
   - [The one thing `validate` catches that the resolver cannot](viewers-charts.md#the-one-thing-validate-catches-that-the-resolver-cannot)
   - [What was checked in a real browser](viewers-charts.md#what-was-checked-in-a-real-browser-1)
   - [What the exporters do](viewers-charts.md#what-the-exporters-do)
-- [Line Chart: numeric columns against one numeric X](viewers-charts.md#line-chart-numeric-columns-against-one-numeric-x)
+- [Line Chart: numeric columns against one numeric or time X](viewers-charts.md#line-chart-numeric-columns-against-one-numeric-or-time-x)
 
 ## [viewers-matrix.md](viewers-matrix.md) — Heatmap, Dendrogram
 

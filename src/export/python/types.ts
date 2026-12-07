@@ -67,6 +67,7 @@ export type PyModule =
   | 'fishbrains'
   | 'networkx'
   | 'matplotlib'
+  | 'matplotlibDates'
   | 'seaborn'
   | 'scipyCluster'
   | 'scipyDistance'
@@ -102,6 +103,7 @@ export const MODULES: Record<PyModule, ModuleSpec> = {
   numpy: { statement: 'import numpy as np', pip: 'numpy' },
   networkx: { statement: 'import networkx as nx', pip: 'networkx' },
   matplotlib: { statement: 'import matplotlib.pyplot as plt', pip: 'matplotlib' },
+  matplotlibDates: { statement: 'import matplotlib.dates as mdates', pip: 'matplotlib' },
   seaborn: { statement: 'import seaborn as sns', pip: 'seaborn' },
   navis: { statement: 'import navis', pip: 'navis' },
   /*

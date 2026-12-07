@@ -40,9 +40,10 @@ registerNode({
   type: 'out.scatter',
   label: 'Scatter Plot',
   category: 'visualisation',
-  description: 'Plot two numeric columns against each other, with colour, size and shape.',
+  description:
+    'Plot two numeric columns against each other, or one against time, with colour, size and shape.',
   guide:
-    'Plots two numeric columns against each other, with optional colour, size and shape ' +
+    'Plots two numeric columns against each other, or one against a time on X, with optional colour, size and shape ' +
     'channels, log axes and a linear trend. Typically wired from Embedding or any table; points ' +
     'you lasso come out of Selected.',
   cost: 'cheap',
@@ -69,15 +70,16 @@ registerNode({
      * "the first compatible column", which is the same answer for both axes — so a scatter
      * node dropped on a neuron table would open drawing y against itself, a diagonal line
      * that looks like a broken viewer. `pre` and `post` are a real plot on the table this
-     * app is mostly about, and `resolveColumn` falls back to the first numeric column
-     * wherever they are absent, so nothing is worse off.
+     * app is mostly about, and `resolveColumn` falls back to the first compatible column (for
+     * X a number or a time, in schema order) wherever they are absent, so nothing is worse off.
      */
     {
       id: 'x',
       kind: 'column',
       label: 'X',
       from: 'in',
-      dtypes: NUMERIC_DTYPES,
+      // A time too, drawn on a calendar axis; Y stays a quantity.
+      dtypes: [...NUMERIC_DTYPES, 'time'],
       default: 'pre',
       presentational: true,
       group: 'axes',
@@ -101,6 +103,8 @@ registerNode({
       presentational: true,
       advanced: true,
       group: 'axes',
+      // A date axis has no log scale; the viewer draws one linear.
+      whenColumns: { param: 'x', dtypes: NUMERIC_DTYPES },
     },
     {
       id: 'yLog',
@@ -124,6 +128,8 @@ registerNode({
       presentational: true,
       advanced: true,
       group: 'axes',
+      // Time and a quantity share no unit to equalise; the viewer fits the card.
+      whenColumns: { param: 'x', dtypes: NUMERIC_DTYPES },
     },
 
     // --- points ----------------------------------------------------------
@@ -350,6 +356,13 @@ registerNode({
     // Before `columnsOfType`, which allocates: this runs on every keystroke and the two pickers
     // naming different columns is the case that always holds.
     if (!x || !y || x !== y) return []
+    // X also takes a time, which is the fix where there is one: a count over time.
+    const time = columnsOfType(schema, ['time'])[0]
+    if (time) {
+      return [
+        `\`X\` and \`Y\` are both "${x}", which draws a diagonal line. Pick "${time.name}" for \`X\` to plot it over time.`,
+      ]
+    }
     return columnsOfType(schema, NUMERIC_DTYPES).length === 1
       ? [
           `Only "${x}" is numeric, so \`X\` and \`Y\` are the same column. Add a second numeric column upstream.`,

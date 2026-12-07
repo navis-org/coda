@@ -329,3 +329,12 @@ export function pyTimesAsText(frame: string, times: readonly string[]): string {
   const columns = times.map((c) => `${pyStr(c)}: ${pyIsoText(`${frame}[${pyStr(c)}]`)}`)
   return `${frame}.assign(**{${columns.join(', ')}})`
 }
+
+/**
+ * `line` run only if `column` is not a time — for an X-axis setting a time drops (`xSettingApplies`)
+ * where the plan could not tell X's type at export (an Upload's rows are in the browser). A time is
+ * always a UTC-zoned column in these notebooks, so the zoned dtype is the test.
+ */
+export function pyUnlessTime(column: string, line: string): string {
+  return `if not isinstance(${column}.dtype, pd.DatetimeTZDtype): ${line}`
+}

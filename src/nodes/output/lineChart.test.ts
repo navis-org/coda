@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { EvalContext } from '../../core/node'
-import { defaultParams, makeInferContext } from '../../core/node'
+import { defaultParams, makeInferContext, paramShown } from '../../core/node'
 import { requireNodeDef } from '../../core/registry'
 import { T, column, tableSchema } from '../../core/types'
 import { makeTable } from '../../core/values'
@@ -34,5 +34,21 @@ describe('out.lineChart', () => {
   it('keeps a neuron table a neuron table', () => {
     const ctx = makeInferContext(def, defaultParams(def), { in: T.neurons(SCHEMA) })
     expect(def.inferOutputs!(ctx).out).toEqual(T.neurons(SCHEMA))
+  })
+})
+
+describe('a time X', () => {
+  const def = requireNodeDef('out.lineChart')
+  const schema = tableSchema(column('month', 'time'), column('t', 'f64'), column('n', 'i64'))
+  const ctxFor = (x: string) =>
+    makeInferContext(def, { ...defaultParams(def), x }, { in: T.table(schema) })
+
+  it('is offered as X, and hides Log X, which a date axis has no use for', () => {
+    const xParam = def.params!.find((p) => p.id === 'x')!
+    expect('dtypes' in xParam && xParam.dtypes).toContain('time')
+    const logX = def.params!.find((p) => p.id === 'xLog')!
+    const wired = new Set(['in'])
+    expect(paramShown(logX, def, wired, ctxFor('month'))).toBe(false)
+    expect(paramShown(logX, def, wired, ctxFor('t'))).toBe(true)
   })
 })

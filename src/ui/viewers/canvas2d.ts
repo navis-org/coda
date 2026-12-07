@@ -47,6 +47,9 @@ export function prepareCanvas(
   return context
 }
 
+/** An SVG `text-anchor` as a canvas `textAlign`, for a painter that writes both. */
+export const CANVAS_ALIGN = { start: 'left', middle: 'center', end: 'right' } as const
+
 /**
  * A canvas `font` in the app's own UI face. A canvas font string does not resolve CSS variables,
  * so `var(--font-ui)` in one silently falls back to the browser default; the family has to be

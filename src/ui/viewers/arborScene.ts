@@ -14,7 +14,7 @@
 import type { ArborShape } from '../../nodes/lib/arborLayout'
 import type { KeyTree } from '../../nodes/lib/arborOps'
 import type { PieceGeometry, PlotTransform, SubSegments, SynapseMarks } from './arborPlot'
-import { canvasFont } from './canvas2d'
+import { CANVAS_ALIGN, canvasFont } from './canvas2d'
 import { SVG_NS, element, svgRoot, textNode } from './svgElement'
 
 /** Straight segments (and arcs) drawn in one style. `lines` is x0, y0, x1, y1 per segment. */
@@ -485,8 +485,7 @@ export function paintScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   ctx.font = canvasFont(10.5)
   for (const text of scene.texts) {
     ctx.fillStyle = text.color
-    ctx.textAlign =
-      text.anchor === 'middle' ? 'center' : text.anchor === 'end' ? 'right' : 'left'
+    ctx.textAlign = CANVAS_ALIGN[text.anchor]
     ctx.fillText(text.text, text.x, text.y)
   }
 }

@@ -120,6 +120,43 @@ describe('the SVG export', () => {
     expect(text.length).toBeGreaterThan(4)
   })
 
+  it('writes a time X as calendar dates, the corner ones anchored inward', () => {
+    const day = Date.UTC(2024, 0, 1)
+    const xs = [day, day + 366 * 86_400_000]
+    const marks = buildMarks({
+      xValues: xs,
+      yValues: [1, 2],
+      length: 2,
+      xScale: 'linear',
+      yScale: 'linear',
+      style: { colorAt: () => '#3987e5', radiusAt: () => 3, shapeAt: () => 'circle' },
+    })
+    const timed = buildScatter({
+      marks,
+      plot: PLOT,
+      trendColor: '#ffffff',
+      // The whole year exactly, so a tick sits on each edge of the plot.
+      view: { x: { min: xs[0]!, max: xs[1]! }, y: { min: 0, max: 3 } },
+      xTime: true,
+    })
+    const ticks = [...svg({ spec: timed }).querySelectorAll('text')].filter((t) =>
+      /^2024|^2025/.test(t.textContent ?? ''),
+    )
+    expect(ticks.map((t) => t.textContent)).toEqual(['2024', '2025'])
+    expect(ticks[0]!.getAttribute('text-anchor')).toBe('start')
+    expect(ticks.at(-1)!.getAttribute('text-anchor')).toBe('end')
+  })
+
+  it('keeps a number X label centred under its tick, even at the edge', () => {
+    const anchors = [...svg().querySelectorAll('text[text-anchor]')]
+      .filter(
+        (t) => /^\d+$/.test(t.textContent ?? '') && t.getAttribute('text-anchor') !== 'end',
+      )
+      .map((t) => t.getAttribute('text-anchor'))
+    expect(anchors.length).toBeGreaterThan(0)
+    expect(new Set(anchors)).toEqual(new Set(['middle']))
+  })
+
   it("draws one trend line per colour group, in that group's colour", () => {
     // The fixture paints alternate rows two colours, so the default per-group fit is two
     // lines — and each takes the colour of the points it describes, which is what makes it

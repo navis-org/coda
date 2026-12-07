@@ -16,7 +16,7 @@ import { readColorSpec, readShapeSpec, readSizeSpec } from '../../../nodes/lib/e
 import { usesRegex } from '../../../nodes/lib/tableFilter'
 import { copyIdsSettings } from '../../../nodes/lib/copyIds'
 import type { MatrixAxis } from '../../../nodes/lib/matrixShape'
-import { pyList, pyStr } from '../py'
+import { pyList, pyStr, pyUnlessTime } from '../py'
 import { CHART_INK } from '../../../style/colors'
 import { DEFAULT_NEUROGLANCER_URL } from '../../../data/neuroglancer/scene'
 import { registerEmitter } from '../registry'
@@ -195,7 +195,10 @@ registerEmitter('out.lineChart', (ctx) => {
   const lines = [`${out} = ${src}`]
   if (plan.note !== undefined) return [...lines, ...ctx.note(plan.note)]
   const { x, series, byX, xLog, yLog, y2s } = plan
+  // `pd.DatetimeTZDtype`, where X's type is asked when the cell runs.
+  if (xLog && plan.xTime === 'unknown') ctx.require('pandas')
   if (y2s.length > 0) return [...lines, ...lineChartTwinLines(out, plan)]
+  const logX = unlessTimeX(out, x, plan.xTime, `plt.xscale('log')`)
 
   lines.push(
     ``,
@@ -211,7 +214,7 @@ registerEmitter('out.lineChart', (ctx) => {
       ? `        _label = str(_name) if len(_y) == 1 else f'{_name} · {_col}'`
       : `        _label = _col`,
     `        plt.plot(_line[${pyStr(x)}], _line[_col], label=_label, linewidth=1.5)`,
-    ...(xLog ? [`plt.xscale('log')`] : []),
+    ...(xLog ? [logX] : []),
     ...(yLog ? [`plt.yscale('log')`] : []),
     `plt.xlabel(${pyStr(x)})`,
     `if len(plt.gca().get_lines()) > 1:`,
@@ -221,6 +224,14 @@ registerEmitter('out.lineChart', (ctx) => {
   )
   return lines
 })
+
+/**
+ * An X-axis setting a time drops (`xSettingApplies`): as it is where X's type was known at export,
+ * and asked of the column when the cell runs where it was not.
+ */
+function unlessTimeX(out: string, x: string, xTime: boolean | 'unknown', line: string): string {
+  return xTime === 'unknown' ? pyUnlessTime(`${out}[${pyStr(x)}]`, line) : line
+}
 
 /**
  * The Line Chart's `_y`: the picked columns, or the canvas's rule (`yColumnsOf`) spelled in pandas
@@ -278,7 +289,7 @@ function lineChartTwinLines(
       : `            _label = _col + _tag`,
     `            _axis.plot(_line[${pyStr(x)}], _line[_col], linestyle=_style, color=f'C{_k % 10}', label=_label, linewidth=1.5)`,
     `            _k += 1`,
-    ...(xLog ? [`_ax.set_xscale('log')`] : []),
+    ...(xLog ? [unlessTimeX(out, x, plan.xTime, `_ax.set_xscale('log')`)] : []),
     ...(yLog ? [`_ax.set_yscale('log')`] : []),
     ...(y2Log ? [`_ax2.set_yscale('log')`] : []),
     `_ax.set_xlabel(${pyStr(x)})`,
@@ -949,7 +960,7 @@ registerEmitter('out.scatter', (ctx) => {
   }
 
   if (plan.drawn.note !== undefined) return [...lines, ...ctx.note(plan.drawn.note)]
-  const { x, y } = plan.drawn
+  const { x, y, xTime } = plan.drawn
 
   /*
    * Read through the spec readers rather than by naming param ids here.
@@ -982,13 +993,35 @@ registerEmitter('out.scatter', (ctx) => {
   const scaleNote = valueScaleNote(colorSpec)
   if (scaleNote) lines.push(``, ...ctx.note(scaleNote))
   lines.push(``, `plt.figure(figsize=(8, 6))`, `sns.scatterplot(${args.join(', ')})`)
-  if (ctx.params.xLog === true) lines.push(`plt.xscale('log')`)
-  if (ctx.params.yLog === true) lines.push(`plt.yscale('log')`)
-  if (String(ctx.params.aspect) === 'equal') lines.push(`plt.gca().set_aspect('equal')`)
+  if (xTime === 'unknown' && (plan.drawn.xLog || plan.drawn.equalAspect)) ctx.require('pandas')
+  if (plan.drawn.xLog) lines.push(unlessTimeX(out, x, xTime, `plt.xscale('log')`))
+  if (plan.drawn.yLog) lines.push(`plt.yscale('log')`)
+  if (plan.drawn.equalAspect) {
+    lines.push(unlessTimeX(out, x, xTime, `plt.gca().set_aspect('equal')`))
+  }
   if (String(ctx.params.trend) !== 'none') {
     // seaborn's regplot fits in the space it is drawn in, which is the same reading Coda's
-    // trend gives: straight on screen, so a log-log fit is a power law.
-    lines.push(`sns.regplot(data=${out}, x=${pyStr(x)}, y=${pyStr(y)}, scatter=False, ci=None)`)
+    // trend gives: straight on screen, so a log-log fit is a power law. It cannot multiply a
+    // datetime, so a time X is fitted on matplotlib's date numbers — the units its date axis is
+    // drawn in, so the line lands on the points (checked by running, seaborn 0.13). Without its
+    // zone first: `date2num` throws on a missing time in a zoned column, and gives NaN, which
+    // regplot drops as the canvas does, in a plain one. An X whose type is not known here is
+    // asked when the cell runs — a time is always a UTC-zoned column in these notebooks.
+    if (xTime !== false) {
+      ctx.require('matplotlibDates')
+      const column = `${out}[${pyStr(x)}]`
+      const days = `mdates.date2num(${column}.dt.tz_convert(None))`
+      const xs =
+        xTime === true
+          ? days
+          : `(${days} if isinstance(${column}.dtype, pd.DatetimeTZDtype) else ${column})`
+      if (xTime === 'unknown') ctx.require('pandas')
+      lines.push(`sns.regplot(x=${xs}, y=${out}[${pyStr(y)}], scatter=False, ci=None)`)
+    } else {
+      lines.push(
+        `sns.regplot(data=${out}, x=${pyStr(x)}, y=${pyStr(y)}, scatter=False, ci=None)`,
+      )
+    }
   }
   lines.push(`plt.tight_layout()`, `plt.show()`)
   return lines

@@ -14,7 +14,7 @@ import { copyIdsSettings } from '../../../nodes/lib/copyIds'
 import type { MatrixAxis } from '../../../nodes/lib/matrixShape'
 import { CHART_INK } from '../../../style/colors'
 import { DEFAULT_NEUROGLANCER_URL } from '../../../data/neuroglancer/scene'
-import { rArgs, rCol as col, rLongVector, rStr, rVector } from '../r'
+import { rArgs, rCol as col, rLongVector, rStr, rUnlessTime, rVector } from '../r'
 import { hclustMethod } from './analysis'
 import { registerEmitter } from '../registry'
 import type { Emitter } from '../types'
@@ -189,7 +189,7 @@ registerEmitter('out.lineChart', (ctx) => {
     `  mutate(.line = ${label}) |>`,
     `  ggplot(aes(x = ${col(x)}, y = .value, colour = .line, group = .line)) +`,
     `  ${byX ? 'geom_line()' : 'geom_path()'} +`,
-    ...(xLog ? [`  scale_x_log10() +`] : []),
+    ...(xLog ? [unlessTimeX(out, x, plan.xTime, 'scale_x_log10()')] : []),
     ...(yLog ? [`  scale_y_log10() +`] : []),
     `  labs(x = ${rStr(x)}, y = NULL, colour = NULL) +`,
     `  theme_minimal()`,
@@ -250,10 +250,23 @@ function lineChartTwinLines(
     `  ${byX ? 'geom_line()' : 'geom_path()'} +`,
     `  scale_linetype_manual(values = c("FALSE" = "solid", "TRUE" = "dashed"), guide = "none") +`,
     `  scale_y_continuous(sec.axis = sec_axis(~ (. - .b) / .k)) +`,
-    ...(xLog ? [`  scale_x_log10() +`] : []),
+    ...(xLog ? [unlessTimeX(out, x, plan.xTime, 'scale_x_log10()')] : []),
     `  labs(x = ${rStr(x)}, y = NULL, colour = NULL) +`,
     `  theme_minimal()`,
   ]
+}
+
+/**
+ * A ggplot layer for an X-axis setting a time drops (`xSettingApplies`), continuing the `+` chain:
+ * as it is where X's type was known at export, asked of the column when the chunk runs where not.
+ */
+function unlessTimeX(
+  out: string,
+  x: string,
+  xTime: boolean | 'unknown',
+  layer: string,
+): string {
+  return `  ${xTime === 'unknown' ? rUnlessTime(`${out}[[${rStr(x)}]]`, layer) : layer} +`
 }
 
 registerEmitter('out.heatmap', (ctx) => {
@@ -701,13 +714,16 @@ registerEmitter('out.scatter', (ctx) => {
   lines.push(
     `  geom_point(${Number.isFinite(opacity) && opacity < 1 ? `alpha = ${opacity}` : ''}) +`,
   )
-  if (ctx.params.xLog === true) lines.push(`  scale_x_log10() +`)
-  if (ctx.params.yLog === true) lines.push(`  scale_y_log10() +`)
+  // A time X is POSIXct, which ggplot puts on a date axis and `lm` fits as seconds.
+  if (plan.drawn.xLog) lines.push(unlessTimeX(out, x, plan.drawn.xTime, 'scale_x_log10()'))
+  if (plan.drawn.yLog) lines.push(`  scale_y_log10() +`)
   if (String(ctx.params.trend) !== 'none') {
     // `lm` in the transformed space, which is the reading a log axis is put on to get.
     lines.push(`  geom_smooth(method = "lm", se = FALSE) +`)
   }
-  if (String(ctx.params.aspect) === 'equal') lines.push(`  coord_equal() +`)
+  if (plan.drawn.equalAspect) {
+    lines.push(unlessTimeX(out, x, plan.drawn.xTime, 'coord_equal()'))
+  }
   lines.push(`  theme_minimal()`)
   return lines
 })

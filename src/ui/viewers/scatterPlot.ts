@@ -19,6 +19,8 @@
 
 import type { ColumnData } from '../../core/values'
 import type { MarkerShape } from '../../nodes/lib/encodingParams'
+import { formatCompact } from '../../style/format'
+import { timeTicks } from './timeAxis'
 
 // ---------------------------------------------------------------------------
 // Marks
@@ -401,9 +403,13 @@ export interface ScatterSpec {
   marks: ScatterMarks
   plot: Rect
   view: Viewport
-  /** Tick positions in transformed space. Label them through `inverse`. */
+  /** Tick positions in transformed space. */
   xTicks: number[]
   yTicks: number[]
+  /** Each X tick's text: a number, or a calendar date on a time X (`timeTicks`). */
+  xTickLabels: string[]
+  /** X is a time: its edge labels are anchored inward (`tickAnchor`). */
+  xTime: boolean
   /** Pixel position of every mark, indexed as the marks are. */
   px: Float32Array
   py: Float32Array
@@ -479,6 +485,11 @@ export interface BuildOptions {
   view?: Viewport
   aspect?: 'fit' | 'equal'
   /**
+   * X is a `time` (epoch ms, linear): ticked on calendar steps and labelled as dates, in the
+   * Line Chart's spelling (`timeTicks`).
+   */
+  xTime?: boolean
+  /**
    * The ink of a single overall trend line. A frame's rather than the marks', so a theme change
    * re-inks the line without rebuilding — and re-uploading — every mark.
    */
@@ -502,6 +513,42 @@ export function fitView(
   return aspect === 'equal' ? equaliseAspect(view, plot) : view
 }
 
+/** Within this many pixels of the plot's edge, an X tick's label is anchored inward. */
+const EDGE_TICK = 24
+
+/**
+ * How an X tick's label is anchored: centred, or on a time axis inward near an edge, so a date at
+ * the plot's corner is not cut off by the card. A number stays centred under its tick: it is short
+ * enough to fit the margin, and an inward one could run into its centred neighbour on a small card.
+ * Shared by the Line Chart and the Scatter.
+ */
+export function tickAnchor(
+  x: number,
+  left: number,
+  right: number,
+  time: boolean,
+): 'start' | 'middle' | 'end' {
+  if (!time) return 'middle'
+  return x > right - EDGE_TICK ? 'end' : x < left + EDGE_TICK ? 'start' : 'middle'
+}
+
+/**
+ * X's ticks and their text, for the Scatter and the Line Chart alike: numbers labelled compactly,
+ * or a `time` on calendar steps (`timeTicks`). A time label (`2024-06-01 14:00`) is several times
+ * a number's width, so a time axis takes one tick per 120 px, at most `most`.
+ */
+export function xAxisTicks(
+  domain: Domain,
+  kind: ScaleKind,
+  width: number,
+  time: boolean,
+  most = 5,
+): { ticks: number[]; labels: string[] } {
+  if (time) return timeTicks(domain, Math.max(2, Math.min(most, Math.floor(width / 120))))
+  const ticks = axisTicks(domain, kind, most)
+  return { ticks, labels: ticks.map((t) => formatCompact(inverse(kind, t))) }
+}
+
 export function buildScatter(options: BuildOptions): ScatterSpec {
   const { marks, plot } = options
   const view = options.view ??
@@ -512,6 +559,7 @@ export function buildScatter(options: BuildOptions): ScatterSpec {
   const py = new Float32Array(count)
   const visible = new Int32Array(count)
   const { sx, ox, sy, oy } = viewAffine(view, plot)
+  const xAxis = xAxisTicks(view.x, marks.xScale, plot.width, options.xTime === true)
   let seen = 0
   for (let i = 0; i < count; i++) {
     const x = marks.xt[i]! * sx + ox
@@ -525,7 +573,9 @@ export function buildScatter(options: BuildOptions): ScatterSpec {
     marks,
     plot,
     view,
-    xTicks: axisTicks(view.x, marks.xScale),
+    xTicks: xAxis.ticks,
+    xTickLabels: xAxis.labels,
+    xTime: options.xTime === true,
     yTicks: axisTicks(view.y, marks.yScale),
     px,
     py,

@@ -30,13 +30,14 @@ import {
   projectX,
   projectY,
   reachesPlot,
+  tickAnchor,
   visibleBuckets,
 } from './scatterPlot'
 import { RING_GAP, RING_WIDTH, rasterBox, rasterizeMarks } from './scatterRaster'
 import { drawMarksGl } from './scatterGl'
 import { formatCompact } from '../../style/format'
 import { LruMap } from '../../core/lruMap'
-import { canvasFont, textMeasurer } from './canvas2d'
+import { CANVAS_ALIGN, canvasFont, textMeasurer } from './canvas2d'
 import { LABEL_HALO_WIDTH } from './networkStyle'
 
 /** Height of the legend strip appended below an exported plot. */
@@ -301,17 +302,13 @@ export function drawScatter(
   // decoration, and the card is where the scale is least obvious.
   context.fillStyle = ink.muted
   context.font = canvasFont(options.compact ? 9 : 9.5)
-  context.textAlign = 'center'
   context.textBaseline = 'top'
-  for (const tick of spec.xTicks) {
+  spec.xTicks.forEach((tick, i) => {
     const x = projectTickX(spec, tick)
-    if (x < plot.x - 1 || x > plot.x + plot.width + 1) continue
-    context.fillText(
-      formatCompact(inverse(spec.marks.xScale, tick)),
-      x,
-      plot.y + plot.height + (options.compact ? 3 : 5),
-    )
-  }
+    if (x < plot.x - 1 || x > plot.x + plot.width + 1) return
+    context.textAlign = CANVAS_ALIGN[tickAnchor(x, plot.x, plot.x + plot.width, spec.xTime)]
+    context.fillText(spec.xTickLabels[i]!, x, plot.y + plot.height + (options.compact ? 3 : 5))
+  })
   context.textAlign = 'right'
   context.textBaseline = 'middle'
   for (const tick of spec.yTicks) {
@@ -633,17 +630,17 @@ export function scatterToSvg(options: ScatterSvgSpec): SVGSVGElement {
 
   // --- tick labels and axis titles ----------------------------------------
   const ticks = element('g', { 'font-size': 9.5, fill: ink.muted })
-  for (const tick of spec.xTicks) {
+  spec.xTicks.forEach((tick, i) => {
     const x = projectTickX(spec, tick)
-    if (x < plot.x - 1 || x > plot.x + plot.width + 1) continue
+    if (x < plot.x - 1 || x > plot.x + plot.width + 1) return
     ticks.append(
-      textNode(formatCompact(inverse(spec.marks.xScale, tick)), {
+      textNode(spec.xTickLabels[i]!, {
         x,
         y: plot.y + plot.height + 13,
-        'text-anchor': 'middle',
+        'text-anchor': tickAnchor(x, plot.x, plot.x + plot.width, spec.xTime),
       }),
     )
-  }
+  })
   for (const tick of spec.yTicks) {
     const y = projectTickY(spec, tick)
     if (y < plot.y - 1 || y > plot.y + plot.height + 1) continue

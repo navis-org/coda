@@ -1,6 +1,6 @@
 /**
- * Line Chart viewer: lines against a numeric X, with a crosshair that reads every line at one X,
- * and a zoom along X.
+ * Line Chart viewer: lines against a numeric or time X, with a crosshair that reads every line at one X,
+ * and a zoom along X. A time X is drawn on calendar ticks (`timeAxis.ts`) and never on a log scale.
  *
  * SVG, like the other charts here — a few lines of at most four samples per pixel column each
  * (`decimate`) is a small drawing however long the trace, and SVG is what the export clones. The
@@ -27,6 +27,9 @@ import type { ResolvedColor } from '../../style/encoding'
 import { categoricalLegend } from '../../style/encoding'
 import { cycleColor, paletteColors } from '../../style/colors'
 import { formatCompact, formatNumber, plural } from '../../style/format'
+import { isoTime } from '../../core/time'
+import { xSettingApplies } from '../../nodes/lib/chartAxes'
+import { findColumn } from '../../core/types'
 import { exportBaseName as makeBaseName } from '../export'
 import { ChartTooltip, TooltipRow } from './ChartTooltip'
 import { ColorKey } from './LegendKeys'
@@ -44,6 +47,8 @@ import type { Affine, Domain, Rect, ScaleKind, Viewport } from './scatterPlot'
 import {
   axisTicks,
   forward,
+  tickAnchor,
+  xAxisTicks,
   inverse,
   padDomain,
   projectX,
@@ -146,7 +151,9 @@ export function LineChartViewer({
   const { ref, size, hover, setHover, svgRef, mode, ink, surface, exportSource } =
     useChart<Hover>(table)
   const clipId = useId()
-  const xScale: ScaleKind = xLog ? 'log' : 'linear'
+  // A `time` X is a date axis: calendar ticks and dates in the crosshair, never a log scale.
+  const xIsTime = findColumn(table.schema, x)?.dtype === 'time'
+  const xScale: ScaleKind = xSettingApplies(xIsTime, xLog) ? 'log' : 'linear'
   const yScale: ScaleKind = yLog ? 'log' : 'linear'
 
   // Held by content: the entry resolves the Y list afresh on every render, and a new array here
@@ -320,7 +327,13 @@ export function LineChartViewer({
   // The cursor's X, transformed; NaN for none, or for one a log axis has no room for.
   const cursorX = cursor === undefined ? Number.NaN : forward(xScale, cursor)
   const yOf = (t: number) => projectY(t, frame.view, plot)
-  const xTicks = axisTicks(frame.view.x, xScale, plot.width > 360 ? 6 : 4)
+  const { ticks: xTicks, labels: xTickText } = xAxisTicks(
+    frame.view.x,
+    xScale,
+    plot.width,
+    xIsTime,
+    plot.width > 360 ? 6 : 4,
+  )
   const yTickCount = Math.max(3, Math.floor(plot.height / 50))
   const yTicks = axisTicks(frame.view.y, yScale, yTickCount)
   const y2Ticks = frame2 ? axisTicks(frame2.view.y, y2Scale, yTickCount) : []
@@ -331,6 +344,9 @@ export function LineChartViewer({
   const points =
     lines.reduce((sum, line) => sum + line.x.length, 0) +
     lines2.reduce((sum, line) => sum + line.x.length, 0)
+  // A time X's crosshair names the time of a row it reads — the nearest to the pointer — not the
+  // pointer's; a line read at another time says so on its own row.
+  const headerX = xIsTime && hover ? (nearestX(readings, hover.at) ?? hover.at) : undefined
 
   return (
     <div className="viewer">
@@ -390,7 +406,7 @@ export function LineChartViewer({
                 </text>
               </g>
             ))}
-            {xTicks.map((t) => (
+            {xTicks.map((t, i) => (
               <g key={`x${t}`}>
                 <line
                   x1={xOf(t)}
@@ -403,11 +419,12 @@ export function LineChartViewer({
                 <text
                   x={xOf(t)}
                   y={plot.y + plot.height + stripSpace + 14}
-                  textAnchor="middle"
+                  // A label at the plot's edge is anchored inward, or a date runs off the card.
+                  textAnchor={tickAnchor(xOf(t), plot.x, plot.x + plot.width, xIsTime)}
                   fontSize={10}
                   fill={ink.muted}
                 >
-                  {formatCompact(inverse(xScale, t))}
+                  {xTickText[i]}
                 </text>
               </g>
             ))}
@@ -607,7 +624,10 @@ export function LineChartViewer({
         {hover && !panning && (
           <ChartTooltip at={hover}>
             <strong>
-              {x} {formatNumber(inverse(xScale, hover.at))}
+              {x}{' '}
+              {headerX !== undefined
+                ? isoTime(headerX)
+                : formatNumber(inverse(xScale, hover.at))}
             </strong>
             {sides.map((side, k) => (
               <Fragment key={k}>
@@ -616,6 +636,10 @@ export function LineChartViewer({
                     <TooltipRow key={i} swatch={colors.at(side.offset + i)}>
                       {side.lines[i]!.label + side.tag}{' '}
                       {formatNumber(inverse(side.scale, reading.y))}
+                      {/* A line whose nearest sample is at another time says which. */}
+                      {headerX !== undefined &&
+                        reading.x !== headerX &&
+                        ` at ${isoTime(reading.x)}`}
                     </TooltipRow>
                   ) : null,
                 )}
@@ -671,6 +695,19 @@ export function LineChartViewer({
       </div>
     </div>
   )
+}
+
+/** Of the readings at the crosshair, the X nearest the pointer, if any line has one. */
+function nearestX(
+  readings: readonly ({ x: number } | undefined)[][],
+  at: number,
+): number | undefined {
+  let best: number | undefined
+  for (const reading of readings.flat()) {
+    if (reading && (best === undefined || Math.abs(reading.x - at) < Math.abs(best - at)))
+      best = reading.x
+  }
+  return best
 }
 
 /** One Y axis's lines and how they are drawn. */

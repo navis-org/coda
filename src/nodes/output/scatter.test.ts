@@ -14,10 +14,10 @@ import { addEdge, addNode, emptyGraph, setNodeParam } from '../../core/graph'
 import type { CodaGraph } from '../../core/graph'
 import { inferGraph } from '../../core/inference'
 import type { ColumnParam } from '../../core/node'
-import { defaultParams, resolveColumn } from '../../core/node'
+import { defaultParams, makeInferContext, resolveColumn } from '../../core/node'
 import { requireNodeDef } from '../../core/registry'
 import type { Scheduler } from '../../core/scheduler'
-import { schemaOf } from '../../core/types'
+import { T, column, schemaOf, tableSchema } from '../../core/types'
 import { isTableValue } from '../../core/values'
 import { MockSource } from '../../data/mock/MockSource'
 import type { DataSource } from '../../data/source'
@@ -367,7 +367,7 @@ describe('out.scatter — what it warns about once it can see', () => {
     // saying the same thing is how a list of issues stops being read.
     const reported = issues(narrowed(['type']), 'plot')
     expect(reported).toEqual([
-      'No columns of type i64/f64 available for `X`.',
+      'No columns of type i64/f64/time available for `X`.',
       'No columns of type i64/f64 available for `Y`.',
     ])
   })
@@ -410,6 +410,19 @@ describe('out.scatter — what it warns about once it can see', () => {
     expect(issues(narrowed(['type', 'pre']), 'plot')).toEqual([
       'Column "post" is missing, so "pre" is used instead.',
       'Only "pre" is numeric, so `X` and `Y` are the same column. Add a second numeric column upstream.',
+    ])
+  })
+
+  it('names the time column for X where both pickers took the one number', () => {
+    // A count over time with neither `pre` nor `post`: both pickers reach for `count`, the first
+    // compatible column, and the fix is the time column X also takes.
+    const def = requireNodeDef('out.scatter')
+    const schema = tableSchema(column('count', 'i64'), column('created', 'time'))
+    const said = def.validate?.(
+      makeInferContext(def, defaultParams(def), { in: T.table(schema) }),
+    )
+    expect(said).toEqual([
+      '`X` and `Y` are both "count", which draws a diagonal line. Pick "created" for `X` to plot it over time.',
     ])
   })
 

@@ -206,7 +206,32 @@ describe('ticks', () => {
     const ticks = axisTicks({ min: 0, max: 1 }, 'log', 5)
     expect(ticks.map((t) => Math.round(inverse('log', t)))).toEqual([1, 2, 5, 10])
   })
+
+  it('labels a number X compactly, and a time X as calendar dates', () => {
+    expect(build([0, 1000], [0, 1], { view: VIEW_1K }).xTickLabels).toContain('400')
+    const day = Date.UTC(2024, 0, 1)
+    const months = [day, day + 200 * 86_400_000]
+    const spec = buildScatter({
+      marks: buildMarks({
+        xValues: months,
+        yValues: [1, 2],
+        length: 2,
+        xScale: 'linear',
+        yScale: 'linear',
+        style: FLAT,
+      }),
+      plot: { ...PLOT, width: 600 },
+      trendColor: '#000000',
+      xTime: true,
+    })
+    expect(spec.xTickLabels.every((l) => /^2024-\d{2}$/.test(l))).toBe(true)
+    expect(spec.xTickLabels).toHaveLength(spec.xTicks.length)
+    // One per 120 px of a 600 px plot.
+    expect(spec.xTicks.length).toBeLessThanOrEqual(5)
+  })
 })
+
+const VIEW_1K: Viewport = { x: { min: 0, max: 1000 }, y: { min: 0, max: 1 } }
 
 describe('projection', () => {
   it('places a point where the scales say', () => {

@@ -23,7 +23,9 @@ import {
 } from '../../nodes/lib/chartSelection'
 import { decodeClauses, resolveFilters } from '../../nodes/lib/tableFilter'
 import type { NeutralContext, Noted, Refusable } from '../neutral'
+import { dtypeOf } from '../neutral'
 import { showsEdgeLabels } from '../../nodes/lib/flowChartOps'
+import { xSettingApplies } from '../../nodes/lib/chartAxes'
 import { selectionIds } from '../selection'
 import { yColumnsOf } from '../../nodes/lib/lineChart'
 import { readColorSpec } from '../../nodes/lib/encodingParams'
@@ -144,6 +146,8 @@ export type LineChartPlan = Noted<{
   series?: string
   byX: boolean
   xLog: boolean
+  /** As `ScatterPlan`'s: `unknown` where the schema is not known at export, for code to ask. */
+  xTime: boolean | 'unknown'
   yLog: boolean
   /** Columns on the second Y axis, on the right; empty for none. */
   y2s: string[]
@@ -156,12 +160,16 @@ export function lineChartPlan(ctx: SchemaChartContext): LineChartPlan {
   const series = ctx.column('series')
   const schema = ctx.schema('in')
   const y2s = ctx.columns('y2s')
+  const xType = dtypeOf(ctx, 'in', x)
+  const xTime = xType === undefined ? 'unknown' : xType === 'time'
   return {
     x,
     ys: schema ? yColumnsOf(schema, ctx.columns('ys'), x, series, y2s) : ctx.columns('ys'),
     ...(series ? { series } : {}),
     byX: ctx.params.order !== 'rows',
-    xLog: ctx.params.xLog === true,
+    // A time X is a date axis, never a log one, as the viewer draws it.
+    xLog: xSettingApplies(xTime === true, ctx.params.xLog === true),
+    xTime,
     yLog: ctx.params.yLog === true,
     y2s,
     y2Log: y2s.length > 0 && ctx.params.y2Log === true,
@@ -252,7 +260,19 @@ export function distributionPlan(ctx: ChartContext): DistributionPlan {
 export interface ScatterPlan {
   /** The lassoed ids and the column they are matched against. */
   selected: Noted<{ column: string; ids: string[] }>
-  drawn: Noted<{ x: string; y: string }>
+  drawn: Noted<{
+    x: string
+    y: string
+    /**
+     * Whether X is a `time` — a date axis, so no log scale and no equal aspect, as the viewer
+     * draws it — or `unknown` where the schema is not known at export (an Upload's rows are in
+     * the browser), for code that must then ask when it runs.
+     */
+    xTime: boolean | 'unknown'
+    xLog: boolean
+    yLog: boolean
+    equalAspect: boolean
+  }>
 }
 
 /**
@@ -287,9 +307,13 @@ export function valueScaleNote(spec: ColorSpec): string | undefined {
   )
 }
 
-export function scatterPlan(ctx: ChartContext): ScatterPlan {
+export function scatterPlan(ctx: SchemaChartContext): ScatterPlan {
   const x = ctx.column('x')
   const y = ctx.column('y')
+  // A type unknown at export draws its axes as asked, as the Line Chart's plan does.
+  const xType = x === undefined ? undefined : dtypeOf(ctx, 'in', x)
+  const xTime = xType === undefined ? 'unknown' : xType === 'time'
+
   const ids = selectionIds(ctx)
   const idColumn = ctx.column('idColumn')
   return {
@@ -297,7 +321,18 @@ export function scatterPlan(ctx: ChartContext): ScatterPlan {
       ids.length > 0 && idColumn
         ? { column: idColumn, ids }
         : { note: nothingSelected('out.scatter') },
-    drawn: x && y ? { x, y } : { note: nothingDrawn('x or y') },
+    drawn:
+      x && y
+        ? {
+            x,
+            y,
+            xTime,
+            // An X of unknown type keeps both here; the emitters ask when the code runs.
+            xLog: xSettingApplies(xTime === true, ctx.params.xLog === true),
+            yLog: ctx.params.yLog === true,
+            equalAspect: xSettingApplies(xTime === true, String(ctx.params.aspect) === 'equal'),
+          }
+        : { note: nothingDrawn('x or y') },
   }
 }
 
