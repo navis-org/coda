@@ -9,6 +9,7 @@
  * reads by reference (`asReference`) and re-runs on when a chain is rejected, to offer the next.
  */
 
+import { FOLLOWED_PARAM, chainNow, decodeFollowed } from './orphanFollow'
 import { packNode } from '../../core/registry'
 import { T } from '../../core/types'
 import type { LayersValue, Value } from '../../core/values'
@@ -189,6 +190,7 @@ export const reviewOrphansNode = packNode({
      * merge the server still holds. One record for every parent: each entry names its own.
      */
     MERGE_RECORD_PARAM,
+    FOLLOWED_PARAM,
     {
       id: 'layerName',
       kind: 'string',
@@ -251,7 +253,11 @@ export const reviewOrphansNode = packNode({
     const name = String(ctx.params.layerName).trim() || LAYER_NAME
     return {
       verdicts: chainVerdictsTable(verdicts),
-      current: currentTable(shown, onCursor ? Number(ctx.params.step) : 1),
+      current: currentTable(
+        shown,
+        onCursor ? Number(ctx.params.step) : 1,
+        shown && chainNow(shown, decodeFollowed(ctx.params[FOLLOWED_PARAM.id])).path,
+      ),
       layers: {
         kind: 'layers',
         items: [...layersFrom(ctx.input('layers')), chainContactLayer(row, shown, name)],

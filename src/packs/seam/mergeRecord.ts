@@ -907,6 +907,29 @@ export function mergeEntries(record: MergeRecord): (MergeRecordEntry | ShortEntr
   return record.filter((entry): entry is MergeRecordEntry | ShortEntry => !isAnyFollow(entry))
 }
 
+/**
+ * Every root the record's merges on `scope` retired or made — what Review Orphans never follows
+ * through an announced edit (`orphanFollow.ts`): Submit's merges retire roots too, and a
+ * Neuroglancer card showing them announces those, but the record follows them already, and a
+ * follow on top would move a parent away from this reading of it (`mergedSoFar`).
+ */
+export function recordRoots(record: MergeRecord, scope: RecordScope | undefined): Set<string> {
+  const out = new Set<string>()
+  for (const entry of mergeEntries(record)) {
+    // Only a merge retires roots: one refused, failed or found made already left them live, and
+    // an edit of them since is somebody's to follow. A lost reply may have landed.
+    if (!inScope(entry, scope) || (entry.outcome !== 'merged' && entry.outcome !== 'unknown')) {
+      continue
+    }
+    out.add(entry.reviewedRoot)
+    out.add(entry.candidateRoot)
+    if ('neuronRoot' in entry && entry.neuronRoot) out.add(entry.neuronRoot)
+    if ('candidateRootAt' in entry && entry.candidateRootAt) out.add(entry.candidateRootAt)
+    if (entry.outcome === 'merged') out.add(entry.newRoot)
+  }
+  return out
+}
+
 /** The record's merges as a table, in the order they were written. A follow is no merge. */
 export function mergesTable(record: MergeRecord): TableValue {
   const merges = mergeEntries(record)

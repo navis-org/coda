@@ -21,9 +21,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { NgScene } from '../../data/neuroglancer/scene'
 import { sceneUrl, sceneVoxelNm, viewerBaseFor } from '../../data/neuroglancer/scene'
 import { controlPartColor } from '../../nodes/output/neuroglancer'
-import type { Chain } from '../../packs/seam/chains'
 import type { PlannedMerge, ReadyPlan } from '../../packs/seam/mergePlan'
 import type { MergeProgress } from '../../packs/seam/mergeRecord'
+import type { ChainNow } from '../../packs/seam/orphanFollow'
 import type { OrphanMergeRow } from '../../packs/seam/orphanSubmit'
 import {
   keptTicks,
@@ -31,7 +31,6 @@ import {
   tickRow,
   tickedMerges,
 } from '../../packs/seam/orphanSubmit'
-import type { LinkContact } from '../../packs/seam/parentTables'
 import { formatNumber, plural } from '../../style/format'
 import { Modal } from '../Modal'
 import { NeuroglancerViewer } from '../viewers/NeuroglancerViewer'
@@ -53,7 +52,7 @@ import {
 
 export interface OrphanConfirmProps {
   readonly plans: readonly ReadyPlan[]
-  readonly chains: readonly Chain<LinkContact>[]
+  readonly chains: readonly ChainNow[]
   /** When the plans' checks ran, epoch ms. */
   readonly plannedAt: number
   readonly published: NgScene | undefined
@@ -363,8 +362,14 @@ const ChainRow = memo(function ChainRow({
  * A refused row's reason, in words.
  */
 function refusalLabel(reason: OrphanRefusedReason): string {
-  if (reason === 'joins-neuron') return 'joins two neurons'
-  return reason ? REFUSAL_LABEL[reason] : 'not planned'
+  return reason ? ORPHAN_REFUSAL_LABEL[reason] : 'not planned'
+}
+
+/** Every reason a row can be refused for, a label each: one missing is a type error. */
+const ORPHAN_REFUSAL_LABEL: Record<NonNullable<OrphanRefusedReason>, string> = {
+  ...REFUSAL_LABEL,
+  'joins-neuron': 'joins two neurons',
+  broken: 'broken by an edit',
 }
 
 type OrphanRefusedReason = Extract<OrphanMergeRow, { state: 'refused' }>['reason']

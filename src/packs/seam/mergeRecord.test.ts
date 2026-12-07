@@ -27,6 +27,7 @@ import {
   mergesTable,
   rootNow,
   settledEntry,
+  recordRoots,
   shortenedRecord,
 } from './mergeRecord'
 
@@ -795,5 +796,18 @@ describe('a piece followed through an edit (phase 4)', () => {
     const text = JSON.stringify([...before, pieceFollow(TRIMMED)])
     const shortened = shortenedRecord(text, new Set()) ?? text
     expect(mergedSoFar(decodeRecord(shortened), NEURON).moved.get(PIECE)).toBe(TRIMMED)
+  })
+})
+
+/** What Review Orphans never follows through an announced edit (`orphanFollow.ts`). */
+describe('the roots the record’s merges retired', () => {
+  it('are the merges’ ends and new roots, and never a refused or skipped merge’s', () => {
+    const roots = recordRoots(RECORD, SCOPE)
+    expect(roots.has('720575940000000001')).toBe(true)
+    expect(roots.has('720575940700000001')).toBe(true)
+    // Already merged and refused: their candidates are live, somebody's to follow.
+    expect(roots.has('720575940000000002')).toBe(false)
+    expect(roots.has('720575940000000003')).toBe(false)
+    expect(recordRoots(RECORD, { ...SCOPE, datastack: 'other' }).size).toBe(0)
   })
 })

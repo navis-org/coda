@@ -14,7 +14,7 @@ import { useGraphStore } from '../../store/graphStore'
 import { clearStorage, installJsdomStubs, installStorageStub } from '../../test/jsdomStubs'
 import '../../nodes'
 import type { OrphanState } from '../../packs/seam/parentTables'
-import { chain } from '../../packs/seam/__fixtures__/orphanChains'
+import { chain, withAnchors } from '../../packs/seam/__fixtures__/orphanChains'
 import { chainsTable, linksTable } from '../../packs/seam/parentTables'
 import { decodeChainVerdicts } from '../../packs/seam/orphanReview'
 import { setHoveredSegment } from '../viewers/segmentHover'
@@ -23,6 +23,8 @@ import type { SubmitRequest, SubmitState } from './mergeSession'
 import type * as MergeSession from './mergeSession'
 import type * as VerdictRecord from '../../packs/seam/verdictRecord'
 import type * as VerdictLog from '../../data/verdictLog'
+import type * as FollowEdit from '../../packs/seam/followEdit'
+import { announceEdit } from '../../data/cave/rootEdits'
 import type { Value } from '../../core/values'
 import { resetCredentials, setToken } from '../../data/cave/credentials'
 import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
@@ -52,6 +54,19 @@ vi.mock('../../packs/seam/verdictRecord', async (importOriginal) => ({
     for (const record of records) queued(target, record)
     return records.length > 0
   },
+}))
+// Where supervoxels are now: answered here, so a follow reads no server.
+const readRoots = vi.fn(
+  (
+    _datastack: string,
+    svs: readonly string[],
+  ): Promise<{ ok: true; roots: Map<string, string> }> =>
+    Promise.resolve({ ok: true, roots: new Map(svs.map((sv) => [sv, rootsNow[sv] ?? sv])) }),
+)
+let rootsNow: Record<string, string> = {}
+vi.mock('../../packs/seam/followEdit', async (importOriginal) => ({
+  ...(await importOriginal<typeof FollowEdit>()),
+  readRoots: (datastack: string, svs: readonly string[]) => readRoots(datastack, svs),
 }))
 vi.mock('./mergeSession', async (importOriginal) => ({
   ...(await importOriginal<typeof MergeSession>()),
@@ -801,5 +816,117 @@ describe('the orphan card', () => {
       expect(params()['verdicts']).toBe('')
       expect(useGraphStore.getState().notice).toBeTruthy()
     })
+  })
+})
+
+/** An edit announced in this tab (`rootEdits.ts`), followed onto the chains (`orphanFollow.ts`). */
+describe('following an edit', () => {
+  /** `STATES` with supervoxels on every contact: link `i` of a chain `<orphan>0<i>0` and `…1`. */
+  const anchoredStates = (): OrphanState[] =>
+    STATES.map((state) =>
+      'result' in state
+        ? {
+            ...state,
+            result: {
+              ...state.result,
+              chains: state.result.chains.map((one) =>
+                withAnchors(
+                  one,
+                  (i, side) => `${one.path.join('')}0${i}${side === 'tip' ? 0 : 1}`,
+                ),
+              ),
+            },
+          }
+        : state,
+    )
+  const announce = async (roots: string[], datastack = 'test_stack') => {
+    await act(async () => {
+      announceEdit({ deployment: DEFAULT_CAVE_SERVER, datastack, roots, certain: true })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+  beforeEach(() => {
+    const states = anchoredStates()
+    INPUTS = { chains: chainsTable(states), links: linksTable(states), dataset: CAVE_DATASET }
+    setToken(DEFAULT_CAVE_SERVER, 'test-token')
+  })
+  afterEach(() => {
+    resetCredentials()
+    readRoots.mockClear()
+    rootsNow = {}
+    INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+  })
+
+  it('follows a split parent onto the part the chain meets, keeping the verdict on the found path', async () => {
+    draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=a' })
+    // 101/501/900's link 1 meets 900 by `101501900111`.
+    rootsNow = { '101501900011': '9100' }
+    await announce(['900'])
+    expect(readRoots).toHaveBeenCalledTimes(1)
+    expect(params()['followed']).toContain('9100')
+    const row = rows()[0]!
+    expect(row.textContent).toContain('followed an edit')
+    expect(row.textContent).toContain('into 9100')
+    expect(decodeChainVerdicts(params()['verdicts']).get('101/501/900')).toBe('accept')
+    expect(useGraphStore.getState().notice).toMatch(/Followed the edit: 1 chain changed/)
+  })
+
+  it('tags a chain whose piece the split parted', async () => {
+    draw({ orphan: '101', chain: '101/501/900' })
+    rootsNow = { '101501900001': '5010', '101501900010': '5011' }
+    await announce(['501'])
+    expect(rows()[0]!.textContent).toContain('broken by an edit')
+    expect(useGraphStore.getState().notice).toMatch(/1 broken by it/)
+  })
+
+  it('writes nothing where the readings move no chain, or no chain holds the root', async () => {
+    draw({ orphan: '101' })
+    // A suggested edit that did not happen: 900's contact is on 900 still.
+    rootsNow = { '101501900011': '900' }
+    await announce(['900'])
+    expect(readRoots).toHaveBeenCalledTimes(1)
+    expect(params()['followed']).toBe('')
+    await announce(['777'])
+    await announce(['900'], 'another_stack')
+    expect(readRoots).toHaveBeenCalledTimes(1)
+  })
+
+  it('breaks a chain the tables give no supervoxels for, on a certain edit, reading nothing', async () => {
+    INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES), dataset: CAVE_DATASET }
+    draw({ orphan: '102' })
+    await announce(['902'])
+    expect(readRoots).not.toHaveBeenCalled()
+    expect(rows()[1]!.textContent).toContain('broken by an edit')
+  })
+
+  it('holds an edit while a Submit holds the card, and follows it once the Submit ends', async () => {
+    submitState = 'running'
+    draw({ orphan: '101' })
+    rootsNow = { '101501900011': '9100' }
+    await announce(['900'])
+    expect(readRoots).not.toHaveBeenCalled()
+    submitState = 'none'
+    // Any write redraws the same card, which now reads the Submit as over.
+    await act(async () => {
+      useGraphStore.getState().setParam('o1', 'layerName', 'redraw')
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(readRoots).toHaveBeenCalledTimes(1)
+    expect(params()['followed']).toContain('9100')
+  })
+
+  it('hands Submit the chains as they stand', async () => {
+    draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=a' })
+    rootsNow = { '101501900011': '9100' }
+    await announce(['900'])
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.review-body__submit')!)
+    const request = openSubmit.mock.calls.at(-1)![0] as SubmitRequest
+    expect(request.reviewedRoots).toEqual(['9100'])
+    const live = request.stateOf!(params())
+    expect(live.chains!.map((one) => one.path.join('/'))).toEqual(['101/501/9100'])
+    openSubmit.mockReset()
   })
 })

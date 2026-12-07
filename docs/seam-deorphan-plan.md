@@ -676,3 +676,194 @@ reached, so it leaves the row; the help says so rather than carrying it past a f
 `Min score` and `Sort by score` read the orphan's best chain not rejected (user, 2026-12-05), so
 after a reject a row may move under score sort; the cursor's row stays listed (`pinned`).
 
+## Following an edit made from the card (planned 2026-12-06, built 2026-12-07)
+
+**The problem.** The user split the parent of a listed chain with `K`. The split gallery wrote it
+and announced the retired root (`announceEdit`, `data/cave/rootEdits.ts`), but only Proofread
+Merges listens for that. Review Orphans kept the old parent: `Current` still named it, so the
+Neuroglancer card showed the old root next to the gallery's two new ones. A re-run of Find Parent
+Neurons does not help either, since each orphan is searched at its own moment (`Searched at`),
+when the old root still existed. Only ⟳ moves that moment, and it searches the orphan afresh.
+
+Decided with the user (2026-12-06):
+
+- **A broken chain is kept, tagged, and skipped by Submit.** A chain is broken when a split puts
+  the two contacts of one of its pieces (towards the orphan and towards the parent) on different
+  parts, or a contact on no object. The row keeps it and its verdict, tagged with the piece that
+  broke it. Submit refuses the chain as it already refuses one with a piece it cannot merge.
+- **Each chain follows its own part of a split parent.** When different orphans' chains meet
+  different parts of a split parent, each chain takes the part it meets. One parent can become
+  two, each with its own Submit plan.
+- **Announced edits only.** Only edits announced in this tab are followed: the split gallery's,
+  certain, and the Neuroglancer card's multicut, suggested. There is no currency check of the
+  chains. An edit made elsewhere is caught by Submit's own check (`mergePlan.ts`), which refuses an
+  outdated root as it does now.
+
+### Why the existing follow entries are not used
+
+Proofread Merges records a follow in the merge record: `FollowEntry` moves the neuron to one root,
+and `PieceFollow` moves a piece. Review Orphans' Submit plans per parent, so the parent would be
+the "neuron" there, and a `FollowEntry` gives it exactly one root. "Each chain its own part" needs
+the parent's new root to depend on the chain. A chain meets its parent at one contact, so the
+contact's supervoxel decides it.
+
+### What is read and kept
+
+A split cuts the links between supervoxels and never changes a supervoxel. Every link of a chain
+(`X → Y`) has contacts (`LinkContact`), each with a supervoxel on each side: `tipSv` on `X`,
+`candSv` on `Y`. So each piece has **anchors**: the `candSv` of the link into it (the orphan has
+none) and the `tipSv` of the link out of it (the parent has none).
+
+- **On an announcement**, the card finds every listed chain (rejected chains included) whose ids,
+  as last followed, include a retired root. It reads the roots of those chains' anchors in one
+  `supervoxelRoots` call at the server's now (reads only). If none moved, nothing is written. That
+  is the check for a suggested edit, so certain and suggested edits take one path.
+- **Kept in a new param, `followed`**: the retired roots, and each anchor supervoxel's root at its
+  last reading. It is `internal` and `unrecorded`, like `merges`: an undo must not rewind what the
+  server says. It is not in the merge record, because a reading is not a merge and `mergedSoFar`
+  should not have to read past it.
+- **The last reading wins.** An Undo in the split gallery announces the two new roots as retired.
+  The anchors are read again and point at the old root, so the chain goes back without a loop
+  through the follows.
+
+### One derivation: a chain as it stands now
+
+`chainNow(chain, followed)` is pure, in a new headless module (`packs/seam/orphanFollow.ts`). A
+piece whose id was never retired stays as it is. For a retired one:
+
+- Take the first contact on the link into it whose `candSv` shares a root now with the `tipSv` of
+  some contact on the link out of it. That root is the piece's id now. The orphan uses its outgoing
+  anchors alone, and the parent its incoming ones, so each chain takes its own part of a split
+  parent.
+- A link keeps only the contacts whose two supervoxels are on its two ends' roots now. If a link
+  has no contact left, the chain is **broken** at that piece.
+- If a contact has no supervoxels (a table written before they were published), the piece cannot
+  be followed: broken, with that reason.
+
+Read by:
+
+- `currentTable`: `Current` names the roots now, so the Neuroglancer card drops the old root.
+  The contact layer (`chainContactLayer`) keeps the chain as found: contact positions do not move,
+  and its descriptions name the ids the search found.
+- `orphanSubmit`: it builds its trees from the chains as they stand now, so a chain into a split
+  parent's other part lands in that part's tree. A broken chain is refused, with its piece and
+  reason on the overlay row.
+- `submitStanding`, through the same chains.
+- The row: a `followed an edit` tag, titled with old → new ids, or `broken by an edit`.
+
+**Kept on the ids as found:**
+
+- verdicts (`pathKey`)
+- the rejects handed to the search
+- the published `Chains`/`Links`/`Verdicts`
+- Help improve's records
+
+These all describe the search at the orphan's moment, so a verdict carries over to the followed
+chain with no rewriting. ⟳ in Find Parent Neurons searches at a new moment and finds new ids. The
+readings then match nothing, and do no harm.
+
+### Known limit
+
+A chain Submit has already merged, followed by a split of its parent: the record files those merges
+under the old parent id, so the row's `✓ merged` may drop. A Submit would find the piece already in
+the parent's root now, and its plan refuses that merge as the same segment. Nothing is sent twice.
+This is left as it is unless it turns up in use.
+
+The split-off part stays in the Neuroglancer card's selection, where the gallery put it
+(`showInCard`). Whether to take it out after a follow is to be decided once it has been seen.
+
+### Phases
+
+1. **Headless.** `orphanFollow.ts`:
+   - anchors of a chain
+   - `readFollow` (services injected, as `followEdit.ts`)
+   - the param's text form
+   - `chainNow`
+
+   Tests:
+   - a middle piece followed
+   - a piece broken by its two contacts parting
+   - a split parent taken per chain
+   - an Undo back
+   - a contact on no object
+   - no supervoxels
+   - a second edit of a followed root
+2. **Card.**
+   - the `followed` param on `seam:reviewOrphans`; `evaluate` builds `Current` from `chainNow`
+     (the contact layer keeps the chain as found)
+   - in `OrphanBody`: listen with `onEdit`, read, write the param
+   - the two row tags
+
+   Card tests: `announceEdit` → the param is written, `Current` names the new root, and a broken
+   chain is tagged.
+3. **Submit.** `orphanSubmit` and `submitStanding` take the chains as they stand now; a broken
+   chain is refused. Tests: two orphans into a split parent make two trees; a broken chain's row is
+   refused.
+4. **Help and this doc.**
+   - `reviewOrphans.md`: what is followed, what breaks a chain, that an edit made elsewhere is
+     not followed
+   - this section turned into "as built"
+
+Submit is on the write path, so the change gets one /simplify and one /code-review medium, and a
+second review if something big turns up. Everything the card adds reads only: a `supervoxelRoots`
+lookup.
+
+### As built (2026-12-07)
+
+The pieces are as planned: `packs/seam/orphanFollow.ts` (`chainNow`, `affectedBy`,
+`unreadAnchors`, `followReading`, the `FOLLOWED_PARAM` "Edits followed" on `seam:reviewOrphans`),
+the listener in `OrphanBody.tsx`, and `orphanSubmit` reading `chainNow`. The one read,
+`readRoots`, sits in `followEdit.ts` beside Proofread Merges' follow and shares its lookup.
+`recordRoots` is in `mergeRecord.ts`. These were found while building:
+
+- **The card never follows its own merges.** Submit's merges retire roots too, and a Neuroglancer
+  card showing them announces those as edits. A follow on top would move a parent away from what
+  the merge record says it is (`mergedSoFar`). So any root the record touched or made
+  (`recordRoots`) is dropped from an announcement, and a chain Submit has merged any of (`locked`)
+  is not followed.
+- **Chains published after an edit are followed too.** A resumed walk, or a re-run after a reject,
+  still searches at the orphan's moment, so it publishes the retired ids again. Their anchors are
+  read once each per session (`asked`), with no announcement. Until they are read, `chainNow`
+  leaves the chain as found, and Submit's check refuses the outdated root.
+- **The verdict's key travels with the chain.** `ChainNow.found` holds the path the chain was
+  found on, and `foundKey` reads it. The Submit overlay's rows, `conflicting`, `merged` and `locked`
+  are all keyed by it, so the card's rows still match Submit after a follow.
+- **A broken chain goes into no parent tree** and is listed on the overlay, refused with reason
+  `broken`. If every accepted chain is broken, the Submit button says so.
+- **A notice** says how many chains an announced edit changed and how many it broke. Nothing is
+  said, and nothing written, when the readings move no chain: a suggested edit that did not happen.
+
+After review (2026-12-07):
+
+- **A suggested edit retires only what its readings show gone** (`followReading`). A layer
+  swapped by hand reads back onto the same roots and retires nothing. Only a certain edit (the
+  split gallery's) breaks a chain whose tables carry no supervoxels.
+- **An Undo repairs a broken chain.** `affectedBy` finds a chain by its anchors' last readings,
+  not by `chainNow`'s path, which keeps the found ids where the chain is broken.
+- **Two neighbours merged into one root are one piece**, the link between them made. Otherwise
+  Submit would plan a merge of a root onto itself.
+- **`recordRoots` holds only merges that retired roots** (`merged`, `unknown`). A refused or
+  already-merged entry leaves its roots live, and a later split of them is followed.
+- The catch-up read keeps the listener's rules (not under a Submit, no merged chain), and starts
+  afresh for another Dataset.
+
+After the second review (2026-12-07):
+
+- **Follows run one at a time, in order** (`queue` in `OrphanBody.tsx`). Each works out what to
+  read from the param as the last one left it, so an Undo pressed while the split's read is out
+  finds what the split did.
+- **An edit announced under a Submit, or while signed out, is held**, and followed once that
+  ends. A read that comes back under a Submit writes nothing and is held again.
+- **A root met again cuts the chain back** to where it was first met, so an orphan merged straight
+  into its parent leaves no loop. A chain with no link left goes into no Submit tree.
+- `Current`'s camera stays on the found chain's link, the one the card highlights, since a follow
+  can make two links one.
+- A failed read of new chains' anchors is asked again after a minute (`RETRY_UNREAD_MS`).
+- A row whose parent was followed shows no size: the size the search read was the body before the
+  split.
+
+Left as they are: a chain Submit has merged part of is still moved by `chainNow` when a piece it
+shares with an open chain is split, since `locked` is read off chains `chainNow` has already
+placed. And a chain broken as `unanchored` is not repaired by an Undo, as there are no anchors to
+read; its message points to ⟳.
+

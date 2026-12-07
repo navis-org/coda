@@ -25,8 +25,9 @@ import {
   withChainVerdict,
 } from './orphanReview'
 import type { ChainVerdict } from './orphanReview'
-import { chain } from './__fixtures__/orphanChains'
+import { chain, withAnchors } from './__fixtures__/orphanChains'
 import { chainContactLayer } from './scene'
+import { encodeFollowed } from './orphanFollow'
 
 const RESULT = (orphan: string, chains: Chain<LinkContact>[]): OrphanChains<LinkContact> => ({
   orphan,
@@ -241,6 +242,33 @@ describe('the node', () => {
     expect((out['rejected'] as { data: Record<string, unknown[]> }).data['path']).toEqual([
       '1/5/900',
     ])
+  })
+
+  it('names the roots an edit followed since moved the chain to', () => {
+    const states: OrphanState[] = [
+      {
+        orphan: '1',
+        result: {
+          orphan: '1',
+          chains: [
+            withAnchors(chain(['1', '901']), (_, side) => (side === 'tip' ? '7000' : '7001')),
+          ],
+          searches: 1,
+        },
+      },
+    ]
+    const followed = encodeFollowed({
+      retired: new Set(['901']),
+      roots: new Map([['7001', '9010']]),
+    })
+    const out = def.evaluate!({
+      params: { ...defaultParams(def), orphan: '1', followed },
+      input: (id: string) =>
+        id === 'chains' ? chainsTable(states) : id === 'links' ? linksTable(states) : undefined,
+    } as unknown as EvalContext) as Record<string, unknown>
+    expect(
+      (out['current'] as { data: Record<string, unknown[]> }).data[ID_COLUMN_NAME],
+    ).toEqual(['1', '9010'])
   })
 
   it('keeps `Merges` readable with Find Parent Neurons unwired, and warns', () => {

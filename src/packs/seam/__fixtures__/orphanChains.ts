@@ -39,3 +39,21 @@ export function chain(path: string[], score = 0.25): Chain<LinkContact> {
     weakest: 0.5,
   }
 }
+
+/**
+ * `found` with a supervoxel on both sides of every contact, as the search publishes them for a
+ * follow (`orphanFollow.ts`): link `i`'s `tipSv` is `sv(i, 'tip')`, its `candSv` `sv(i, 'cand')`.
+ */
+export function withAnchors(
+  found: Chain<LinkContact>,
+  sv: (link: number, side: 'tip' | 'cand') => string = (link, side) =>
+    `${side === 'tip' ? 't' : 'c'}${link}`,
+): Chain<LinkContact> {
+  return {
+    ...found,
+    links: found.links.map((link, i) => ({
+      ...link,
+      refs: link.refs.map((ref) => ({ ...ref, tipSv: sv(i, 'tip'), candSv: sv(i, 'cand') })),
+    })),
+  }
+}

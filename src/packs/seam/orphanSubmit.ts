@@ -30,6 +30,8 @@ import { countStrings, groupBy } from '../../core/collections'
 import type { PlannedMerge, PlanRefusal, ReadyPlan, RejectedMerge } from './mergePlan'
 import { IN_ANYWAY, withWaitedFor, withoutOrphans } from './mergePlan'
 import type { LinkContact } from './parentTables'
+import type { ChainNow, Followed } from './orphanFollow'
+import { brokenMessage, chainNow, foundKey } from './orphanFollow'
 import type { ChainVerdict, OrphanRow } from './orphanReview'
 import { pathKey, verdictKey } from './pieces'
 import type { Candidate, QueueTip, Verdict } from './reviewQueue'
@@ -46,11 +48,14 @@ export interface OrphanSubmit {
   readonly verdicts: ReadonlyMap<string, Verdict>
   /** The parents, by id (`parentTrees`). */
   readonly parents: readonly string[]
-  /** Every accepted chain, those held back included. */
-  readonly accepted: readonly Chain<LinkContact>[]
+  /**
+   * Every accepted chain, those held back included, **as it stands after the edits followed**
+   * (`chainNow`): its ids now, its verdict's key `foundKey`. A broken one is listed, and refused.
+   */
+  readonly accepted: readonly ChainNow[]
   /**
    * Accepted chains held back because they would join two parents (`parentTrees`' conflicts),
-   * by path: what the card tags `joins two parents`, and Submit leaves out.
+   * by the path they were found on: what the card tags `joins two parents`, and Submit leaves out.
    */
   readonly conflicting: ReadonlySet<string>
   /** How many accepted chains reach each parent: a wrong large body collects many orphans. */
@@ -60,19 +65,28 @@ export interface OrphanSubmit {
 /** One contact as the same contact, whichever chain listed it. */
 const contactKey = (ref: LinkContact) => `${ref.endUid}|${ref.contactNm?.join(',') ?? ''}`
 
-/** The accepted chains of the rows, as Submit reads them. */
+/**
+ * The accepted chains of the rows, as Submit reads them: each as it stands after the edits
+ * followed (`chainNow`), so a chain into one part of a split parent goes into that part's tree.
+ * A broken chain goes into no tree.
+ */
 export function orphanSubmit(
   rows: readonly OrphanRow[],
   verdicts: ReadonlyMap<string, ChainVerdict>,
+  followed: Followed,
 ): OrphanSubmit {
   const accepted = rows.flatMap((row) =>
-    row.chains.filter((chain) => verdicts.get(pathKey(chain)) === 'accept'),
+    row.chains
+      .filter((chain) => verdicts.get(pathKey(chain)) === 'accept')
+      .map((chain) => chainNow(chain, followed)),
   )
-  const { trees, conflicts } = parentTrees(accepted, contactKey)
-  const sizeOf = sizes(accepted)
+  // An orphan an edit merged into its parent has no link left: nothing to merge.
+  const whole = accepted.filter((chain) => !chain.broken && chain.links.length > 0)
+  const { trees, conflicts } = parentTrees(whole, contactKey)
+  const sizeOf = sizes(whole)
   // A merge with no contact of its own is framed at one the trees have; with none anywhere,
   // there is nothing to merge (every merge would be refused for want of a contact).
-  const anywhere = accepted
+  const anywhere = whole
     .flatMap((chain) => chain.links.flatMap((link) => link.refs))
     .find((ref) => ref.contactNm)?.contactNm
   const queue: QueueTip[] = []
@@ -135,8 +149,8 @@ export function orphanSubmit(
     verdicts: accepts,
     parents: usable.map((tree) => tree.parent),
     accepted,
-    conflicting: new Set(conflicts.flatMap((one) => one.chains.map((each) => pathKey(each)))),
-    perParent: countStrings(accepted.map((each) => each.parent)),
+    conflicting: new Set(conflicts.flatMap((one) => one.chains.map(foundKey))),
+    perParent: countStrings(whole.map((each) => each.parent)),
   }
 }
 
@@ -211,8 +225,8 @@ export function submitStanding(
     const into = mergedOf(chain.parent)
     const as = chain.path.slice(0, -1).map((id) => mergedAs(into, id))
     // In *this* parent: a piece merged into another neuron, or split off again, is not.
-    if (as.every((one) => one === 'merged')) merged.add(pathKey(chain))
-    if (as.some((one) => one === 'merged' || one === 'joined')) locked.add(pathKey(chain))
+    if (as.every((one) => one === 'merged')) merged.add(foundKey(chain))
+    if (as.some((one) => one === 'merged' || one === 'joined')) locked.add(foundKey(chain))
   }
   return { standings, merged, locked }
 }
@@ -225,9 +239,9 @@ export function submitStanding(
  * does not list the piece), and `merges` are the pieces that could have been, for the viewer only.
  */
 export type OrphanMergeRow = {
-  /** The chain's path (`pathKey`). */
+  /** The path the chain was found on (`foundKey`): its verdict's key. */
   readonly key: string
-  readonly chain: Chain<LinkContact>
+  readonly chain: ChainNow
   readonly merges: readonly PlannedMerge[]
 } & (
   | {
@@ -244,8 +258,11 @@ export type OrphanMergeRow = {
       /** Its parent's plan, where the parent could be checked. */
       readonly plan: ReadyPlan | undefined
       readonly piece: string
-      /** `joins-neuron`: a piece is, or is under, another neuron under review. */
-      readonly reason: PlanRefusal | 'joins-neuron' | undefined
+      /**
+       * `joins-neuron`: a piece is, or is under, another neuron under review. `broken`: an edit
+       * followed since parted the chain (`chainNow`).
+       */
+      readonly reason: PlanRefusal | 'joins-neuron' | 'broken' | undefined
       readonly message: string
     }
 )
@@ -258,7 +275,7 @@ export type OrphanMergeRow = {
  * piece the one it waits for; `failed` are the parents whose check could not be made, with why.
  */
 export function orphanMergeRows(
-  chains: readonly Chain<LinkContact>[],
+  chains: readonly ChainNow[],
   plans: readonly ReadyPlan[],
   failed: ReadonlyMap<string, string> = new Map(),
 ): OrphanMergeRow[] {
@@ -284,19 +301,26 @@ export function orphanMergeRows(
   /** Per ready row, by key: the pieces outside its chain it waits for. */
   const outside = new Map<string, string[]>()
   for (const chain of chains) {
-    const key = pathKey(chain)
-    const read = planOf.get(chain.parent)
-    if (!read) {
+    const key = foundKey(chain)
+    /** The chain refused before any plan is read: it merges nothing. */
+    const refuse = (piece: string, reason: 'broken' | undefined, message: string) =>
       rows.push({
         key,
         chain,
         merges: [],
         state: 'refused',
         plan: undefined,
-        piece: chain.parent,
-        reason: undefined,
-        message: failed.get(chain.parent) ?? 'Its parent was not checked.',
+        piece,
+        reason,
+        message,
       })
+    if (chain.broken) {
+      refuse(chain.broken.piece, 'broken', brokenMessage(chain.broken))
+      continue
+    }
+    const read = planOf.get(chain.parent)
+    if (!read) {
+      refuse(chain.parent, undefined, failed.get(chain.parent) ?? 'Its parent was not checked.')
       continue
     }
     const { plan, planned, refusedAs } = read

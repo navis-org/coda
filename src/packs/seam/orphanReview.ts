@@ -324,9 +324,16 @@ export function nextToJudge(
  * parent, each in the part that colours it — the orphan as the `candidate` under review, the
  * pieces as `accepted`, the parent as the `neuron` they join. The camera is on link `step`'s
  * contact (1 the orphan's own), held to the chain.
+ *
+ * `ids` are the chain's as they stand after the edits followed (`chainNow`), where any moved;
+ * the camera stays on the found chain's link `step`, the one the card highlights, since a follow
+ * can make two links one.
  */
-export function currentTable(chain: Chain<LinkContact> | undefined, step: number): TableValue {
-  const ids = chain?.path ?? []
+export function currentTable(
+  chain: Chain<LinkContact> | undefined,
+  step: number,
+  ids: readonly string[] = chain?.path ?? [],
+): TableValue {
   const parts = ids.map((_, at): ControlPart =>
     at === 0 ? 'candidate' : at === ids.length - 1 ? 'neuron' : 'accepted',
   )

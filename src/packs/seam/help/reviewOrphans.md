@@ -90,6 +90,18 @@ If the search does not find a rejected chain again, that chain is no longer list
 
 Your verdicts stay in `Verdicts` whether or not the chain is still listed.
 
+## Edits made while reviewing
+
+If you split or merge a piece of a listed chain in this tab, either with **K** (the split gallery) or in a Neuroglancer card, the card follows the edit. It looks up which segments the chain's contacts belong to now, and the chain runs through those instead. The row is tagged **followed an edit**; hover over the tag to see the ids before and after. `Current`, the viewer and Submit all use the new ids.
+
+Each chain is followed on its own. If you split a parent and two orphans' chains meet different halves of it, each chain goes to the half it meets. Those become two parents, each merged on its own at Submit.
+
+A split can also cut a chain. If the two contacts of one piece (the one towards the orphan and the one towards the parent) end up in different segments, the chain no longer joins the orphan to a parent. The row is then tagged **broken by an edit**, and Submit refuses that chain. Reject it to have Find Parent Neurons look for another.
+
+Your verdicts stay where they were: a verdict belongs to the chain as the search found it, so it carries over to the followed chain.
+
+Only edits made in this tab are followed. An edit made while a Submit is open is followed once it closes. If someone else edits a piece, or you edit one in another tab, the card does not notice. Submit still checks every segment before merging, and refuses a chain whose segments have changed.
+
 ## Submitting merges
 
 Once you have accepted chains, **Submit** at the foot of the card merges them, with your own CAVE token, into **all their parents at once**. The button says how many chains are left to merge, for example `Submit 12 chains`.
@@ -110,7 +122,7 @@ Chains tagged `joins two parents` are not submitted. Reject one of them first.
 
 A chain whose pieces are all merged into its parent reads **✓ merged**. Once any of a chain's merges is made, its verdict can no longer be changed, and no other chain of its orphan can be accepted. While a Submit is open or running, the verdicts are held.
 
-If somebody else edits a parent between your Submits, its chains are refused as outdated; run Find Parent Neurons again on those orphans.
+If somebody else edits a parent between your Submits, its chains are refused as outdated. Run Find Parent Neurons again on those orphans, using ⟳ so the search reads the segmentation as it is now.
 
 ## Sending your verdicts to SEAM
 

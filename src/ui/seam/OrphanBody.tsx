@@ -41,11 +41,33 @@ import { cardParams } from '../params/paramGroups'
 import { CardFields, FilterFoldButton, useFilterFold } from './CardFilters'
 import { caveScopeOf } from '../../nodes/lib/caveParams'
 import { getToken, subscribeTokens } from '../../data/cave/credentials'
-import { MERGE_RECORD_PARAM, decodeRecord } from '../../packs/seam/mergeRecord'
+import { MERGE_RECORD_PARAM, decodeRecord, recordRoots } from '../../packs/seam/mergeRecord'
 import type { OrphanSubmit } from '../../packs/seam/orphanSubmit'
 import { orphanSubmit, submitStanding } from '../../packs/seam/orphanSubmit'
+import type { ChainNow } from '../../packs/seam/orphanFollow'
+import {
+  FOLLOWED_PARAM,
+  affectedBy,
+  brokenMessage,
+  chainNow,
+  decodeFollowed,
+  encodeFollowed,
+  followReading,
+  foundKey,
+  unreadAnchors,
+} from '../../packs/seam/orphanFollow'
+import { readRoots } from '../../packs/seam/followEdit'
+import type { RootEdit } from '../../data/cave/rootEdits'
+import { onEdit } from '../../data/cave/rootEdits'
+import type { CaveScope } from '../../nodes/lib/caveParams'
 import type { SubmitPressAt, SubmitRequest } from './mergeSession'
-import { pressSubmit, submitStateOf, useSubmitState, verdictsHeld } from './mergeSession'
+import {
+  liveParams,
+  pressSubmit,
+  submitStateOf,
+  useSubmitState,
+  verdictsHeld,
+} from './mergeSession'
 import { SubmitButton } from './SubmitControls'
 import { VerdictSharing } from './VerdictSharing'
 import { flushVerdicts, readSharing } from '../../data/verdictLog'
@@ -87,6 +109,9 @@ import { useHoveredSegment } from '../viewers/segmentHover'
 import { useReviewKeys } from './reviewKeys'
 import { VERDICT_LABEL, keyOf } from './VerdictButtons'
 import { shortcutKeys } from '../shortcuts'
+
+/** How long a failed read of new chains' anchors waits before it is asked again. */
+const RETRY_UNREAD_MS = 60_000
 
 const ALL_JUDGED = 'Every orphan with a chain has a verdict.'
 const ALL_LISTED_JUDGED =
@@ -206,7 +231,26 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const submitting = useSubmitState(docId, node.id)
   const recordText = node.params[MERGE_RECORD_PARAM.id]
   const record = useMemo(() => decodeRecord(recordText), [recordText])
-  const submit = useMemo(() => orphanSubmit(allRows, verdicts), [allRows, verdicts])
+  const followedText = node.params[FOLLOWED_PARAM.id]
+  const followed = useMemo(() => decodeFollowed(followedText), [followedText])
+  /**
+   * Each chain an edit followed changed, as it stands now (`chainNow`): read once per tables and
+   * readings. Rebuilt at every publish, so a row compares its `now` by what it draws (`sameNow`).
+   */
+  const nowOf = useMemo(() => {
+    const out = new Map<Chain<LinkContact>, ChainNow>()
+    for (const row of allRows) {
+      for (const each of row.chains) {
+        const now = chainNow(each, followed)
+        if (now !== each) out.set(each, now)
+      }
+    }
+    return out
+  }, [allRows, followed])
+  const submit = useMemo(
+    () => orphanSubmit(allRows, verdicts, followed),
+    [allRows, verdicts, followed],
+  )
   const {
     standings,
     merged: mergedPaths,
@@ -219,7 +263,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   )
   /** The chains that Submit would list: accepted, not held back, not merged, to such a parent. */
   const toSubmit = useMemo(
-    () => submittable(submit, waiting).filter((one) => !mergedPaths.has(pathKey(one))),
+    () => submittable(submit, waiting).filter((one) => !mergedPaths.has(foundKey(one))),
     [submit, waiting, mergedPaths],
   )
   const press = orphanPress(
@@ -424,6 +468,146 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     if (searchId !== undefined) void runNode(searchId)
   }, [rejects, sent, searching, searchId, node.id, setNodeParam, runNode])
 
+  /*
+   * **Following an edit announced in this tab** (`orphanFollow.ts`, user 2026-12-06): a split from
+   * the `K` gallery, certain, or one a Neuroglancer card read off its frame, suggested. Either way
+   * the anchors of the chains holding a retired root are read, and the readings decide — a
+   * suggested edit that did not happen moves nothing, and nothing is written. Never a root this
+   * card's own merges retired (`recordRoots`), never a chain Submit has merged any of (`locked`).
+   *
+   * - **One at a time, in order** (`queue`): each works out what to read from the param as the
+   *   last one left it, so an Undo pressed while the split's read is out finds what the split did.
+   * - **Held while a Submit holds the card** (`held`) — its plan was made on the roots as they
+   *   were — or while signed out, and followed once that ends. A read that comes back under a
+   *   Submit is held again.
+   * - **Chains published since** (a resumed or re-run search, still at the orphan's moment) carry
+   *   the retired ids too: their anchors are read with no announcement, and a failed read is
+   *   asked again after `RETRY_UNREAD_MS` (`asked`).
+   */
+  const asked = useRef(new Map<string, number>())
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const held = useRef<RootEdit[]>([])
+  const enqueue = (task: () => Promise<void>) => {
+    queue.current = queue.current.then(task, task)
+  }
+  /** Whether a follow may write now: no Submit holds the card, and the Dataset is the one read. */
+  const mayWrite = (read: CaveScope) => {
+    const at = following.current
+    return (
+      at.submitting === 'none' &&
+      at.scope?.deployment === read.deployment &&
+      at.scope.datastack === read.datastack
+    )
+  }
+  /**
+   * Read `read`, add the readings and `retire` to the param as the store holds it now, and write it
+   * where that changes it (`followReading`) — or answer `false`, writing nothing, where the read
+   * failed or a Submit took the card meanwhile.
+   */
+  const followRead = async (
+    retire: readonly string[],
+    read: readonly string[],
+    certain: boolean,
+  ): Promise<boolean> => {
+    if (!scope) return false
+    // A certain edit of pieces the tables give no supervoxels for still lands: it breaks them.
+    if (read.length === 0 && (retire.length === 0 || !certain)) return true
+    const answer =
+      read.length > 0
+        ? await readRoots(scope.datastack, read, { deployment: scope.deployment, quiet: true })
+        : ({ ok: true, roots: new Map() } as const)
+    if (!answer.ok) {
+      setNotice(answer.message)
+      return false
+    }
+    if (!mayWrite(scope)) return false
+    const text = liveParams(node.id)[FOLLOWED_PARAM.id]
+    const chains = following.current.allRows.flatMap((one) => one.chains)
+    const { next, changed, broken } = followReading(
+      chains,
+      decodeFollowed(text),
+      retire,
+      answer.roots,
+      certain,
+    )
+    if (!next) return true
+    const written = encodeFollowed(next)
+    if (written !== text) setNodeParam(node.id, FOLLOWED_PARAM.id, written)
+    if (changed > 0) {
+      setNotice(
+        `Followed the edit: ${plural(changed, 'chain')} changed` +
+          (broken > 0 ? `, ${formatNumber(broken)} broken by it.` : '.'),
+      )
+    }
+    return true
+  }
+  /** Follow one announced edit, at its turn in `queue`; held where it cannot be now. */
+  const follow = async (edit: RootEdit) => {
+    const at = following.current
+    if (!at.scope || edit.deployment !== at.scope.deployment) return
+    if (edit.datastack !== at.scope.datastack) return
+    if (!at.signedIn || at.submitting !== 'none') {
+      held.current.push(edit)
+      return
+    }
+    const chains = at.allRows
+      .flatMap((one) => one.chains)
+      .filter((one) => !at.locked.has(pathKey(one)))
+    const { retire, read } = affectedBy(
+      chains,
+      decodeFollowed(liveParams(node.id)[FOLLOWED_PARAM.id]),
+      edit.roots,
+      recordRoots(at.record, at.scope),
+    )
+    const done = await at.followRead(retire, read, edit.certain)
+    // Taken by a Submit while the read was out: followed again once it ends.
+    if (!done && following.current.submitting !== 'none') held.current.push(edit)
+  }
+  const following = useLatest({
+    allRows,
+    scope,
+    signedIn,
+    submitting,
+    locked,
+    record,
+    followRead,
+    follow,
+    enqueue,
+  })
+  useEffect(
+    () =>
+      onEdit((edit) => {
+        const at = following.current
+        at.enqueue(() => following.current.follow(edit))
+      }),
+    [following],
+  )
+  // The edits held while a Submit had the card, or while signed out: followed now, in order.
+  useEffect(() => {
+    if (submitting !== 'none' || !signedIn || held.current.length === 0) return
+    const edits = held.current
+    held.current = []
+    for (const edit of edits) following.current.enqueue(() => following.current.follow(edit))
+  }, [submitting, signedIn, following])
+  // Another Dataset is another chunkedgraph: what was asked of the last one is asked again.
+  useEffect(() => {
+    asked.current = new Map()
+  }, [scope])
+  useEffect(() => {
+    // As the listener: not under a Submit, and never a chain Submit has merged any of.
+    if (!scope || !signedIn || submitting !== 'none') return
+    const now = Date.now()
+    const read = unreadAnchors(
+      allRows.flatMap((one) => one.chains.filter((each) => !locked.has(pathKey(each)))),
+      followed,
+    ).filter((sv) => now - (asked.current.get(sv) ?? -Infinity) > RETRY_UNREAD_MS)
+    if (read.length === 0) return
+    for (const sv of read) asked.current.set(sv, now)
+    following.current.enqueue(async () => {
+      await following.current.followRead([], read, true)
+    })
+  }, [allRows, followed, scope, signedIn, submitting, locked, following])
+
   // The rows get one stable set of callbacks, which reach this render's state through a ref.
   const actions = useLatest<RowActions>({
     go: (index, path, link) => setParams(node.id, cursorOf(index, path, link)),
@@ -555,6 +739,8 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
             const on = index === at
             const shown = on ? chain : one.chains[0]
             const path = shown && pathKey(shown)
+            // As it stands after the edits followed: drawn so, judged as found.
+            const now = shown && (nowOf.get(shown) ?? shown)
             const accepted = one.chains.find((each) => verdicts.get(pathKey(each)) === 'accept')
             const fresh = freshChains(one, verdicts, lookedAt).map(pathKey).join('\n')
             // Rejected, and no longer among the chains listed: the search did not find it again.
@@ -581,8 +767,9 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                       ? 'all'
                       : 'part'
                 }
-                sharedParent={shown ? (submit.perParent.get(shown.parent) ?? 0) : 0}
-                hovered={hovered !== undefined && shown?.path.includes(hovered) === true}
+                sharedParent={now ? (submit.perParent.get(now.parent) ?? 0) : 0}
+                now={now !== shown ? now : undefined}
+                hovered={hovered !== undefined && now?.path.includes(hovered) === true}
                 live={searchRunning}
                 mode={mode}
                 actions={stable}
@@ -688,6 +875,8 @@ interface OrphanRowProps {
   readonly fresh: string
   /** How much of the shown chain Submit has merged into its parent, where any. */
   readonly merged: 'all' | 'part' | undefined
+  /** The shown chain as it stands after the edits followed (`nowOf`), where an edit changed it. */
+  readonly now: ChainNow | undefined
   readonly hovered: boolean
   /** Whether the search is running: only then is a row's progress live (`searchRunning`). */
   readonly live: boolean
@@ -737,16 +926,26 @@ function sameChain(
   )
 }
 
+/** Whether two followed readings of a chain draw the same: their ids, and why it is broken. */
+function sameNow(a: ChainNow | undefined, b: ChainNow | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return (
+    pathKey(a) === pathKey(b) &&
+    a.broken?.piece === b.broken?.piece &&
+    a.broken?.reason === b.broken?.reason
+  )
+}
+
 /**
  * Whether a row draws the same for two sets of props: the row and its chain by what they hold
  * (`sameRow`), since both are rebuilt from the tables at every publish; the rest by identity.
  */
 function sameRowProps(a: OrphanRowProps, b: OrphanRowProps): boolean {
   for (const key of Object.keys(a) as (keyof OrphanRowProps)[]) {
-    if (key === 'row' || key === 'shown') continue
+    if (key === 'row' || key === 'shown' || key === 'now') continue
     if (a[key] !== b[key]) return false
   }
-  return sameRow(a.row, b.row) && sameChain(a.shown, b.shown)
+  return sameRow(a.row, b.row) && sameChain(a.shown, b.shown) && sameNow(a.now, b.now)
 }
 
 /** One orphan's row. Memoised by what it draws (`sameRowProps`); `actions` is stable. */
@@ -754,7 +953,9 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
   const { index, row, shown, on, step, said, actions } = props
   const path = shown && pathKey(shown)
   const which = shown ? row.chains.indexOf(shown) : -1
-  const into = shown?.links.at(-1)?.refs[0]
+  // The parent's size as the search read it: none for a parent an edit followed, which it is not.
+  const into =
+    props.now && props.now.parent !== shown?.parent ? undefined : shown?.links.at(-1)?.refs[0]
   // Fitted on best chains alone, so an orphan's other chains carry none: nor a rejected chain
   // listed first, nor the first listed where a better one was rejected and not found again.
   const estimate =
@@ -772,6 +973,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
    */
   const after = on ? row.chains.slice(which + 1).map(pathKey) : []
   const nextPath = after.find((one) => fresh.includes(one)) ?? fresh[0] ?? after[0]
+  const nowIds = (props.now ?? shown)?.path
   // Every chain listed is rejected and the search is over: say so, as a row with none does.
   const onlyRejected = row.reason !== undefined && row.searched === true && said === 'reject'
   return (
@@ -791,7 +993,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
         actions.menu({
           at: { x: event.clientX, y: event.clientY },
           orphan: row.orphan,
-          chain: shown?.path,
+          chain: nowIds,
         })
       }}
     >
@@ -851,6 +1053,20 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
             {props.merged === 'all' ? '✓ merged' : 'part merged'}
           </span>
         )}
+        {props.now?.broken ? (
+          <span className="review-row__outdated" title={brokenMessage(props.now.broken)}>
+            broken by an edit
+          </span>
+        ) : (
+          props.now && (
+            <span
+              className="review-row__followed"
+              title={`Followed an edit. Now: ${props.now.path.join(' → ')}\nAs found: ${shown?.path.join(' → ') ?? ''}`}
+            >
+              followed an edit
+            </span>
+          )
+        )}
         {props.conflicting && (
           <span
             className="review-row__outdated"
@@ -872,7 +1088,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
         )}
         {shown
           ? [
-              `into ${shortId(shown.parent)}`,
+              `into ${shortId((props.now ?? shown).parent)}`,
               into?.l2Chunks != null
                 ? `${formatNumber(into.l2Chunks)} chunks${into.nucleus ? ', nucleus' : ''}`
                 : undefined,
@@ -1018,9 +1234,9 @@ export function resetSentRecords(): void {
  * in `parents` — those with merges left. What the overlay lists (`SubmitRequest.stateOf`); the
  * button counts these less the ones its record shows merged.
  */
-function submittable(submit: OrphanSubmit, parents: ReadonlySet<string>): Chain<LinkContact>[] {
+function submittable(submit: OrphanSubmit, parents: ReadonlySet<string>): ChainNow[] {
   return submit.accepted.filter(
-    (one) => parents.has(one.parent) && !submit.conflicting.has(pathKey(one)),
+    (one) => parents.has(one.parent) && !submit.conflicting.has(foundKey(one)),
   )
 }
 
@@ -1039,6 +1255,7 @@ function orphanPress(
 ): { blocked: string } | { request: SubmitRequest } {
   if (waiting.size === 0) {
     const joinsTwo = 'joins two parents. Reject one of each pair to submit'
+    const broken = submit.accepted.filter((one) => one.broken).length
     const why =
       parents > 0
         ? submit.conflicting.size > 0
@@ -1048,9 +1265,13 @@ function orphanPress(
             : 'Nothing left to submit: the accepted pieces not in their parent were split off, or merged into another neuron.'
         : submit.accepted.length === 0
           ? 'Accept a chain to submit it.'
-          : submit.conflicting.size === submit.accepted.length
-            ? `Every accepted chain ${joinsTwo}.`
-            : 'No accepted chain has a contact to merge at. Run Find Parent Neurons again.'
+          : submit.accepted.every((one) => one.broken)
+            ? 'Every accepted chain was broken by an edit. Reject it to look for another.'
+            : submit.conflicting.size === submit.accepted.length
+              ? `Every accepted chain ${joinsTwo}.`
+              : submit.conflicting.size + broken === submit.accepted.length
+                ? 'Every accepted chain joins two parents or was broken by an edit. Reject those to submit.'
+                : 'No accepted chain has a contact to merge at. Run Find Parent Neurons again.'
     return pressSubmit(at, why)
   }
   return pressSubmit(at, {
@@ -1060,7 +1281,11 @@ function orphanPress(
     // The verdicts read live at every plan, the queue and the chains built from them in one
     // reading; the rows are those on the card, and the parents those at the press.
     stateOf: (params) => {
-      const now = orphanSubmit(rows, decodeChainVerdicts(params['verdicts']))
+      const now = orphanSubmit(
+        rows,
+        decodeChainVerdicts(params['verdicts']),
+        decodeFollowed(params[FOLLOWED_PARAM.id]),
+      )
       const chains = submittable(now, waiting)
       return { queue: now.queue, verdicts: now.verdicts, chains }
     },

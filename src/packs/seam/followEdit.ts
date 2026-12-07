@@ -84,7 +84,7 @@ export interface FollowServices {
   now(): Date
 }
 
-const LIVE: FollowServices = {
+const LIVE_FOLLOW: FollowServices = {
   graphene: grapheneFor,
   // At the server's now: where the parts are as the reader sees them.
   roots: (graphene, supervoxels, options) =>
@@ -100,7 +100,7 @@ const LIVE: FollowServices = {
 export async function followEdit(
   request: FollowRequest,
   options: CaveRequestOptions,
-  services: FollowServices = LIVE,
+  services: FollowServices = LIVE_FOLLOW,
 ): Promise<FollowAnswer> {
   const { anchors } = request
   if (anchors.tips.length === 0) {
@@ -191,6 +191,10 @@ async function rootsNow(
  * is not said to have gone anywhere, so its tip or piece is kept.
  */
 const elsewhere = (root: string | undefined, to: string) => root !== to && root !== '0'
+
+/** Whether a supervoxel's root names an object: read, and not `0`. */
+export const onObject = (root: string | undefined): root is string =>
+  root !== undefined && root !== '0'
 
 /** A read that failed, said; a cancel goes through as one. */
 function unread(error: unknown, what: string): { ok: false; message: string } {
@@ -288,7 +292,7 @@ export async function followPieces(
     readonly pieces: readonly PieceAnchors[]
   },
   options: CaveRequestOptions,
-  services: Pick<FollowServices, 'graphene' | 'roots' | 'now'> = LIVE,
+  services: Pick<FollowServices, 'graphene' | 'roots' | 'now'> = LIVE_FOLLOW,
 ): Promise<PieceFollowAnswer> {
   const { scope, reviewedRoot, pieces } = request
   try {
@@ -473,4 +477,28 @@ export function cutOffTips(
  */
 export function inNeuronOf(so: Pick<MergedSoFar, 'pieces' | 'left'>): ReadonlySet<string> {
   return new Set([...so.pieces, ...so.left])
+}
+
+/**
+ * Each supervoxel's root at the server's now, as a map (reads only) — what Review Orphans follows
+ * an edit by (`orphanFollow.ts`) — or why it could not be read. Throws
+ * only for a cancel.
+ */
+export async function readRoots(
+  datastack: string,
+  supervoxels: readonly string[],
+  options: CaveRequestOptions,
+  services: Pick<FollowServices, 'graphene' | 'roots'> = LIVE_FOLLOW,
+): Promise<
+  | { readonly ok: true; readonly roots: ReadonlyMap<string, string> }
+  | { readonly ok: false; readonly message: string }
+> {
+  if (supervoxels.length === 0) return { ok: true, roots: new Map() }
+  try {
+    const read = await rootsNow(datastack, supervoxels, options, services)
+    if ('message' in read) return { ok: false, message: read.message }
+    return { ok: true, roots: new Map(supervoxels.map((sv, at) => [sv, read.roots[at]!])) }
+  } catch (error) {
+    return unread(error, 'Where the edited pieces went')
+  }
 }

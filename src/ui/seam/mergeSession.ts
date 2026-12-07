@@ -42,11 +42,10 @@ import { errorMessage } from '../../core/errors'
 import { otherWriteOut, registerWriteOut } from '../../data/cave/editWaits'
 import { channel } from '../../data/channel'
 import { flushVerdicts } from '../../data/verdictLog'
-import type { Chain } from '../../packs/seam/chains'
+import type { ChainNow } from '../../packs/seam/orphanFollow'
 import { prepareBatch } from '../../packs/seam/mergeBatch'
 import type { PlannedMerge, ReadyPlan } from '../../packs/seam/mergePlan'
 import { planNeurons } from '../../packs/seam/mergePlan'
-import type { LinkContact } from '../../packs/seam/parentTables'
 import type { MergeProgress, MergeRecordEntry } from '../../packs/seam/mergeRecord'
 import {
   MERGE_RECORD_PARAM,
@@ -104,7 +103,7 @@ export interface SubmitRequest {
     readonly verdicts: Verdicts
     readonly unjudged?: ReadonlyMap<string, string> | undefined
     /** Review Orphans' accepted chains, those Submit may merge: the `chains` overlay's rows. */
-    readonly chains?: readonly Chain<LinkContact>[] | undefined
+    readonly chains?: readonly ChainNow[] | undefined
   }
 }
 
@@ -118,7 +117,7 @@ export type SubmitSession =
       /** The neurons whose check could not be made, with why (`planNeurons`). */
       readonly failed: ReadonlyMap<string, string>
       /** The chains the overlay lists, where the card has them (`stateOf`). */
-      readonly chains: readonly Chain<LinkContact>[] | undefined
+      readonly chains: readonly ChainNow[] | undefined
       readonly plannedAt: number
       /** Per candidate root, from the moment Merge is pressed: `undefined` is not yet started. */
       readonly progress: ReadonlyMap<string, MergeProgress> | undefined
@@ -256,7 +255,7 @@ export function recheckSubmit(): void {
 }
 
 /** The card's params, as the store holds them now. */
-function liveParams(nodeId: string): Record<string, unknown> {
+export function liveParams(nodeId: string): Record<string, unknown> {
   return useGraphStore.getState().graph.nodes.find((node) => node.id === nodeId)?.params ?? {}
 }
 
