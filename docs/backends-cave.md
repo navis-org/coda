@@ -797,6 +797,54 @@ FlyWire production (1.27). Used by `packs/seam/splitSites.ts`; `pnpm probe:split
   1.7 s. `splitSites` with proofreader merges distrusted reproduced its sides exactly (19 / 8,029
   supervoxels, the same two edges).
 
+### The operations log (`operationLog.ts`, measured 2026-12-07)
+
+Who made each edit, and when — the `CAVE operations log` node (`cave:operationLog`). Read off
+pychunkedgraph and caveclient, and measured on FlyWire public with an ordinary proofreader's token.
+
+- **`tabular_change_log_recent` needs `admin_view`, so the whole log is read another way.** It
+  answers a window in one request, but was refused `403 missing_permission` on FlyWire production
+  and public, FANC, MICrONS public and the Aedes brain. `operation_details?operation_ids=[…]`
+  (caveclient's `get_operation_details`) needs only `view` and sends CORS headers. Operation ids are
+  handed out in sequence, and an id with no operation (about 5% of them) is left out of the answer,
+  not refused — so the log is read by asking for runs of ids.
+- **A batch is bounded by the request's size, not a count of ids.** Past about 4 KB of URL and
+  headers together the server answers 502 (nginx 414 further on), and the URL counts more than once:
+  a 1,604-character URL passed, a 1,754 one failed, and with 2 KB of extra headers a 903 one failed.
+  `URL_CHARS` is 1,000, leaving room for a browser's headers — 110 seven-digit ids. A batch takes
+  0.5 s and 380 KB (each record carries edges and click points); four in flight read 24 batches in
+  3.1 s (`OPS_BATCH_SECONDS` = 0.13). FlyWire's log is 3.2 M ids: about an hour and 10 GB for all of
+  it, a minute for a month.
+- **Timestamps rise with the id** — none out of order among 154 ids spread over the whole log, nor
+  among 1,042 consecutive ones — so a window is found by sampling, not by reading from the start.
+  The index is every 5,000th id (FlyWire: 640 samples, twelve requests in three rounds, the last
+  finding nothing), held for the session; `seek` then samples a batch's worth of ids evenly inside
+  the bracket until it is one batch wide. The end of the log moves with every edit, so it is never
+  stored: the read goes on past the last id the index knows, four batches a round, until a round
+  finds nothing; each batch's last operation joins the index, so it follows the log's end as the
+  session reads. Checked against a plain read:
+  2023-03-01 on FlyWire public is 2,627 edits both ways, and none of the 1,045 edits either side of
+  the ids read falls inside the day. One day took 3.3 s, a week 6.1 s.
+- **`operation_details` names nobody**, so its `user` ids are looked up on the login service the
+  chunkedgraph's `/auth_info` names (`editorsById` in `permissions.ts`, `GET {auth}/user?id=…`),
+  after the same check `editPermission` makes that it issued the deployment's token. It answers
+  name, lab (`pi`) and **email**; the email is never kept. A failed lookup leaves the names empty and warns.
+  A merge is a record with `added_edges`; a split has `removed_edges` — and nothing else: 21,183
+  records from four parts of FlyWire's log held no status, undo or redo field, so a failed operation
+  is among the missing ids, not in the answer. Its time is Python's spelling,
+  `2019-07-02 20:50:38.934000+00:00`, which `parseTime` (`core/time.ts`) reads; the node publishes
+  it as one `time` column, `timestamp` ([nodes-tables.md](nodes-tables.md), "The time dtype").
+- **Per neuron is one request per neuron, because the batch route cannot be sent from a browser.**
+  caveclient's `get_tabular_change_log` calls `tabular_change_log_many`, a GET with a JSON body;
+  `fetch` refuses a body on a GET. `GET root/{id}/tabular_change_log?filtered=true` answers a pandas
+  `to_json()` frame (`{column: {rowIndex: value}}`) for one root, with `user_name` and
+  `user_affiliation` added by the server. One neuron alone: 1.5–3 s; twelve at four in flight:
+  127 s, single requests 2–65 s. `NEURON_LOG_SECONDS` (10.6) prices `warnOverWait`.
+- **A root's history never changes** (an edit retires the id), so it is memoised for the session
+  and growing a neuron set costs only the new neurons.
+- Root ids inside either answer are bare 18-digit numbers, which the shared parser quotes
+  (invariant 8).
+
 ### Discovery: what is in a datastack
 
 `tables.ts`, and the two nodes over it — `List CAVE tables` and `CAVE table info`. It exists

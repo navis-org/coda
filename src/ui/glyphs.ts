@@ -318,6 +318,12 @@ const BUILT_IN_GLYPHS: Readonly<Record<string, readonly GlyphShape[]>> = {
     ['rect', { x: '3.8', y: '15.8', width: '3.2', height: '3.2', rx: '.8' }],
     ['path', { d: 'M9.2 17.4h11' }],
   ],
+  // A log's lines beside a clock: who did what, and when.
+  'cave:operationLog': [
+    ['path', { d: 'M4 6h11M4 10h11M4 14h5.5M4 18h5.5' }],
+    ['circle', { cx: '16', cy: '16', r: '4.2' }],
+    ['path', { d: 'M16 13.6V16l1.7 1.2' }],
+  ],
   'cave.tableInfo': [
     ['rect', { x: '4', y: '4.5', width: '16', height: '15', rx: '1.5' }],
     ['path', { d: 'M4 9h16' }],

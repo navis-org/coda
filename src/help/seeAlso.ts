@@ -56,6 +56,8 @@ const RELATED: readonly (readonly string[])[] = [
   ['dataset.hemibrain', 'dataset.flywire', 'dataset.catmaid.fafb'],
   // A datastack and the node that repairs outdated root ids.
   ['dataset.cave', 'dataset.flywire', 'cave.updateRootIds'],
+  // A datastack's proofreading: the edits made to it, and the ids they retire.
+  ['dataset.cave', 'cave:operationLog', 'cave.updateRootIds'],
   // Finding and reading a datastack's tables.
   ['annotation.caveTable', 'cave.tables', 'cave.tableInfo'],
   // What a connectome holds before you have asked it anything.

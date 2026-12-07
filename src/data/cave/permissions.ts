@@ -13,7 +13,8 @@
  *
  * `{auth}` is discovered here, never assumed or taken from a caller: the login service **the
  * chunkedgraph's own host names** in its `/auth_info` (`oauth.ts`), since that is the service
- * that judges its token. On `global.daf-apis.com` and `cave.fanc-fly.com` it is
+ * that judges its token — and, for the operations log, who an editor's user id is
+ * (`editorsById`). On `global.daf-apis.com` and `cave.fanc-fly.com` it is
  * `global.daf-apis.com/sticky_auth`; `/auth` only redirects there. **It must be the deployment's
  * own**: the token sent is the one signed in to the deployment (`options.deployment`), and a
  * chunkedgraph that logs in elsewhere would refuse it — so that is said, rather than the token
@@ -22,6 +23,8 @@
 
 import type { CaveRequestOptions } from './client'
 import { caveGet } from './client'
+import { LruMap } from '../../core/lruMap'
+import { mapWithConcurrency } from '../concurrency'
 import { errorMessage } from '../../core/errors'
 import { memoPromise, untilAborted } from '../memoPromise'
 import { normaliseCaveServer } from './deployments'
@@ -68,10 +71,17 @@ function loginServiceOf(server: string): Promise<CaveLoginService> {
   })
 }
 
-export async function editPermission(
+/**
+ * The API base of the login service that judges `graphene`'s requests, once it is known to be the
+ * service that issued the deployment's token — so the token is never sent to one that did not
+ * (see the header).
+ */
+async function judgingAuthApi(
   graphene: GrapheneSource,
   options: CaveRequestOptions,
-): Promise<EditPermission> {
+  /** What failing to find it costs the caller, as a clause: `so whether you may edit … is unknown`. */
+  consequence: string,
+): Promise<string> {
   const deployment = normaliseCaveServer(options.deployment)
   /*
    * Each lookup with its own sentence on failure: `discoverLoginService`'s is about signing in
@@ -86,7 +96,7 @@ export async function editPermission(
   const [judge, issuer] = await Promise.all([
     lookup(
       graphene.server,
-      `Could not find where ${graphene.server} checks permissions, so whether you may edit there is unknown`,
+      `Could not find where ${graphene.server} checks permissions, ${consequence}`,
     ),
     lookup(
       deployment,
@@ -104,7 +114,18 @@ export async function editPermission(
         `${issuer.origin}, so it would be refused there. Sign in to that deployment.`,
     )
   }
-  const { apiBase } = judge
+  return judge.apiBase
+}
+
+export async function editPermission(
+  graphene: GrapheneSource,
+  options: CaveRequestOptions,
+): Promise<EditPermission> {
+  const apiBase = await judgingAuthApi(
+    graphene,
+    options,
+    'so whether you may edit there is unknown',
+  )
   const { table } = graphene
   // Two requests that wait on nothing but the discovery above, so they go together.
   const [dataset, user] = await Promise.all([
@@ -120,4 +141,82 @@ export async function editPermission(
   const mayEdit = (user.permissions_v2?.[dataset] ?? []).includes('edit')
   const ignoringTerms = (user.permissions_v2_ignore_tos?.[dataset] ?? []).includes('edit')
   return { dataset, mayEdit, termsPending: !mayEdit && ignoringTerms }
+}
+
+/** An editor as the login service answers: the name and the lab, never the email beside them. */
+export interface Editor {
+  readonly name: string | null
+  readonly affiliation: string | null
+}
+
+/** Editors by `{auth}|{user id}`, for the session; `null` for an id the service does not know. */
+const editors = new LruMap<string, Editor | null>(20_000)
+
+/**
+ * How many characters of `/user?id=` URL one lookup may take. Not measured on the login service:
+ * the chunkedgraph's limit (`operationLog.ts`), borrowed as a cautious one.
+ */
+const USER_URL_CHARS = 1_000
+
+/** Lookups in flight at once. */
+const USER_STREAMS = 4
+
+/**
+ * Who `userIds` are — name and lab, from `GET {auth}/user?id=…` on the login service that judges
+ * `graphene` — for the operations log's whole-log route, whose records carry ids only. The service
+ * answers an email beside each; it is not kept. An id the service does not know answers `null`.
+ */
+export async function editorsById(
+  graphene: GrapheneSource,
+  userIds: Iterable<string>,
+  options: CaveRequestOptions,
+): Promise<{ editors: Map<string, Editor | null>; unasked: number; firstError?: string }> {
+  const quiet = { ...options, quiet: true }
+  const apiBase = await judgingAuthApi(graphene, quiet, 'so the editors cannot be named')
+  const key = (id: string) => `${apiBase}|${id}`
+  const wanted = [...userIds]
+  const unknown = wanted.filter((id) => editors.get(key(id)) === undefined)
+  const base = `${apiBase}/user?id=`
+  const widest = unknown.reduce((most, id) => Math.max(most, id.length), 1)
+  const perRequest = Math.max(1, Math.floor((USER_URL_CHARS - base.length) / (widest + 1)))
+  const chunks: string[][] = []
+  for (let i = 0; i < unknown.length; i += perRequest)
+    chunks.push(unknown.slice(i, i + perRequest))
+  const found = new Map<string, Editor | null>()
+  // A chunk that fails is counted, not cached: its ids are asked again on the next run.
+  let unasked = 0
+  let firstError: string | undefined
+  await mapWithConcurrency(chunks, USER_STREAMS, async (asked) => {
+    const users = await caveGet<unknown>(`${base}${asked.join(',')}`, quiet).catch(
+      (error: unknown) => {
+        unasked += asked.length
+        firstError ??= errorMessage(error)
+        throw error
+      },
+    )
+    if (!Array.isArray(users)) {
+      unasked += asked.length
+      firstError ??= `${base}… did not answer a list of users`
+      return
+    }
+    for (const id of asked) found.set(id, null)
+    for (const user of users as Array<{ id?: unknown; name?: unknown; pi?: unknown }>) {
+      found.set(String(user.id), { name: textOf(user.name), affiliation: textOf(user.pi) })
+    }
+  })
+  const answer = new Map<string, Editor | null>()
+  for (const id of wanted) {
+    const editor = found.has(id) ? found.get(id)! : (editors.get(key(id)) ?? null)
+    if (found.has(id)) editors.set(key(id), editor)
+    answer.set(id, editor)
+  }
+  return { editors: answer, unasked, ...(firstError ? { firstError } : {}) }
+}
+
+const textOf = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null
+
+/** For tests: forget every editor looked up. */
+export function resetEditors(): void {
+  editors.clear()
 }

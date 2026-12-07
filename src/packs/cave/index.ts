@@ -8,6 +8,7 @@
 import type { PackDefinition } from '../../core/registry'
 import { caveAnnotationNode } from '../../nodes/annotation'
 import { datasetNodesFor } from '../../nodes/dataset'
+import { caveOperationLogNode } from '../../nodes/dataset/caveOperationLog'
 import { caveTableInfoNode, caveTablesNode } from '../../nodes/dataset/caveTables'
 import { updateRootIdsNode } from '../../nodes/transform/updateRootIds'
 
@@ -25,5 +26,6 @@ export const cave: PackDefinition = {
     caveTablesNode,
     caveTableInfoNode,
     updateRootIdsNode,
+    caveOperationLogNode,
   ],
 }

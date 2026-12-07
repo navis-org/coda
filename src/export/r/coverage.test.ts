@@ -14,6 +14,12 @@ import './exporter'
 import { getEmitter, registeredEmitterTypes } from './registry'
 
 const NO_EMITTER: Record<string, string> = {
+  'cave:operationLog':
+    'CAVE operations log. The faithful cell is caveclient\u2019s `chunkedgraph.get_tabular_change_log`, ' +
+    'concatenated over the neurons with `timestamp` as a UTC datetime, and ' +
+    '`get_operation_details` over runs of ids plus `auth.get_user_information` for the whole log. Deferred until it is checked by *running* it ' +
+    'against the node, `out.topology`\u2019s rule: the per-neuron frames repeat an edit under every ' +
+    'neuron it shaped, which is easy to get silently different.',
   'seam:openEnds':
     'Inference in the browser over an ONNX model, on windows built by a vendored numpy sampler ' +
     'running in Pyodide. A cell would have to fetch the weights, run onnxruntime and reproduce the seeded ' +

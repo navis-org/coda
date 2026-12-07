@@ -50,6 +50,7 @@
 import { memoPromise } from '../memoPromise'
 import { reportSourceLearned } from '../source'
 import { resetL2ChunkCounts, resetRootChecks } from './rootIds'
+import { resetOperationLog } from './operationLog'
 import type { TableMetadata, ViewInfo } from './api'
 import {
   annotationCount,
@@ -226,6 +227,7 @@ export function resetCaveState(): void {
   resetNuclei()
   resetL2ChunkCounts()
   resetRootChecks()
+  resetOperationLog()
 }
 
 /**
