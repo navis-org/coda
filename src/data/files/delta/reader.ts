@@ -21,6 +21,7 @@
  */
 
 import { lowerBound } from '../../../core/stats'
+import { parseTime } from '../../../core/time'
 import type { TableFileColumn } from '../../../core/values'
 import type { ByteSource } from '../bytes'
 import { withTail } from '../bytes'
@@ -260,7 +261,7 @@ function describe(field: DeltaField, files: readonly DeltaFile[]): TableFileColu
     case 'date':
     case 'timestamp':
     case 'timestamp_ntz':
-      return { name, dtype: 'str', time: true }
+      return { name, dtype: 'time' }
     default:
       return undefined
   }
@@ -271,6 +272,10 @@ function cellOf(type: string, value: string | null): unknown {
   if (value === null) return null
   if (type === 'long') return BigInt(value)
   if (INTEGERS.has(type) || type === 'double' || type === 'float') return Number(value)
+  if (type === 'date' || type === 'timestamp' || type === 'timestamp_ntz') {
+    // The log writes `2024-06-01` or `2024-06-01 12:00:00`; read as UTC, as every time is.
+    return parseTime(value) ?? null
+  }
   return type === 'boolean' ? value === 'true' : value
 }
 

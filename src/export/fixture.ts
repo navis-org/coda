@@ -1099,7 +1099,13 @@ export function everythingGraph(): CodaGraph {
       type: 'core.uploadTable',
       col: 3,
       row: 3,
-      params: { fileName: 'annotations.csv', idColumn: 'root_id', textColumns: ['cluster'] },
+      // `created` holds the `Time columns` lines, both languages, in the goldens.
+      params: {
+        fileName: 'annotations.csv',
+        idColumn: 'root_id',
+        textColumns: ['cluster'],
+        timeColumns: ['created'],
+      },
     },
     {
       /*

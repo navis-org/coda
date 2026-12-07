@@ -339,7 +339,7 @@ function previewTable(table: TableValue, maxFields: number): PreviewTable {
          * distinction. The column itself stays, so an empty table is recognisably the same
          * drawing as a full one with the values missing.
          */
-        row < shown ? cut(formatCell(table.data[col.name]?.[row] ?? null, col.name)) : '',
+        row < shown ? cut(formatCell(table.data[col.name]?.[row] ?? null, col)) : '',
       ),
     })),
     moreFields: Math.max(0, table.schema.columns.length - columns.length),

@@ -160,7 +160,7 @@ function describe({ Type }: Arrow, field: Field): TableFileColumn | undefined {
       return { name, dtype: 'str' }
     case Type.Date:
     case Type.Timestamp:
-      return { name, dtype: 'str', time: true }
+      return { name, dtype: 'time' }
     // A decimal arrives as a big-number object no cell decodes, and a time of day is a duration
     // since midnight: both left out and named rather than read as nulls or 1970 dates.
     default:

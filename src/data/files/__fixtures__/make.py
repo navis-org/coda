@@ -23,11 +23,14 @@ Twelve synapse-like rows in three blocks of four, written three ways:
 
 - decimals.parquet           an 18-digit id as DECIMAL(20, 0), the way a SQL export spells one,
                              beside a DECIMAL(10, 2) measurement and a DECIMAL(9, 0) count
+- times.parquet / .feather   a naive microsecond timestamp, a zoned millisecond one, a date and a
+                             null, which every reader takes as a `time` column in UTC
 
 `hash` is an int64 that is not an id by name but holds values past 2**53, which only the Parquet
 statistics can reveal; `region` carries nulls.
 """
 
+import datetime as dt
 import random
 from decimal import Decimal
 
@@ -106,3 +109,19 @@ pq.write_table(
     ),
     "decimals.parquet",
 )
+
+times = pa.table(
+    {
+        "at": pa.array(
+            [dt.datetime(2024, 6, 1, 12, 0, 5, 123000), None], pa.timestamp("us")
+        ),
+        "zoned": pa.array(
+            [dt.datetime(2024, 6, 1, 12), dt.datetime(2024, 6, 2)],
+            pa.timestamp("ms", tz="UTC"),
+        ),
+        "day": pa.array([dt.date(2024, 6, 1), dt.date(2024, 6, 3)], pa.date32()),
+        "n": pa.array([1, 2], pa.int64()),
+    }
+)
+pq.write_table(times, "times.parquet")
+feather.write_feather(times, "times.feather")

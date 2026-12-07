@@ -110,8 +110,12 @@ const BUILD_INPUTS = ['package.json', 'pnpm-lock.yaml', 'vite.mcp.config.ts']
  * precomputed readers it grew (`rootIds`, `volume`, sharded and compressed segmentation). Measured
  * per module from rollup's `renderedLength`. Code and prose of ours; no new library — the model
  * runtimes (`onnxruntime-web`, the WGSL assessor, Pyodide) load in workers and are not in this file.
+ *
+ * 4,000 → 4,100 on 2026-12-07, at 4,002 kB against 3,992 kB at the commit before it, for the
+ * `time` dtype (`core/time.ts` 3.3 kB, and its arms in `tableOps`, `rowPredicate` and Group By),
+ * measured from `renderedLength`. Code of ours; no new library.
  */
-const SIZE_BUDGET_KB = 4_000
+const SIZE_BUDGET_KB = 4_100
 
 /**
  * Fail the build if the bundle outgrows its budget.

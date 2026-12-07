@@ -104,7 +104,7 @@ export function int64Schema(summary: FileSummary): TableSchema {
 export function indexableSchema(summary: FileSummary): TableSchema {
   return tableSchema(
     ...summary.columns
-      .filter((c) => !c.time && (c.dtype === 'i64' || c.dtype === 'str'))
+      .filter((c) => c.dtype === 'i64' || c.dtype === 'str')
       .map((c) => column(c.name, c.dtype)),
   )
 }
@@ -133,10 +133,10 @@ export const utf8 = new TextDecoder()
  *
  * Built once per column per read rather than switching per cell. Raw cells are a `bigint` for any
  * 64-bit integer, a number, a string, a boolean, a `Date` (Parquet timestamps), a number of
- * milliseconds (Arrow timestamps), or null.
+ * milliseconds (Arrow timestamps, and a Delta partition's time, already read by `parseTime`), or
+ * null.
  */
 export function decoderFor(col: TableFileColumn, dtype: DType): (raw: unknown) => CellValue {
-  if (col.time) return (raw) => timeText(raw)
   switch (dtype) {
     case 'str':
       return (raw) => {
@@ -159,14 +159,22 @@ export function decoderFor(col: TableFileColumn, dtype: DType): (raw: unknown) =
         typeof raw === 'number' ? raw : typeof raw === 'bigint' ? Number(raw) : null
     case 'bool':
       return (raw) => (typeof raw === 'boolean' ? raw : null)
+    case 'time':
+      return timeMs
   }
 }
 
-function timeText(raw: unknown): CellValue {
-  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw.toISOString()
-  if (typeof raw === 'number') return new Date(raw).toISOString()
-  if (typeof raw === 'bigint') return new Date(Number(raw)).toISOString()
-  return raw === null || raw === undefined ? null : String(raw)
+/** A timestamp or date as epoch ms: a `Date` from Parquet, ms as a number or bigint from Arrow. */
+function timeMs(raw: unknown): number | null {
+  const ms =
+    raw instanceof Date
+      ? raw.getTime()
+      : typeof raw === 'number'
+        ? raw
+        : typeof raw === 'bigint'
+          ? Number(raw)
+          : NaN
+  return Number.isFinite(ms) ? ms : null
 }
 
 function overflowError(name: string): Error {

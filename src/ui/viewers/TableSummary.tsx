@@ -17,7 +17,7 @@
  */
 
 import type { TableValue } from '../../core/values'
-import { formatCell } from '../../style/format'
+import { formatTableCell } from '../../style/format'
 
 /**
  * How much of a value is shown.
@@ -30,7 +30,7 @@ const MAX_VALUE = 28
 
 function preview(table: TableValue, name: string): string {
   if (table.length === 0) return ''
-  return formatCell(table.data[name]?.[0] ?? null, name)
+  return formatTableCell(table, name, 0)
 }
 
 export interface TableSummaryProps {

@@ -245,6 +245,7 @@ function register<P extends ParamValues>(
   checkPortGroups(def as unknown as NodeDefinition)
   checkFormerParamIds(def as unknown as NodeDefinition)
   checkWhenWired(def as unknown as NodeDefinition)
+  checkWhenColumns(def as unknown as NodeDefinition)
   checkPortKinds(def as unknown as NodeDefinition)
   checkStringDrawing(def as unknown as NodeDefinition)
   freezeDeep(def)
@@ -456,6 +457,28 @@ function checkWhenWired(def: NodeDefinition): void {
     if (port === undefined || !ports.has(port)) {
       throw new Error(
         `"${def.type}" param "${param.id}" is drawn \`whenWired\` ${port === undefined ? 'with no `from` port to mean' : `"${port}"`}, which is not one of its input ports.`,
+      )
+    }
+  }
+}
+
+/**
+ * A `whenColumns` that could never be satisfied, thrown at registration: a misspelt or non-picker
+ * `param`, or no `dtypes`, hides the param on every card and in the inspector for good — the
+ * failure `checkWhenWired` exists for, asked of the columns.
+ */
+function checkWhenColumns(def: NodeDefinition): void {
+  for (const param of def.params ?? []) {
+    const rule = param.whenColumns
+    if (!rule) continue
+    const picker = def.params?.find((p) => p.id === rule.param)
+    if (
+      !picker ||
+      (picker.kind !== 'column' && picker.kind !== 'columns') ||
+      rule.dtypes.length === 0
+    ) {
+      throw new Error(
+        `"${def.type}" param "${param.id}" is drawn \`whenColumns\` of "${rule.param}", which is not one of its column pickers, or names no dtype.`,
       )
     }
   }

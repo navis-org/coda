@@ -88,6 +88,17 @@ export function importShapeParams({ read, textAdvanced }: ImportShapeOptions): P
       optional: true,
       ...(textAdvanced ? { advanced: true } : {}),
     },
+    {
+      id: 'timeColumns',
+      kind: 'columns',
+      label: 'Time columns',
+      help: 'Read these columns as times, for a Line Chart over time or a Group By by day, week or month. Each cell must be ISO 8601, e.g. 2024-06-01 or 2024-06-01T12:00:00Z; a time with no zone is UTC. A cell that is not one is left empty, and the card says how many.',
+      from: '',
+      schemaFrom,
+      default: [],
+      optional: true,
+      ...(textAdvanced ? { advanced: true } : {}),
+    },
   ]
 }
 
@@ -105,6 +116,7 @@ export function readImportShape(ctx: {
     idColumn: String(ctx.params.idColumn),
     typeColumn: String(ctx.params.typeColumn),
     textColumns: ctx.columns('textColumns'),
+    timeColumns: ctx.columns('timeColumns'),
   }
 }
 

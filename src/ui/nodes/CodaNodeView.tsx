@@ -23,7 +23,7 @@ import {
   changedParams,
   configurableParams,
   makeInferContext,
-  shownWhenWired,
+  paramShown,
 } from '../../core/node'
 import { getNodeDef } from '../../core/registry'
 import { hasHelp } from '../../help/registry'
@@ -228,8 +228,10 @@ function CodaNodeViewImpl({
   // unwired (`whenWired`) — which the "hidden"/"more" wording below compares the hidden ones to.
   const shown = useMemo(
     () =>
-      def ? configurableParams(def, node.params).filter((p) => shownWhenWired(p, wired)) : [],
-    [def, node.params, wired],
+      def
+        ? configurableParams(def, node.params).filter((p) => paramShown(p, def, wired, ctx))
+        : [],
+    [def, node.params, wired, ctx],
   )
   // `hiddenParams`' rule — the advanced ones — read off `shown`, so the wiring rule is said once.
   const hidden = useMemo(() => shown.filter((p) => p.advanced === true), [shown])
@@ -266,8 +268,10 @@ function CodaNodeViewImpl({
    */
   const buckets = useMemo(
     () =>
-      def ? bucketParams(def, node.params, (p) => !p.advanced && shownWhenWired(p, wired)) : [],
-    [def, node.params, wired],
+      def
+        ? bucketParams(def, node.params, (p) => !p.advanced && paramShown(p, def, wired, ctx))
+        : [],
+    [def, node.params, wired, ctx],
   )
   const [tabId, setTabId] = useState<string | undefined>(undefined)
 

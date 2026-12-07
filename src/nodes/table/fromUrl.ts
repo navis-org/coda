@@ -215,6 +215,6 @@ registerNode({
     }
 
     ctx.progress(1)
-    return { out: uploadShapeTable(parsed.table, readImportShape(ctx)) }
+    return { out: uploadShapeTable(parsed.table, readImportShape(ctx), ctx.warn) }
   },
 })

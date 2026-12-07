@@ -29,9 +29,11 @@ import {
   LABEL_COLUMN_NAME,
   aggColumnName,
   combineLayout,
+  combinePlan,
   renameMapping,
 } from '../../../nodes/lib/tableOps'
-import { unpivotPlan } from '../../../nodes/lib/tableOps'
+import { importTimeColumns, unpivotPlan } from '../../../nodes/lib/tableOps'
+import { ISO_TIME } from '../../../core/time'
 import { readUnpivotSpec } from '../../../nodes/table/unpivot'
 import { decodeRenames } from '../../../nodes/lib/renames'
 import { readAttach } from '../../../nodes/transform/attachAttributes'
@@ -44,11 +46,22 @@ import {
 } from '../../../nodes/lib/matrixReduce'
 import { volumeColumnName } from '../../../nodes/lib/pointsInMeshes'
 import { edgePlanRefusal, groupColumns, readPlan } from '../../../nodes/lib/synapseEdges'
-import { rArgs, rCol, rStr, rValue, rVector } from '../r'
+import {
+  rArgs,
+  rCol,
+  rIsoText,
+  rMs,
+  rStr,
+  rTimeBucket,
+  rTimesAsText,
+  rTimestamp,
+  rValue,
+  rVector,
+} from '../r'
 import { asFrame } from '../../neutral'
 import { registerEmitter } from '../registry'
 import type { EmitContext } from '../types'
-import { COMPARISON } from '../../neutral'
+import { COMPARISON, timeColumnsOf } from '../../neutral'
 import type { StackPlan } from '../../plans/stack'
 import { stackPlan } from '../../plans/stack'
 import type { FilterComparison, SortNote } from '../../plans/table'
@@ -117,35 +130,39 @@ export type FilterPredicate =
   { predicate: string; notes: readonly string[] } | { predicate?: undefined; reason: string }
 
 export function rFilterPredicate(comparison: FilterComparison): FilterPredicate {
-  const { column: name, op, value: raw, numeric, keepsNull } = comparison
+  const { column: name, op, value: raw, numeric, keepsNull, instant, time } = comparison
   const c = col(name)
+  // What a text operator reads: a time as its ISO text, as the canvas does (`rowPredicate`).
+  const text = time ? `coalesce(${rIsoText(c)}, "")` : `as.character(${c})`
   const ok = (predicate: string, notes: readonly string[] = []): FilterPredicate => ({
     predicate,
     notes,
   })
   switch (op) {
+    // A time has no empty text, only a missing value — and `x == ""` on a POSIXct is an error.
     case 'isEmpty':
-      return ok(`is.na(${c}) | ${c} == ""`)
+      return ok(time ? `is.na(${c})` : `is.na(${c}) | ${c} == ""`)
     case 'notEmpty':
-      return ok(`!is.na(${c}) & ${c} != ""`)
+      return ok(time ? `!is.na(${c})` : `!is.na(${c}) & ${c} != ""`)
     case 'isTrue':
       return ok(`${c} %in% TRUE`)
     case 'isFalse':
       return ok(`${c} %in% FALSE`)
     case 'contains':
-      return ok(`grepl(${rStr(raw)}, ${c}, fixed = TRUE)`)
+      return ok(`grepl(${rStr(raw)}, ${time ? text : c}, fixed = TRUE)`)
     case 'notContains':
-      return ok(`!grepl(${rStr(raw)}, ${c}, fixed = TRUE)`)
+      return ok(`!grepl(${rStr(raw)}, ${time ? text : c}, fixed = TRUE)`)
     case 'startsWith':
-      return ok(`startsWith(as.character(${c}), ${rStr(raw)})`)
+      return ok(`startsWith(${text}, ${rStr(raw)})`)
     case 'endsWith':
-      return ok(`endsWith(as.character(${c}), ${rStr(raw)})`)
+      return ok(`endsWith(${text}, ${rStr(raw)})`)
     case 'matches':
       // A missing cell is tested as the empty string, which is `rowPredicate`'s reading — so a
       // pattern that matches "" keeps it, as on the card, where a bare `grepl` answers FALSE.
-      return ok(`grepl(${rStr(raw)}, coalesce(as.character(${c}), ""), perl = TRUE)`, [
-        REGEX_FLAVOUR_NOTE,
-      ])
+      return ok(
+        `grepl(${rStr(raw)}, ${time ? text : `coalesce(as.character(${c}), "")`}, perl = TRUE)`,
+        [REGEX_FLAVOUR_NOTE],
+      )
     default: {
       const operator = COMPARISON[op]
       if (!operator) return { reason: `Unknown filter operator "${op}".` }
@@ -156,6 +173,12 @@ export function rFilterPredicate(comparison: FilterComparison): FilterPredicate 
         // `filter` drops every NA, so only a comparison the canvas keeps a null under needs
         // saying — `keepsNull`, which is `== 0` and `!= t` for any other t: the canvas reads a
         // null as 0.
+        return ok(keepsNull ? `is.na(${c}) | ${compared}` : compared)
+      }
+      if (instant !== undefined) {
+        // A time against the typed instant. `filter` drops an NA, and the canvas keeps a missing
+        // time under `!=` alone (`keepsNull`).
+        const compared = `${rMs(c)} ${operator} ${instant}`
         return ok(keepsNull ? `is.na(${c}) | ${compared}` : compared)
       }
       // Coda reads a null cell as the empty string, so `!= x` keeps the unlabelled rows. R's NA
@@ -496,11 +519,17 @@ registerEmitter('core.combineColumns', (ctx) => {
     layout.renamed[i] === name ? [] : [[name, layout.renamed[i]!] as const],
   )
 
+  // A time combined into text is written as the canvas writes it (`cellText`).
+  const textResult =
+    combinePlan(ctx.schema('in'), { columns, into, sourceColumn })?.dtype === 'str'
+  const times = textResult ? timeColumnsOf(ctx, 'in', columns) : []
+  if (times.length > 0) ctx.library('dplyr')
+  const from = times.length > 0 ? `(${src} |> ${rTimesAsText(times)})` : src
   const lines = [`${out} <- ${src}`]
   for (const [from, to] of renamed) {
     lines.push(`names(${out})[names(${out}) == ${rStr(from)}] <- ${rStr(to)}`)
   }
-  lines.push(`${out}[[${rStr(into)}]] <- coda_combine(${src}, ${rVector(columns)})`)
+  lines.push(`${out}[[${rStr(into)}]] <- coda_combine(${from}, ${rVector(columns)})`)
   if (sourceColumn) {
     const name = layout.sourceName ?? sourceColumn
     lines.push(
@@ -605,9 +634,20 @@ registerEmitter('core.groupBy', (ctx) => {
   ctx.library('dplyr')
   const out = ctx.output('out')
   if (plan.aggregate.refusal !== undefined) return ctx.todo(plan.aggregate.refusal)
-  const { by } = plan
+  const { by, bucket, bucketed, maybeTimes } = plan
   const { agg, values } = plan.aggregate
   for (const helper of AGG_HELPERS[agg] ?? []) ctx.helper(helper)
+  if (bucketed.length > 0 || maybeTimes.length > 0) ctx.library('lubridate')
+  // A column whose type was not known at export is asked when the chunk runs.
+  const keyOf = (c: string) =>
+    bucketed.includes(c)
+      ? `${col(`.coda_${c}`)} = ${rTimeBucket(col(c), bucket)}`
+      : maybeTimes.includes(c)
+        ? `${col(`.coda_${c}`)} = if (inherits(${col(c)}, "POSIXct")) ${rTimeBucket(col(c), bucket)} else ${col(c)}`
+        : col(c)
+  const renamed = by.filter((c) => bucketed.includes(c) || maybeTimes.includes(c))
+  // `join` lists a time as the canvas writes it (`cellText`), not `as.character`'s spelling.
+  const joinedTimes = agg === 'join' ? timeColumnsOf(ctx, 'in', values) : []
 
   // `n` rides along with every aggregation, exactly as the node emits it, and one summary per
   // value column beside it. Written out rather than reached through `across()`: the names Coda
@@ -622,8 +662,14 @@ registerEmitter('core.groupBy', (ctx) => {
   return [
     // `.groups = "drop"` because a silently grouped result changes what every later verb does.
     `${out} <- ${src} |>`,
-    `  group_by(${by.map(col).join(', ')}) |>`,
-    `  summarise(${aggs.join(', ')}, .groups = "drop")`,
+    // `Time bucket`: each time key grouped by its bucket under a temporary name, so the column
+    // itself — which `Of columns` may also read — keeps its own times, as on the canvas.
+    `  group_by(${by.map(keyOf).join(', ')}) |>`,
+    ...(joinedTimes.length > 0 ? [`  ${rTimesAsText(joinedTimes)} |>`] : []),
+    `  summarise(${aggs.join(', ')}, .groups = "drop")${renamed.length > 0 ? ' |>' : ''}`,
+    ...(renamed.length > 0
+      ? [`  rename(${renamed.map((c) => `${col(c)} = ${col(`.coda_${c}`)}`).join(', ')})`]
+      : []),
   ]
 })
 
@@ -848,6 +894,10 @@ registerEmitter('core.unpivot', (ctx) => {
     // tidyr folds row by row, which is Coda's order exactly — unlike `pandas.melt`.
     `${out} <- ${src} |>`,
     ...selection,
+    // A time folded into a text value column is written as the canvas writes it (`cellText`).
+    ...(plan?.dtype === 'str' && timeColumnsOf(ctx, 'in', melted).length > 0
+      ? [`  ${rTimesAsText(timeColumnsOf(ctx, 'in', melted))} |>`]
+      : []),
     `  pivot_longer(`,
     `    cols = all_of(${rVector(melted)}),`,
     `    names_to = ${rStr(nameCol)},`,
@@ -932,6 +982,11 @@ function shapingLines(ctx: EmitContext, out: string): string[] {
   const lines: string[] = []
   const idColumn = String(ctx.params.idColumn)
   const textColumns = ctx.columns('textColumns')
+  const timeColumns = importTimeColumns({
+    idColumn,
+    textColumns,
+    timeColumns: ctx.columns('timeColumns'),
+  })
 
   if (idColumn) {
     ctx.library('dplyr')
@@ -944,6 +999,20 @@ function shapingLines(ctx: EmitContext, out: string): string[] {
     ctx.library('dplyr')
     lines.push(
       `${out} <- ${out} |> mutate(across(all_of(${rVector(textColumns)}), as.character))`,
+    )
+  }
+  if (timeColumns.length > 0) {
+    // `read_csv` may already have read an ISO column as a date-time or a date; `as_datetime`
+    // takes either, or text, into UTC, and leaves what is not a time NA — the card's rule.
+    ctx.library('dplyr')
+    ctx.library('lubridate')
+    lines.push(
+      // The canvas's pattern first (`ISO_TIME`): lubridate also takes `2024/06/01` and numbers.
+      `${out} <- ${out} |> mutate(across(all_of(${rVector(timeColumns)}), \\(x) {`,
+      `  x <- as.character(x)`,
+      `  x[!grepl(${rStr(ISO_TIME.source)}, x, ignore.case = TRUE, perl = TRUE)] <- NA`,
+      `  suppressWarnings(lubridate::as_datetime(x, tz = "UTC"))`,
+      `}))`,
     )
   }
   return lines
@@ -1122,6 +1191,7 @@ const R_NA: Record<DType, string> = {
   f64: 'NA_real_',
   str: 'NA_character_',
   bool: 'NA',
+  time: 'as.POSIXct(NA, tz = "UTC")',
 }
 
 /** The cast that puts a widened column into the dtype Coda widened it to. */
@@ -1130,6 +1200,7 @@ const R_CAST: Record<DType, string> = {
   f64: 'as.numeric',
   str: 'as.character',
   bool: 'as.logical',
+  time: 'lubridate::as_datetime',
 }
 
 /**
@@ -1140,7 +1211,8 @@ const R_CAST: Record<DType, string> = {
  * typed `NA` is what an absent cell is in R. Quoting and number formatting stay in `r.ts`.
  */
 function rCell(cell: CellValue, dtype: DType): string {
-  return cell === null ? R_NA[dtype] : rValue(cell)
+  if (cell === null) return R_NA[dtype]
+  return dtype === 'time' && typeof cell === 'number' ? rTimestamp(cell) : rValue(cell)
 }
 
 /**
@@ -1183,7 +1255,12 @@ registerEmitter('core.editTable', (ctx) => {
 
   for (const entry of plan.widened) {
     steps.push({
-      lines: [`  mutate(${rStr(entry.column)} := ${R_CAST[entry.to]}(${col(entry.column)}))`],
+      // A time widened to text reads as the canvas writes it (`cellText`), not `as.character`'s.
+      lines: [
+        entry.from === 'time' && entry.to === 'str'
+          ? `  mutate(${rStr(entry.column)} := ${rIsoText(col(entry.column))})`
+          : `  mutate(${rStr(entry.column)} := ${R_CAST[entry.to]}(${col(entry.column)}))`,
+      ],
     })
   }
   for (const entry of plan.added) {

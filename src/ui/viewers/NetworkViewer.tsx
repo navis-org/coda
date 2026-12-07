@@ -46,6 +46,7 @@ import { copyText, exportBaseName as makeBaseName, tableToCsvParts } from '../ex
 import { cx2Files, networkToGraphml } from '../exportValue'
 import { CytoscapeDialog } from './CytoscapeDialog'
 import { formatCell } from '../../style/format'
+import { findColumn } from '../../core/types'
 import { NetworkLegend } from './NetworkLegend'
 import type { SvgEdge, SvgNode } from './networkDraw'
 import { assignCurvatures, networkToSvg } from './networkDraw'
@@ -626,12 +627,15 @@ export function NetworkViewer({
 
   const edgeLabelText = useMemo(() => {
     if (!edgeLabels) return undefined
-    const column = network.edges.data[edgeLabelColumn || 'weight']
+    const name = edgeLabelColumn || 'weight'
+    const column = network.edges.data[name]
     if (!column) return undefined
+    // The schema, not the name, so a `time` label reads as a date.
+    const schema = findColumn(network.edges.schema, name) ?? name
     return Array.from({ length: network.edges.length }, (_, i) => {
       const cell = column[i]
       if (cell === null || cell === undefined) return ''
-      return formatCell(cell, edgeLabelColumn || 'weight')
+      return formatCell(cell, schema)
     })
   }, [network.edges, edgeLabels, edgeLabelColumn])
 

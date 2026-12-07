@@ -1,6 +1,9 @@
 import { AGG_OPTIONS } from '../nodes/lib/tableOps'
 import { isIdentifierColumn } from '../core/ids'
-import type { CellValue } from '../core/values'
+import type { CellValue, TableValue } from '../core/values'
+import type { DType } from '../core/types'
+import { findColumn } from '../core/types'
+import { isoTime } from '../core/time'
 
 /** Compact form for axis ticks and tips: 1,284 / 12.9K / 4.2M. */
 export function formatCompact(value: number): string {
@@ -187,15 +190,38 @@ export function printsExact(name: string | undefined): boolean {
 /**
  * One cell as it should read on screen, given the column it came from.
  *
- * The column name is optional because several callers hold a bare value; passing it is what
- * keeps an id out of `formatNumber`'s hands. See `printsExact`.
+ * The column is optional because several callers hold a bare value; passing its name is what
+ * keeps an id out of `formatNumber`'s hands (see `printsExact`), and passing its schema is what
+ * draws a `time` as a date.
  */
-export function formatCell(value: CellValue, columnName?: string): string {
+export function formatCell(
+  value: CellValue,
+  column?: string | { readonly name: string; readonly dtype: DType },
+): string {
   if (value === null || value === undefined) return '—'
-  if (typeof value === 'number')
+  const columnName = typeof column === 'string' ? column : column?.name
+  if (typeof value === 'number') {
+    // A time is a count of milliseconds only in storage; it reads as a date (UTC).
+    if (typeof column === 'object' && column.dtype === 'time') return isoTime(value)
     return printsExact(columnName) ? formatExact(value) : formatNumber(value)
+  }
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return value
+}
+
+/** A table's cell as it should read, its column looked up by name — for a viewer holding the table. */
+export function formatTableCell(table: TableValue, name: string, row: number): string {
+  return cellFormatter(table, name)(row)
+}
+
+/**
+ * `formatTableCell` for many rows of one column: the column looked up once rather than per row,
+ * for a loop over every mark.
+ */
+export function cellFormatter(table: TableValue, name: string): (row: number) => string {
+  const column = findColumn(table.schema, name) ?? name
+  const cells = table.data[name]
+  return (row) => formatCell(cells?.[row] ?? null, column)
 }
 
 export function formatDuration(ms: number | undefined): string {

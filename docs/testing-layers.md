@@ -61,6 +61,7 @@ lean on:
 | `core/sockets.test.ts`          | `PortDef.kinds`: declared sets, overlap, tiers, refused spellings, and the registry sweep over every `any` port |
 | `core/splice.test.ts`           | dropping a node on a wire: the downstream check, isolation, one link left on the port                |
 | `core/stats.test.ts`            | type-7 quantiles and the CSR grouping helper                                                         |
+| `core/time.test.ts`             | the `time` dtype: ISO-only `parseTime` read as UTC, `formatTime` and `isoTime`, `cellText`         |
 | `core/valueBytes.test.ts`       | the memory estimate per column shape (`pnpm probe:memory`) and the ledger charging shared buffers once |
 | `core/values.test.ts`           | a geometry value's footer line: units, voxels vs unknown, the skeleton route                         |
 | `core/withDefaults.test.ts`     | a param nothing stored reads as its declared default, and keys/evaluates exactly as one carrying it  |
@@ -446,6 +447,7 @@ uses it ([ml.md](ml.md)).
 | `export/plans/query.test.ts`           | dataset and query export plans: unknown families, "Latest" notes, pasted ids, skeleton layers        |
 | `export/plans/stack.test.ts`           | the Stack export plan; every plan suite builds its context with `plans/testContext.ts`, typed rather than cast |
 | `export/plans/table.test.ts`           | the table transforms' export plans: unset-picker refusals, operators, collation, GitHub raw links    |
+| `export/timeExport.test.ts`            | the `time` dtype in both documents: Filter and header filters, Group By's buckets                 |
 | `export/plans/viewers.test.ts`         | the viewers' export notes: empty selections, pickers a chart needs, ignored filters                  |
 | `export/python/coverage.test.ts`       | the drift tripwire: every node type has a notebook emitter (or is a declared gap)                    |
 | `export/python/edgeProperties.test.ts` | edge properties exported to the notebook through the canvas's own query                              |

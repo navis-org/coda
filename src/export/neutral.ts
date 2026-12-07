@@ -91,3 +91,12 @@ export function dtypeOf(
 ) {
   return name ? findColumn(ctx.schema(portId), name)?.dtype : undefined
 }
+
+/** Which of `names` the input on `portId` carries as `time` columns. */
+export function timeColumnsOf(
+  ctx: Pick<NeutralContext, 'schema'>,
+  portId: string,
+  names: readonly string[],
+): string[] {
+  return names.filter((n) => dtypeOf(ctx, portId, n) === 'time')
+}

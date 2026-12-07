@@ -134,6 +134,6 @@ registerNode({
         `\`ID column\` is set to "${idColumn}", which is not in "${name}". Pick one of: ${columnNames(table.schema).join(', ')}`,
       )
     }
-    return { out: uploadShapeTable(table, readImportShape(ctx)) }
+    return { out: uploadShapeTable(table, readImportShape(ctx), ctx.warn) }
   },
 })

@@ -32,6 +32,7 @@
 
 import type { ColumnSchema, TableSchema } from '../core/types'
 import { isNumericDType } from '../core/types'
+import { isoTime, parseTime } from '../core/time'
 import type { CellValue, ColumnData, TableValue } from '../core/values'
 
 /**
@@ -125,14 +126,22 @@ function cellMatches(
   term: FieldTerm,
   numeric: boolean,
   regex?: RegExp,
+  /** On a `time` column, the term's value read as one (`parseTime`), NaN where it is not. */
+  instant?: number,
 ): boolean {
   if (cell === null || cell === undefined) return term.op === 'ne'
 
-  if (term.op === 'match') return regex ? regex.test(String(cell)) : false
+  // A time is matched as the ISO text it reads as, so `2024-06` finds June; compared as an instant.
+  if (term.op === 'match') {
+    if (!regex) return false
+    return regex.test(
+      instant !== undefined && typeof cell === 'number' ? isoTime(cell) : String(cell),
+    )
+  }
 
-  if (numeric) {
+  if (numeric || instant !== undefined) {
     const left = typeof cell === 'number' ? cell : Number(cell)
-    const right = Number(term.value)
+    const right = instant ?? Number(term.value)
     if (!Number.isFinite(left) || !Number.isFinite(right)) return false
     switch (term.op) {
       case 'eq':
@@ -185,6 +194,8 @@ export interface PreparedFieldTerm {
   term: FieldTerm
   data: ColumnData | undefined
   numeric: boolean
+  /** On a `time` column, the value as epoch ms, read once; NaN where it is not a time. */
+  instant: number | undefined
   regex: RegExp | undefined
   /** The column is not in this table, so nothing can match it. */
   unknown: boolean
@@ -201,6 +212,7 @@ export function prepareFieldTerms(
       term,
       data,
       numeric: column ? isNumericDType(column.dtype) : false,
+      instant: column?.dtype === 'time' ? (parseTime(term.value) ?? NaN) : undefined,
       regex:
         term.op === 'match' ? new RegExp(term.value, term.ignoreCase ? 'i' : '') : undefined,
       // An unknown field cannot match anything; `validateSearch` is what tells the user why.
@@ -214,7 +226,13 @@ export function fieldTermsMatch(prepared: readonly PreparedFieldTerm[], row: num
   for (const entry of prepared) {
     const matched = entry.unknown
       ? false
-      : cellMatches(entry.data![row] ?? null, entry.term, entry.numeric, entry.regex)
+      : cellMatches(
+          entry.data![row] ?? null,
+          entry.term,
+          entry.numeric,
+          entry.regex,
+          entry.instant,
+        )
     if (matched === entry.term.negate) return false
   }
   return true

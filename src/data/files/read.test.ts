@@ -234,6 +234,29 @@ describe('readRows', () => {
     )
   })
 
+  for (const name of ['times.parquet', 'times.feather']) {
+    it(`reads ${name}'s timestamps and dates as time columns, in UTC`, async () => {
+      const reader = await openTableFile(fixture(name))
+      expect(reader.summary.columns.map((c) => c.dtype)).toEqual([
+        'time',
+        'time',
+        'time',
+        'i64',
+      ])
+      const names = reader.summary.columns.map((c) => c.name)
+      const { data } = await readRows(reader, readRequest(reader.summary, {}, names))
+      expect(data.at).toEqual([Date.parse('2024-06-01T12:00:05.123Z'), null])
+      expect(data.zoned).toEqual([
+        Date.parse('2024-06-01T12:00:00Z'),
+        Date.parse('2024-06-02T00:00:00Z'),
+      ])
+      expect(data.day).toEqual([
+        Date.parse('2024-06-01T00:00:00Z'),
+        Date.parse('2024-06-03T00:00:00Z'),
+      ])
+    })
+  }
+
   it('answers an empty id list with nothing, and stops at the row cap', async () => {
     const reader = await openTableFile(fixture('synapses.parquet'))
     const none = await readRows(

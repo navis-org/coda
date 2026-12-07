@@ -27,6 +27,8 @@ import { registerEmitter } from '../registry'
 import type { EmitContext } from '../types'
 import { codaIds } from './common'
 import { pyFilterMask } from './table'
+import { importTimeColumns } from '../../../nodes/lib/tableOps'
+import { ISO_TIME } from '../../../core/time'
 import { COMMON_SPACE, nerveCordIn, spaceById } from '../../../data/transforms/spaces'
 import type { EmbedNote, LinkageNote, SimilarityCall } from '../../plans/analysis'
 import type { MatchesNote } from '../../plans/analysis'
@@ -440,6 +442,11 @@ function shapingLines(ctx: EmitContext, out: string): string[] {
   const lines: string[] = []
   const idColumn = String(ctx.params.idColumn)
   const textColumns = ctx.columns('textColumns')
+  const timeColumns = importTimeColumns({
+    idColumn,
+    textColumns,
+    timeColumns: ctx.columns('timeColumns'),
+  })
 
   if (idColumn) {
     // Nodes address columns by name, so a file whose author wrote `root_id` cannot meet
@@ -455,6 +462,17 @@ function shapingLines(ctx: EmitContext, out: string): string[] {
     lines.push(
       `for _c in ${pyList(textColumns)}:`,
       `    ${out}[_c] = ${out}[_c].astype('string')`,
+    )
+  }
+  if (timeColumns.length > 0) {
+    // ISO 8601 only, no zone read as UTC, and anything else empty — `parseTime`'s rule, which
+    // the card counts in a warning.
+    // The canvas's pattern first (`ISO_TIME`): pandas' ISO8601 also takes `2024-06`.
+    lines.push(
+      `for _c in ${pyList(timeColumns)}:`,
+      `    _t = ${out}[_c].astype('string').str.strip()`,
+      `    _t = _t.where(_t.str.fullmatch(${pyStr(ISO_TIME.source)}, case=False, na=False))`,
+      `    ${out}[_c] = pd.to_datetime(_t, format='ISO8601', utc=True, errors='coerce')`,
     )
   }
   return lines

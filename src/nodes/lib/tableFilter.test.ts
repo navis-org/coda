@@ -247,3 +247,26 @@ describe('filterTableByClauses', () => {
     expect(out.length).toBe(3)
   })
 })
+
+describe('a time column', () => {
+  const times = () =>
+    tableFromRows(tableSchema(column('when', 'time')), [
+      { when: Date.parse('2024-05-31T23:00:00Z') },
+      { when: Date.parse('2024-06-15T08:00:00Z') },
+      { when: null },
+    ])
+  const rows = (expression: string) => filterRowIndices(times(), [clause('when', expression)])
+
+  it('compares against a time typed in ISO 8601, a bare date being UTC midnight', () => {
+    expect(rows('>=2024-06-01').rows).toEqual([1])
+    expect(rows('<2024-06-01T00:00Z').rows).toEqual([0])
+  })
+
+  it('matches a bare value against the ISO text, so a month finds its days', () => {
+    expect(rows('2024-06').rows).toEqual([1])
+  })
+
+  it('refuses a comparison with something that is not a time, by name', () => {
+    expect(rows('>12').problems[0]?.message).toContain('"12" is not a time')
+  })
+})

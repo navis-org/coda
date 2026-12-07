@@ -26,6 +26,7 @@ import type {
   Value,
 } from '../core/values'
 import { getColumn, getRow } from '../core/values'
+import { cellText } from '../core/time'
 import { matrixToCsv, tableToCsvParts } from './export'
 
 /** One file a download will write. `parts` goes straight into a `Blob`. */
@@ -281,6 +282,8 @@ const NETWORK_TYPE: Record<DType, string> = {
   f64: 'double',
   str: 'string',
   bool: 'boolean',
+  // Neither format declares a date type both Cytoscape and Gephi read; ISO 8601 text is.
+  time: 'string',
 }
 
 /**
@@ -347,7 +350,7 @@ function exportCell(
     if (value === 'true' || value === 'false') return value === 'true'
     return Boolean(value)
   }
-  return String(value)
+  return cellText(value, dtype)
 }
 
 interface GraphmlKey {

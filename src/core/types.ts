@@ -11,7 +11,7 @@
  */
 
 /** Column storage/semantic types. Deliberately close to Arrow so payloads can migrate. */
-export type DType = 'i64' | 'f64' | 'str' | 'bool'
+export type DType = 'i64' | 'f64' | 'str' | 'bool' | 'time'
 
 /**
  * One way of saying "a neuron somebody knows something about", and they are **OR-ed**.
@@ -509,6 +509,14 @@ export const NUMERIC_DTYPES: DType[] = ['i64', 'f64']
 
 export function isNumericDType(d: DType): boolean {
   return d === 'i64' || d === 'f64'
+}
+
+/**
+ * Whether a column compares and sorts as a number: the numbers and `time` (epoch ms). Not whether
+ * it is a *quantity* — a time is not summed or averaged — which is `isNumericDType`'s question.
+ */
+export function isOrderedDType(d: DType): boolean {
+  return isNumericDType(d) || d === 'time'
 }
 
 /** Keep only the named columns, in the order given. Unknown names are dropped. */

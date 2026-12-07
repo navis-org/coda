@@ -12,7 +12,7 @@ Every node type that emits, wired up once.
 *Exported from Coda.*
 
 ```{r setup}
-# install.packages(c("arrow", "nat", "nat.nblast", "dplyr", "tidyr", "readr", "ggplot2", "igraph", "Matrix", "uwot", "nabor", "httr", "jsonlite", "stringi"))
+# install.packages(c("arrow", "lubridate", "nat", "nat.nblast", "dplyr", "tidyr", "readr", "ggplot2", "igraph", "Matrix", "uwot", "nabor", "httr", "jsonlite", "stringi"))
 # remotes::install_github("natverse/neuprintr")  # not on CRAN
 # remotes::install_github("schlegelp/nglscenes-r")  # not on CRAN
 # uwot >= 0.1.15, for `umap()`’s `seed` argument.
@@ -1788,6 +1788,11 @@ upload_table <- read_csv("annotations.csv", show_col_types = FALSE)
 upload_table <- upload_table |> rename(neuronId = `root_id`)
 upload_table <- coda_ids(upload_table, "neuronId")
 upload_table <- upload_table |> mutate(across(all_of(c("cluster")), as.character))
+upload_table <- upload_table |> mutate(across(all_of(c("created")), \(x) {
+  x <- as.character(x)
+  x[!grepl("^(\\d{4}-\\d{2}-\\d{2})(?:[T ](\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)(Z|[+-]\\d{2}:?\\d{2})?)?$", x, ignore.case = TRUE, perl = TRUE)] <- NA
+  suppressWarnings(lubridate::as_datetime(x, tz = "UTC"))
+}))
 ```
 
 ```{r upload-mesh}

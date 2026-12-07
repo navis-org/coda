@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { isNumericDType } from '../../core/types'
+import { cellText } from '../../core/time'
 import type { ColumnSort } from './sortCycle'
 import { nextSort, sortAria, sortGlyph } from './sortCycle'
 import type { ColumnSchema } from '../../core/types'
@@ -289,7 +290,7 @@ export function TableViewer({
                       key={col.name}
                       data-numeric={isNumericDType(col.dtype) || undefined}
                       data-null={cell === null || undefined}
-                      title={cell === null ? 'null' : String(cell)}
+                      title={cell === null ? 'null' : cellText(cell, col.dtype)}
                     >
                       {renderCell(cell, col)}
                     </td>
@@ -434,7 +435,7 @@ export function TableViewer({
  * bare string child and a 500-row page mounts no extra fiber per cell.
  */
 function renderCell(cell: CellValue, col: ColumnSchema): ReactNode {
-  if (typeof cell !== 'string') return formatCell(cell, col.name)
+  if (typeof cell !== 'string') return formatCell(cell, col)
   if (col.link) return <ColumnLinkCell link={col.link} value={cell} />
   return cell.includes('://') ? <LinkedText text={cell} /> : cell
 }

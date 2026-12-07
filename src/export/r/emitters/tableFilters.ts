@@ -21,7 +21,8 @@
 import type { TableSchema } from '../../../core/types'
 import { findColumn, isNumericDType } from '../../../core/types'
 import type { FieldTerm } from '../../../data/terms'
-import { rNum, rStr } from '../r'
+import { rIsoText, rMs, rNum, rStr } from '../r'
+import { parseTime } from '../../../core/time'
 import { COMPARISON } from '../../neutral'
 
 /**
@@ -51,9 +52,21 @@ function predicateFor(term: FieldTerm, schema: TableSchema | undefined): string 
   const c = col(term.field)
   const column = findColumn(schema, term.field)
   const numeric = column ? isNumericDType(column.dtype) : false
+  const time = column?.dtype === 'time'
 
   let predicate: string
-  if (term.op === 'match') {
+  if (time && term.op === 'match') {
+    // The canvas matches a time as the ISO text it reads as (`2024-06-01T12:00:00.000Z`).
+    const iso = rIsoText(c)
+    predicate = `!is.na(${c}) & grepl(${rStr(term.value)}, ${iso}, ignore.case = ${term.ignoreCase ? 'TRUE' : 'FALSE'}, perl = TRUE)`
+  } else if (time) {
+    // Against the typed instant; one that is not a time matches no present row, as on the canvas.
+    const instant = parseTime(term.value)
+    const compared =
+      instant === undefined ? 'FALSE' : `${rMs(c)} ${COMPARISON[term.op]} ${instant}`
+    predicate =
+      term.op === 'ne' ? `(is.na(${c}) | ${compared})` : `(!is.na(${c}) & ${compared})`
+  } else if (term.op === 'match') {
     // `perl = TRUE` is the closer of R's two engines to JavaScript's; `ignore.case` follows the
     // term's own flag, which is what keeps a Find Neurons regex case-sensitive here and an
     // Explore one insensitive — see `FieldTerm.ignoreCase`.

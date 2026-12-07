@@ -13,6 +13,7 @@
  */
 
 import type { MatrixValue, TableValue } from '../core/values'
+import { cellText } from '../core/time'
 import type { CodaGraph } from '../core/graph'
 import { canExportNotebook } from '../export/canExport'
 import type { ExportRefusal } from '../export/canExport'
@@ -39,7 +40,11 @@ export function tableToCsvParts(table: TableValue): string[] {
   let chunk: string[] = []
   for (let row = 0; row < table.length; row++) {
     const cells: string[] = []
-    for (const col of columns) cells.push(csvCell(table.data[col.name]?.[row] ?? null))
+    for (const col of columns) {
+      const cell = table.data[col.name]?.[row] ?? null
+      // A time as ISO 8601, which every reader of a CSV parses back as the same instant.
+      cells.push(csvCell(cellText(cell, col.dtype)))
+    }
     chunk.push(`${cells.join(',')}\n`)
     if (chunk.length >= CSV_CHUNK_ROWS) {
       parts.push(chunk.join(''))

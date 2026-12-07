@@ -816,6 +816,48 @@ wrong thing. `droppedNeighbours` now says which case it is. Both exporters **ref
 these is wired: restricting by id across pandas and R is where `101` meets `'101.0'`, and a cell
 keeping the wrong neurons lays out a different population with nothing to say so.
 
+## The time dtype (`core/time.ts`, 2026-12-07)
+
+A fifth dtype, `time`: a point in time held as **epoch milliseconds in a number cell**, read and
+written in **UTC**. Decided against a flag on `i64` (like `unit`): a picker can ask for `time` by
+dtype, `sum` and `mean` never offer it (it is not in `NUMERIC_DTYPES`), and the notebooks can give
+it a real datetime type.
+
+- **Where one comes from.** Parquet `TIMESTAMP`/`DATE`/`INT96`, Feather `Timestamp`/`Date` and Delta
+  `date`/`timestamp` columns, which were read as ISO text before; the import nodes' **`Time
+  columns`**, which parse a text column; and the CAVE operations log's `timestamp`.
+- **One reading, `parseTime`: ISO 8601 only, no zone or a bare date is UTC.** Not `Date.parse`, which
+  reads a zone-less time as local (the same CSV would count edits on different days in London and
+  Los Angeles) and takes `12` as December 2001 in Chrome. `+0200` and six fractional digits
+  (Python's `str(datetime)`) are normalised first, since Firefox reads neither everywhere. A cell
+  `Time columns` cannot read becomes null and is counted in a warning, never guessed.
+- **One spelling, `isoTime`, everywhere a time is text:** a cell on screen, a CSV or network export,
+  a filter's match, every widening to `str` (`cellText`: Combine Columns, Unpivot, Edit Table, a
+  Join key matched against text) and both notebooks (`pyIsoText`, `rIsoText`). ISO 8601 in UTC,
+  `2024-06-01T12:00:05Z`, milliseconds only where present, a bare `2024-06-01` at midnight (so a
+  column of Group By months reads as dates). It was two — a readable one on screen and full ISO
+  in exports — and the header filter matched the export spelling, so typing what a cell showed
+  found nothing. `String` of a time is a 13-digit number nobody can read back.
+- **Filter** compares a time against a time typed in ISO 8601 with the six comparisons, and takes
+  the text operators (`contains`, `matches`, …) against its ISO text — so a filter saved on a file
+  timestamp, which was text before, still runs. A missing time is no instant: it passes `≠` alone,
+  pandas' reading of `NaT`; dplyr drops `NA`, so R adds `is.na(x) |` (`keepsNull`, asked of the
+  canvas). `is empty` is `isna` in both. **Sort** orders by instant. Two dtypes under one name still
+  refuse to stack, and a `time` against `str` says to list the column in `Time columns`.
+- **In the notebooks** a time is `datetime64[ms, UTC]` in pandas and a UTC `POSIXct` in R. `Time
+  columns` filters on `ISO_TIME` first, as the canvas reads, then converts:
+  `pd.to_datetime(format='ISO8601', utc=True, errors='coerce')` (which alone also takes `2024-06`)
+  and `lubridate::as_datetime(tz = "UTC")` (which alone also takes `2024/06/01` and numbers). Run
+  against the canvas over ISO with and without a zone, `+0200`, a bare date, `2024-06`,
+  `2024/06/01`, `2024-02-30`, `20240601`, `June 2024`, `12`: all three agree; pandas keeps
+  microseconds where the canvas keeps milliseconds. pandas compares with `pd.Timestamp(…,
+  tz='UTC')` (a bare date would be naive and refuse to compare). **R compares whole milliseconds,
+  `round(as.numeric(x) * 1000)`**: `as.POSIXct("…05.123")` and `as_datetime("…05.123Z")` differ in the
+  last bits of a double, so `==` failed on the same instant; and `%OS3` truncates, so `rIsoText`
+  adds half a millisecond first. `CodaTableFile` localises a naive timestamp to UTC, or a
+  comparison against a zoned `Timestamp` raises; a filter whose column type was unknown at export
+  asks `is_datetime64_any_dtype` too.
+
 ## Group By: one aggregation, several value columns
 
 `core.groupBy`, `Add ▸ Transform ▸ Group By`. Collapse rows onto their group keys and
@@ -865,6 +907,24 @@ and so disagrees with `<agg>_<column>` the moment there is more than one; dplyr 
 Coda's naming only as long as the function is passed under exactly that name. The golden's `join`
 node carries two value columns for this reason — the shape that needed checking is the second
 argument, not the first.
+
+### `Time bucket`: a time grouped by its day, week, month or year
+
+Drawn only while a `time` column is in `Group by` (`ParamBase.whenColumns`), and applied to every
+time column there. A bucket is **its start, still a `time`** (June 2024 is `2024-06-01`), so it
+sorts and plots on a time axis and reads as a date (`isoTime` at midnight); the day of the week is
+not a point in time, so it is text, `1 Mon` … `7 Sun`, numbered so it sorts Monday first. Weeks are
+ISO weeks, from Monday; everything is UTC. `core/time.ts` holds both halves' rule side by side:
+`bucketDType`, which `groupBySchema` reads, and `bucketTime`, which `groupByTable` reads. In the documents each time key is grouped by its bucket
+**without replacing the column** — a Series renamed to it in pandas, a temporary `.coda_<name>`
+renamed back in R — since `Of columns` may read the same column, and on the canvas it reads the
+raw times. The buckets are `dt.floor` less the days since the week's, month's or year's start in pandas (never
+through text, which reads every row twice), `lubridate::floor_date(…, week_start = 1)` in R — and
+both were run against the canvas over a Sunday's last millisecond, a Monday midnight, New Year's
+Eve and Day and a leap day, and agree (`export/timeExport.test.ts` pins the expressions). A column
+whose type was not known at export is asked when the code runs (`is_datetime64_any_dtype`,
+`inherits(x, "POSIXct")`), as Filter asks it. A `join` over a time column lists it as `isoTime`
+spells it in all three (`pyTimesAsText`, `rTimesAsText`), not `str`'s or `as.character`'s.
 
 ### A null is skipped, and a group with no values has no answer
 

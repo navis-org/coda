@@ -932,8 +932,6 @@ export interface TableFileColumn {
   readonly int64?: true
   /** Parquet statistics show a value past 2^53, so it cannot be a number column. */
   readonly overflow?: true
-  /** A timestamp or date, read as ISO text. */
-  readonly time?: true
   /**
    * The file gives the column no type, and every value is empty: parquet's `NULL` logical type,
    * which pandas writes for a column holding nothing but `None`. `dtype` is the storage's, a

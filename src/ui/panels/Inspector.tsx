@@ -10,7 +10,7 @@ import { useMemo } from 'react'
 import { IssueFixButton } from '../IssueFixButton'
 import { IssueText } from '../IssueText'
 
-import { makeInferContext, shownWhenWired, visibleParams } from '../../core/node'
+import { makeInferContext, paramShown, visibleParams } from '../../core/node'
 import { useWiredInputs } from '../nodes/useWiredInputs'
 import { getNodeDef } from '../../core/registry'
 import type { Socket } from '../../core/sockets'
@@ -103,7 +103,7 @@ export function Inspector() {
     )
   }
 
-  const params = visibleParams(def, node.params).filter((p) => shownWhenWired(p, wired))
+  const params = visibleParams(def, node.params).filter((p) => paramShown(p, def, wired, ctx))
   /*
    * Run state and edit-time issues in one list, ranked by `nodeIssues` — the same ranking the
    * card takes its single line from, so the top of this list and the card's line are always the

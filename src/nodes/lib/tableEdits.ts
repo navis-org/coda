@@ -76,6 +76,7 @@ import { ID_COLUMN_NAME } from '../../core/ids'
 import type { ColumnSchema, DType, TableSchema } from '../../core/types'
 import type { CellValue, ColumnData, TableValue } from '../../core/values'
 import { makeTable } from '../../core/values'
+import { cellText, parseTime, TIME_EXAMPLE } from '../../core/time'
 import { inferDType } from '../../data/csv'
 import type { FieldTerm } from '../../data/terms'
 import { fieldTermsMatch, prepareFieldTerms, resolveColumn } from '../../data/terms'
@@ -215,6 +216,8 @@ function coerce(text: string, dtype: DType): CellValue | undefined {
       return undefined
     case 'str':
       return text
+    case 'time':
+      return parseTime(text)
   }
 }
 
@@ -229,6 +232,8 @@ function dtypeWord(dtype: DType): string {
       return 'a whole number'
     case 'f64':
       return 'a number'
+    case 'time':
+      return `a time in ISO 8601, e.g. ${TIME_EXAMPLE}`
   }
 }
 
@@ -268,9 +273,9 @@ function targetDType(existing: DType | undefined, texts: readonly string[]): DTy
 }
 
 /** Existing values under a widened dtype. Only `→ str` actually converts; nulls stay null. */
-function widenColumn(data: ColumnData, dtype: DType): ColumnData {
+function widenColumn(data: ColumnData, from: DType, dtype: DType): ColumnData {
   if (dtype !== 'str') return data.slice()
-  return data.map((cell) => (cell === null || cell === undefined ? null : String(cell)))
+  return data.map((cell) => cellText(cell ?? null, from))
 }
 
 // ---------------------------------------------------------------------------
@@ -609,7 +614,11 @@ export function editTable(
       continue
     }
     if (before.get(column.name) !== column.dtype) {
-      data[column.name] = widenColumn(original, column.dtype)
+      data[column.name] = widenColumn(
+        original,
+        before.get(column.name) ?? column.dtype,
+        column.dtype,
+      )
     } else if (written.has(column.name)) data[column.name] = original.slice()
     else data[column.name] = original
   }

@@ -55,6 +55,7 @@ export type RPackage =
   | 'jsonlite'
   | 'stringi'
   | 'nglscenes'
+  | 'lubridate'
 
 export interface PackageSpec {
   /** Where it comes from, for the install comment. CRAN unless stated. */
@@ -98,6 +99,8 @@ export const PACKAGES: Record<RPackage, PackageSpec> = {
   // fafbseg reads CAVE's rows through arrow, which is what keeps an 18-digit id exact.
   arrow: { attach: false },
   reticulate: { attach: false },
+  // Called by namespace (`lubridate::as_datetime`), for `Time columns`; never attached.
+  lubridate: { attach: false },
   // SeaTable and FlyTable. Called by namespace only; its Python is nat.python's, not fafbseg's.
   seatabler: {
     github: 'flyconnectome/seatabler',

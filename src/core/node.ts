@@ -18,7 +18,7 @@ import type { CompanionSpec } from './companion'
 import type { NodeHint } from './graph'
 import { ID_COLUMN_NAME } from './ids'
 import type { AttributePart, CodaType, DType, Kind, TableSchema } from './types'
-import { attributeSchema, columnsOfType, schemaOf } from './types'
+import { attributeSchema, columnsOfType, findColumn, schemaOf } from './types'
 import { inputPorts, outputPorts } from './ports'
 import type { Value } from './values'
 
@@ -456,6 +456,19 @@ interface ParamBase {
    * frame's exposed params), which is deliberate: a hidden control is still a setting.
    */
   whenWired?: string | true
+  /**
+   * Drawn only while a column picked in the `columns`/`column` param `param` has one of `dtypes`
+   * — `whenWired`'s rule, asked of the columns rather than of the wiring, and read in the same
+   * places (`paramShown`). For a setting that means something only for some kinds of column:
+   * Group By's `Time bucket`, which applies to the time columns it groups by.
+   *
+   * A picked column whose type is not known yet counts as matching, so the control shows while
+   * the schema is on its way rather than appearing only after a run.
+   *
+   * **Display only**, as `whenWired` is: hidden, it stays in the provenance key, so `evaluate`
+   * must ignore it where no such column is picked — which is what "applies to those columns" says.
+   */
+  whenColumns?: { readonly param: string; readonly dtypes: readonly DType[] }
   /**
    * Affects only how a result is *displayed*, never what `evaluate` returns.
    *
@@ -1880,19 +1893,55 @@ export function hiddenParams(def: NodeDefinition, values: ParamValues): ParamDef
   return configurableParams(def, values).filter((p) => p.advanced === true)
 }
 
+/** The input port a column picker reads its schema from, or undefined for any other param. */
+function pickerPort(param: ParamDef | undefined): string | undefined {
+  return param && 'from' in param && typeof param.from === 'string' ? param.from : undefined
+}
+
 /** The port a param's `whenWired` names — its own `from` for `true` — or undefined for none. */
 export function whenWiredPort(param: ParamDef): string | undefined {
-  if (param.whenWired !== true) return param.whenWired
-  return 'from' in param && typeof param.from === 'string' ? param.from : undefined
+  return param.whenWired === true ? pickerPort(param) : param.whenWired
 }
 
 /**
- * Whether a param is drawn, given which input ports carry a wire — `ParamBase.whenWired`'s rule,
- * once, for the card, its "… N more" count and the inspector.
+ * Whether a param is drawn, given which input ports carry a wire and what its columns are —
+ * `ParamBase.whenWired`'s and `whenColumns`' rules, once, for the card, its "… N more" count and
+ * the inspector.
  */
-export function shownWhenWired(param: ParamDef, wired: ReadonlySet<string>): boolean {
+export function paramShown(
+  param: ParamDef,
+  def: NodeDefinition,
+  wired: ReadonlySet<string>,
+  ctx: Pick<InferContext, 'column' | 'columns' | 'schema'> | undefined,
+): boolean {
   const port = whenWiredPort(param)
-  return port === undefined || wired.has(port)
+  if (port !== undefined && !wired.has(port)) return false
+  return columnsAdmit(param, def, ctx)
+}
+
+/**
+ * `whenColumns`' half of `paramShown`, alone: whether the columns picked admit a param. Also asked
+ * by a viewer's styling sidebar and rail, which do not read `whenWired` (a viewer drawing its
+ * result is wired) but must not offer `Log X` on a date axis.
+ */
+export function columnsAdmit(
+  param: ParamDef,
+  def: NodeDefinition,
+  ctx: Pick<InferContext, 'column' | 'columns' | 'schema'> | undefined,
+): boolean {
+  const rule = param.whenColumns
+  if (!rule || !ctx) return true
+  const picker = findParam(def, rule.param)
+  const schema = ctx.schema(pickerPort(picker) ?? '')
+  // A `columns` picker's list, or a `column` picker's one.
+  const single = picker?.kind === 'column' ? ctx.column(rule.param) : undefined
+  const names = single !== undefined ? [single] : ctx.columns(rule.param)
+  // A picked column the schema does not hold yet is drawn: its schema has usually not arrived,
+  // and a control hidden until a run finishes is one nobody finds (Line Chart's `Log X`).
+  return names.some((name) => {
+    const dtype = findColumn(schema, name)?.dtype
+    return dtype === undefined || rule.dtypes.includes(dtype)
+  })
 }
 
 /**

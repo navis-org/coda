@@ -8,6 +8,8 @@
 
 import type { ParamValue } from '../../core/node'
 import { isNeuronId } from '../../core/ids'
+import { isoTime, WEEKDAYS } from '../../core/time'
+import type { TimeBucket } from '../../core/time'
 
 /**
  * A Python string literal.
@@ -270,4 +272,60 @@ export function pyComment(text: string, width = 76): string[] {
     out.push(line)
   }
   return out
+}
+
+/**
+ * A `time` cell (epoch ms, UTC) as a pandas literal: `pd.Timestamp('2024-06-01T12:00:00Z', tz='UTC')`,
+ * zone-aware like every time column a notebook builds, so the two compare.
+ */
+export function pyTimestamp(ms: number): string {
+  // `tz` named: a bare date (`isoTime` at midnight) would otherwise be a naive Timestamp.
+  return `pd.Timestamp(${pyStr(isoTime(ms))}, tz='UTC')`
+}
+
+/**
+ * A pandas datetime Series as the text the canvas writes for a time (`isoTime`: `…T12:00:05Z`,
+ * the milliseconds only where there are some, a bare date at midnight), a missing one NaN — for
+ * every place a time is read or written as text.
+ */
+export function pyIsoText(series: string): string {
+  return (
+    `(${series}.dt.strftime('%Y-%m-%dT%H:%M:%S.%f').str[:-3] + 'Z')` +
+    `.str.replace(r'T00:00:00\\.000Z$', '', regex=True).str.replace(r'\\.000Z$', 'Z', regex=True)`
+  )
+}
+
+/**
+ * A pandas datetime Series (UTC) grouped into a `TimeBucket`, as `bucketTime` does on the canvas:
+ * a bucket's start, still a datetime, or `1 Mon` … `7 Sun` for the day of the week.
+ */
+export function pyTimeBucket(series: string, bucket: TimeBucket): string {
+  switch (bucket) {
+    case 'asIs':
+      return series
+    case 'day':
+      return `${series}.dt.floor('D')`
+    case 'week':
+      return `(${series}.dt.floor('D') - pd.to_timedelta(${series}.dt.weekday, unit='D'))`
+    case 'month':
+      return `(${series}.dt.floor('D') - pd.to_timedelta(${series}.dt.day - 1, unit='D'))`
+    case 'year':
+      return `(${series}.dt.floor('D') - pd.to_timedelta(${series}.dt.dayofyear - 1, unit='D'))`
+    case 'weekday':
+      return `${series}.dt.weekday.map(${WEEKDAY_MAP})`
+  }
+}
+
+/** `bucketTime`'s labels by pandas' `weekday` (Monday 0). */
+const WEEKDAY_MAP = `{${WEEKDAYS.map((label, i) => `${i}: ${pyStr(label)}`).join(', ')}}`
+
+/**
+ * `frame` with its `times` columns as ISO text (`pyIsoText`), for an operation that makes them
+ * text — a Combine or Unpivot whose result is `str` — so they read as the canvas writes them.
+ * `frame` itself where there are none.
+ */
+export function pyTimesAsText(frame: string, times: readonly string[]): string {
+  if (times.length === 0) return frame
+  const columns = times.map((c) => `${pyStr(c)}: ${pyIsoText(`${frame}[${pyStr(c)}]`)}`)
+  return `${frame}.assign(**{${columns.join(', ')}})`
 }

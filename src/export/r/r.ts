@@ -7,6 +7,8 @@
  */
 
 import type { ParamValue } from '../../core/node'
+import type { TimeBucket } from '../../core/time'
+import { WEEKDAYS } from '../../core/time'
 
 /**
  * An R string literal.
@@ -281,4 +283,57 @@ export function rComment(text: string, width = 76): string[] {
     out.push(line)
   }
   return out
+}
+
+/**
+ * A `time` cell (epoch ms, UTC) as an R literal, built from the number so no parse can move it:
+ * `.POSIXct(1717243205.123, tz = "UTC")`.
+ */
+export function rTimestamp(ms: number): string {
+  return `.POSIXct(${ms / 1000}, tz = "UTC")`
+}
+
+/**
+ * An R POSIXct as the text the canvas writes for a time (`isoTime`: `…T12:00:05Z`, the
+ * milliseconds only where there are some, a bare date at midnight), a missing one `NA` — for every
+ * place a time is read or written as text. Half a millisecond is added first because `%OS3`
+ * truncates, and `.123` is stored as `.12299…`.
+ */
+export function rIsoText(x: string): string {
+  const text = `format(${x} + 5e-4, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")`
+  return `sub("\\\\.000Z$", "Z", sub("T00:00:00\\\\.000Z$", "", ${text}))`
+}
+
+/**
+ * An R POSIXct (UTC) grouped into a `TimeBucket`, as `bucketTime` does on the canvas: a bucket's
+ * start, still a POSIXct, or `1 Mon` … `7 Sun` for the day of the week. Weeks start Monday.
+ */
+export function rTimeBucket(x: string, bucket: TimeBucket): string {
+  switch (bucket) {
+    case 'asIs':
+      return x
+    case 'week':
+      return `lubridate::floor_date(${x}, "week", week_start = 1)`
+    case 'weekday':
+      return `${rVector(WEEKDAYS)}[lubridate::wday(${x}, week_start = 1)]`
+    default:
+      return `lubridate::floor_date(${x}, "${bucket}")`
+  }
+}
+
+/**
+ * An R POSIXct as whole milliseconds, for comparing against a typed time: one instant parsed two
+ * ways (`as.POSIXct` and `lubridate::as_datetime`) can differ in the last bits of a double, so `==`
+ * on the times themselves is unreliable where the integer is not.
+ */
+export function rMs(x: string): string {
+  return `round(as.numeric(${x}) * 1000)`
+}
+
+/**
+ * The dplyr step putting a frame's `times` columns as ISO text (`rIsoText`), for an operation that
+ * makes them text — a Combine or Unpivot whose result is `str`.
+ */
+export function rTimesAsText(times: readonly string[]): string {
+  return `mutate(across(all_of(${rVector(times)}), \\(x) ${rIsoText('x')}))`
 }

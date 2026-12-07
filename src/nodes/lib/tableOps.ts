@@ -20,6 +20,7 @@ import {
   columnNames,
   findColumn,
   isNumericDType,
+  isOrderedDType,
   pickColumns,
   tableSchema,
   uniqueName,
@@ -36,7 +37,16 @@ import {
 import { ID_COLUMN_NAME, idText } from '../../core/ids'
 import { TYPE_COLUMN_NAME } from '../../data/annotations/types'
 import type { FilterOp } from '../../core/rowPredicate'
-import { rowPredicate } from '../../core/rowPredicate'
+import { isComparison, rowPredicate } from '../../core/rowPredicate'
+import {
+  bucketDType,
+  bucketTime,
+  cellText,
+  notATime,
+  parseTime,
+  TIME_EXAMPLE,
+} from '../../core/time'
+import type { TimeBucket } from '../../core/time'
 import type { Rename } from './renames'
 
 // ---------------------------------------------------------------------------
@@ -64,6 +74,11 @@ const STRING_OPS: Array<{ value: FilterOp; label: string }> = [
   { value: 'notEmpty', label: 'is not empty' },
 ]
 
+const TIME_OPS: Array<{ value: FilterOp; label: string }> = [
+  ...NUMERIC_OPS,
+  ...STRING_OPS.filter((o) => o.value !== 'eq' && o.value !== 'ne'),
+]
+
 const BOOL_OPS: Array<{ value: FilterOp; label: string }> = [
   { value: 'isTrue', label: 'is true' },
   { value: 'isFalse', label: 'is false' },
@@ -74,7 +89,10 @@ export function opsForDType(
   dtype: DType | undefined,
 ): Array<{ value: FilterOp; label: string }> {
   if (!dtype) return STRING_OPS
-  if (isNumericDType(dtype)) return NUMERIC_OPS
+  // A time compares as an instant — the same six, against a time typed in ISO 8601 — and is
+  // searched as its ISO text by the text operators that make sense of one.
+  if (dtype === 'time') return TIME_OPS
+  if (isOrderedDType(dtype)) return NUMERIC_OPS
   if (dtype === 'bool') return BOOL_OPS
   return STRING_OPS
 }
@@ -105,6 +123,7 @@ export function operatorVocabulary(): string {
     ['a number column', 'i64'],
     ['a text column', 'str'],
     ['a boolean column', 'bool'],
+    ['a time column (value in ISO 8601, e.g. 2024-06-01)', 'time'],
   ]
   return [
     'Which operators are legal depends on the column. Write the value, never the label:',
@@ -196,6 +215,8 @@ export function filterConditionIssues(
     if (raw === '') issues.push('Comparison value is empty')
     else if (isNumericDType(dtype) && !Number.isFinite(Number(raw))) {
       issues.push(`"${raw}" is not a number, and this column is ${dtype}.`)
+    } else if (dtype === 'time' && isComparison(op) && parseTime(raw) === undefined) {
+      issues.push(notATime(raw))
     }
   }
   return issues
@@ -373,7 +394,7 @@ export function sortedRowIndices(
   const col = findColumn(table.schema, columnName)
   if (!col) throw new Error(`Sort column "${columnName}" not found`)
   const data = getColumn(table, columnName)
-  const numeric = isNumericDType(col.dtype)
+  const numeric = isOrderedDType(col.dtype)
 
   const indices = Array.from({ length: table.length }, (_, i) => i)
   indices.sort((a, b) => {
@@ -599,6 +620,8 @@ export interface UploadShape {
   typeColumn?: string
   /** Widened to `str`. */
   textColumns?: readonly string[]
+  /** Read as `time`: each cell's text parsed as ISO 8601 (`parseTime`), anything else null. */
+  timeColumns?: readonly string[]
 }
 
 function renamesOf(shape: UploadShape): Rename[] {
@@ -652,25 +675,37 @@ export function uploadShapeSchema(
 ): TableSchema | undefined {
   if (!schema) return undefined
   const text = new Set(shape.textColumns ?? [])
+  const times = new Set(importTimeColumns(shape))
   const names = schema.columns.map((c) => c.name)
   const renamed = renamedColumns(names, resolveRenames(names, renamesOf(shape)))
   return {
     columns: schema.columns.map((c, i) =>
-      // The unit goes with the dtype: a count of synapses read as text is no longer a count.
+      // The unit goes with the dtype: a count of synapses read as text is no longer a count. The
+      // id rule and `Text columns` win over `Time columns`, which the picker does not stop.
       text.has(c.name) || renamed[i] === ID_COLUMN_NAME
         ? column(renamed[i]!, 'str')
-        : { ...c, name: renamed[i]! },
+        : times.has(c.name)
+          ? column(renamed[i]!, 'time')
+          : { ...c, name: renamed[i]! },
     ),
   }
 }
 
-export function uploadShapeTable(table: TableValue, shape: UploadShape): TableValue {
+export function uploadShapeTable(
+  table: TableValue,
+  shape: UploadShape,
+  warn?: (message: string) => void,
+): TableValue {
   const schema = uploadShapeSchema(table.schema, shape)!
   const data: Record<string, ColumnData> = {}
   for (let i = 0; i < table.schema.columns.length; i++) {
-    const from = table.schema.columns[i]!.name
-    const to = schema.columns[i]!.name
+    const { name: from, dtype: fromDType } = table.schema.columns[i]!
+    const { name: to, dtype: toDType } = schema.columns[i]!
     const source = getColumn(table, from)
+    if (toDType === 'time' && fromDType !== 'time') {
+      data[to] = timesOfText(source, from, warn)
+      continue
+    }
     /*
      * Whether this column widened is read off the schema half rather than re-derived: the pair
      * is `joinLayout`/`relabelLayout`/`qualifyLayout`'s arrangement in this file, and it makes
@@ -681,8 +716,8 @@ export function uploadShapeTable(table: TableValue, shape: UploadShape): TableVa
      * would read as a value everywhere downstream.
      */
     data[to] =
-      schema.columns[i]!.dtype === 'str' && table.schema.columns[i]!.dtype !== 'str'
-        ? source.map((cell) => (cell === null ? null : String(cell)))
+      toDType === 'str' && fromDType !== 'str'
+        ? source.map((cell) => cellText(cell, fromDType))
         : source
   }
   return makeTable(
@@ -690,6 +725,48 @@ export function uploadShapeTable(table: TableValue, shape: UploadShape): TableVa
     data,
     uploadIsNeurons(table.schema, shape.idColumn ?? '') ? 'neurons' : 'table',
   )
+}
+
+/**
+ * The `Time columns` that are read as times: not one also listed in `Text columns`, and not the id
+ * (named, or already `neuronId`), both of which are text. One rule for the canvas and both
+ * notebooks, which each read it here.
+ */
+export function importTimeColumns(shape: UploadShape): string[] {
+  const text = new Set(shape.textColumns ?? [])
+  return (shape.timeColumns ?? []).filter(
+    (c) => !text.has(c) && c !== shape.idColumn && c !== ID_COLUMN_NAME,
+  )
+}
+
+/**
+ * A column of ISO 8601 text as `time` cells. A cell that is not one — a number, `June 2024`, a
+ * typo — becomes null and is counted, never guessed: `parseTime`'s rule, and a warning rather
+ * than a refusal (a guard rail warns).
+ */
+function timesOfText(
+  source: ColumnData,
+  name: string,
+  warn: ((message: string) => void) | undefined,
+): ColumnData {
+  let unread = 0
+  let example: string | undefined
+  const out = source.map((cell) => {
+    if (cell === null || cell === '') return null
+    const ms = typeof cell === 'string' ? parseTime(cell) : undefined
+    if (ms === undefined) {
+      unread++
+      example ??= String(cell)
+    }
+    return ms ?? null
+  })
+  if (unread > 0) {
+    warn?.(
+      `Time column "${name}": ${unread.toLocaleString()} of its cells are not ISO 8601 ` +
+        `(e.g. "${example}") and are left empty. Write times like ${TIME_EXAMPLE}.`,
+    )
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1025,11 @@ export function combineTable(table: TableValue, spec: CombineSpec): TableValue {
    */
   const sources = spec.columns
     .filter((n) => findColumn(table.schema, n))
-    .map((n) => ({ name: n, data: getColumn(table, n) }))
+    .map((n) => ({
+      name: n,
+      data: getColumn(table, n),
+      dtype: findColumn(table.schema, n)!.dtype,
+    }))
 
   const values: CellValue[] = new Array(table.length).fill(null)
   // Only where one was asked for. Unset is the default, and this is a whole extra column's
@@ -960,7 +1041,7 @@ export function combineTable(table: TableValue, spec: CombineSpec): TableValue {
     for (const source of sources) {
       const cell = source.data[row] ?? null
       if (absent(cell)) continue
-      values[row] = plan.dtype === 'str' && typeof cell !== 'string' ? String(cell) : cell
+      values[row] = plan.dtype === 'str' ? cellText(cell, source.dtype) : cell
       if (from) from[row] = source.name
       break
     }
@@ -1069,10 +1150,14 @@ export const STACK_PORT_LABEL = 'Input {n}'
 
 /** A conflict as a sentence, so `validate` and `stackTables` cannot describe one two ways. */
 export function describeConflict(clash: DTypeConflict): string {
-  return (
+  const said =
     `"${clash.name}" is ${clash.left.dtype} on ${stackInputName(clash.left.input)} and ` +
     `${clash.right.dtype} on ${stackInputName(clash.right.input)}`
-  )
+  const pair = new Set([clash.left.dtype, clash.right.dtype])
+  // The one with a remedy at the source: a table file's timestamp is a `time`, a CSV's is text.
+  return pair.has('time') && pair.has('str')
+    ? `${said}. List it in the text side's \`Time columns\` to read it as a time there too`
+    : said
 }
 
 /**
@@ -1382,11 +1467,19 @@ export function groupBySchema(
   by: string[],
   values: readonly string[],
   agg: AggFn,
+  timeBucket: TimeBucket = 'asIs',
 ): TableSchema | undefined {
   if (!schema) return undefined
   const keyColumns = by
     .map((n) => schema.columns.find((c) => c.name === n))
     .filter((c): c is ColumnSchema => !!c)
+    // A time grouped by a bucket is its bucket's start, keeping the column's unit and link, or
+    // text for the day of the week, which keeps neither.
+    .map((c) =>
+      c.dtype === 'time' && bucketDType(timeBucket) !== 'time'
+        ? column(c.name, bucketDType(timeBucket))
+        : c,
+    )
   const out: ColumnSchema[] = [...keyColumns, column('n', 'i64')]
   for (const name of aggValueColumns(values, agg)) {
     const src = findColumn(schema, name)
@@ -1407,6 +1500,7 @@ export function groupByTable(
   by: string[],
   values: readonly string[],
   agg: AggFn,
+  timeBucket: TimeBucket = 'asIs',
 ): TableValue {
   const keyColumns = by.filter((n) => findColumn(table.schema, n))
   if (keyColumns.length === 0) {
@@ -1417,7 +1511,13 @@ export function groupByTable(
     throw new Error(`\`Aggregate\` "${agg}" needs a column under \`Of columns\``)
   }
 
-  const keyData = keyColumns.map((n) => getColumn(table, n))
+  // A time key is grouped by its bucket (`Time bucket`), the rows of one day or month together.
+  const keyData = keyColumns.map((n) => {
+    const data = getColumn(table, n)
+    return timeBucket !== 'asIs' && findColumn(table.schema, n)?.dtype === 'time'
+      ? data.map((cell) => bucketTime(cell ?? null, timeBucket))
+      : data
+  })
   /*
    * Not filtered against the schema the way the keys are: a value column that is named and
    * absent gets `getColumn`'s sentence naming it and listing what the table does have, which is
@@ -1425,6 +1525,7 @@ export function groupByTable(
    * on whichever of the others happened to survive.
    */
   const valueData = valueColumns.map((n) => getColumn(table, n))
+  const valueDTypes = valueColumns.map((n) => findColumn(table.schema, n)?.dtype ?? 'str')
   const width = valueData.length
 
   /**
@@ -1509,7 +1610,9 @@ export function groupByTable(
          *
          * JS `Set` iterates in insertion order, which is what keeps "first appearance" true.
          */
-        if (raw !== null && raw !== undefined && raw !== '') sets[slot]!.add(String(raw))
+        if (raw !== null && raw !== undefined && raw !== '') {
+          sets[slot]!.add(cellText(raw, valueDTypes[v]!))
+        }
       } else if (raw !== null && raw !== undefined) {
         const value = Number(raw)
         if (Number.isFinite(value)) {
@@ -1522,7 +1625,7 @@ export function groupByTable(
     }
   }
 
-  const schema = groupBySchema(table.schema, keyColumns, valueColumns, agg)!
+  const schema = groupBySchema(table.schema, keyColumns, valueColumns, agg, timeBucket)!
   const data: Record<string, ColumnData> = {}
   for (const col of schema.columns) data[col.name] = []
 
@@ -1791,8 +1894,16 @@ export function joinTables(left: TableValue, right: TableValue, spec: JoinSpec):
    * hoisted for the same reason `dedupeTable` and `groupByTable` hoist theirs: it is read once
    * per row.
    */
-  const leftKeyCols = [getColumn(left, leftKey)]
-  const rightKeyData = getColumn(right, rightKey)
+  const leftKeyDType = findColumn(left.schema, leftKey)!.dtype
+  const rightKeyDType = findColumn(right.schema, rightKey)!.dtype
+  // A time key against another type is matched as text, and reads as the ISO text it is written
+  // out as — never the 13-digit count of milliseconds `rowKey`'s `String` would give.
+  const mixedTime =
+    leftKeyDType !== rightKeyDType && (leftKeyDType === 'time' || rightKeyDType === 'time')
+  const keyText = (data: ColumnData, dtype: DType) =>
+    mixedTime && dtype === 'time' ? data.map((c) => cellText(c ?? null, dtype)) : data
+  const leftKeyCols = [keyText(getColumn(left, leftKey), leftKeyDType)]
+  const rightKeyData = keyText(getColumn(right, rightKey), rightKeyDType)
   const rightKeyCols = [rightKeyData]
 
   /** Which left and right row each output row draws from. Null on the side it did not come from. */
@@ -1851,8 +1962,11 @@ export function joinTables(left: TableValue, right: TableValue, spec: JoinSpec):
     const key = data[leftKey]!
     for (let i = 0; i < key.length; i++) {
       if (leftRows[i] === null) key[i] = rightKeyData[rightRows[i]!] ?? null
-      // Only text needs coercing: `i64` reconciled with `f64` is a number on both sides.
-      if (keyDType === 'str' && key[i] !== null) key[i] = String(key[i])
+      // Only text needs coercing: `i64` reconciled with `f64` is a number on both sides. A time
+      // widened to text is ISO 8601, from whichever side the key came.
+      if (keyDType === 'str' && key[i] !== null) {
+        key[i] = cellText(key[i]!, leftRows[i] === null ? rightKeyDType : leftKeyDType)
+      }
     }
   }
 
@@ -2484,6 +2598,7 @@ export function unpivotTable(
   }
 
   const keptIn = plan.kept.map((name) => getColumn(table, name))
+  const meltedDtypes = plan.melted.map((name) => findColumn(table.schema, name)?.dtype ?? 'str')
   const keptOut = plan.kept.map(() => new Array<CellValue>(outRows).fill(null))
   const names: ColumnData = new Array<CellValue>(outRows).fill(null)
   const values: ColumnData = new Array<CellValue>(outRows).fill(null)
@@ -2498,8 +2613,7 @@ export function unpivotTable(
       // Null stays null: `String(null)` is the four-letter word "null", which reads as a value
       // everywhere downstream — `combineTable`'s trap, met here on the path it does not have,
       // since a fold emits a row for an absent cell where a coalesce skips past it.
-      values[out] =
-        plan.dtype === 'str' && cell !== null && typeof cell !== 'string' ? String(cell) : cell
+      values[out] = plan.dtype === 'str' ? cellText(cell, meltedDtypes[j]!) : cell
       out++
     }
   }

@@ -21,8 +21,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { defaultParams, makeInferContext } from '../../core/node'
-import { requireNodeDef } from '../../core/registry'
+import { defaultParams, makeInferContext, paramShown } from '../../core/node'
+import { registerNode, requireNodeDef } from '../../core/registry'
 import { T, column, columnNames, schemaOf, tableSchema } from '../../core/types'
 import '../index'
 import type { TableValue } from '../../core/values'
@@ -140,5 +140,44 @@ describe('the node', () => {
     expect(issues).toEqual([
       'No columns are picked in `Group by`. Pick at least one column to group by.',
     ])
+  })
+})
+
+describe('Time bucket', () => {
+  const def = requireNodeDef('core.groupBy')
+  const param = def.params!.find((p) => p.id === 'timeBucket')!
+  const shownFor = (by: string[]) =>
+    paramShown(
+      param,
+      def,
+      new Set(['in']),
+      makeInferContext(
+        def,
+        { ...defaultParams(def), by },
+        {
+          in: T.table(tableSchema(column('when', 'time'), column('who', 'str'))),
+        },
+      ),
+    )
+
+  it('refuses at registration a rule that names no column picker', () => {
+    expect(() =>
+      registerNode({
+        ...def,
+        type: 'test.badWhenColumns',
+        params: [{ ...param, whenColumns: { param: 'groupBy', dtypes: ['time'] } }],
+      }),
+    ).toThrow(/not one of its column pickers/)
+  })
+
+  it('is drawn only while a time column is grouped by', () => {
+    expect(shownFor(['who'])).toBe(false)
+    expect(shownFor(['who', 'when'])).toBe(true)
+    expect(shownFor([])).toBe(false)
+  })
+
+  it('is drawn while the schema it would ask has not arrived', () => {
+    const unknown = makeInferContext(def, { ...defaultParams(def), by: ['who'] }, {})
+    expect(paramShown(param, def, new Set(['in']), unknown)).toBe(true)
   })
 })

@@ -17,7 +17,8 @@
 import type { TableSchema } from '../../../core/types'
 import { findColumn, isNumericDType } from '../../../core/types'
 import type { FieldTerm } from '../../../data/terms'
-import { pyStr } from '../py'
+import { pyIsoText, pyStr, pyTimestamp } from '../py'
+import { parseTime } from '../../../core/time'
 import { col } from './table'
 import { COMPARISON } from '../../neutral'
 
@@ -32,9 +33,22 @@ function maskFor(frame: string, term: FieldTerm, schema: TableSchema | undefined
   const c = col(frame, term.field)
   const column = findColumn(schema, term.field)
   const numeric = column ? isNumericDType(column.dtype) : false
+  const time = column?.dtype === 'time'
 
   let mask: string
-  if (term.op === 'match') {
+  if (time && term.op === 'match') {
+    // The canvas matches a time as the ISO text it reads as (`2024-06-01T12:00:00.000Z`).
+    const iso = pyIsoText(c)
+    mask = `(${c}.notna() & ${iso}.str.contains(${pyStr(term.value)}, regex=True, case=${term.ignoreCase ? 'False' : 'True'}))`
+  } else if (time) {
+    // Against the typed instant; one that is not a time matches no present row, as on the canvas.
+    const instant = parseTime(term.value)
+    const compared =
+      instant === undefined
+        ? `pd.Series(False, index=${frame}.index)`
+        : `(${c} ${COMPARISON[term.op]} ${pyTimestamp(instant)})`
+    mask = term.op === 'ne' ? `(${c}.isna() | ${compared})` : `(${c}.notna() & ${compared})`
+  } else if (term.op === 'match') {
     // `case` follows the term's own flag — insensitive for a search box, sensitive for a Find
     // Neurons row whose twin is compiled to Neo4j's `=~`. `notna()` keeps a missing value out,
     // which is the null rule: `astype(str)` has already made it `'nan'` or `'None'`, which a

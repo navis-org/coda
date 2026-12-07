@@ -70,6 +70,7 @@ import type { DType, TableSchema } from '../../core/types'
 import { findColumn, isNumericDType } from '../../core/types'
 import type { TableValue } from '../../core/values'
 import { selectRows } from '../../core/values'
+import { notATime, parseTime } from '../../core/time'
 import { decodePairs, encodePair } from './paramPairs'
 import type { CompareOp, FieldTerm } from '../../data/terms'
 import { escapeRegex, fieldTermsMatch, prepareFieldTerms } from '../../data/terms'
@@ -276,6 +277,18 @@ export function resolveFilters(
       })
       continue
     }
+    // A time compares against a time: any operator but a regex, which reads the ISO text.
+    if (
+      column.dtype === 'time' &&
+      parsed.op !== 'match' &&
+      parseTime(parsed.value) === undefined
+    ) {
+      problems.push({
+        column: column.name,
+        message: `Filter on "${column.name}": ${notATime(parsed.value)}`,
+      })
+      continue
+    }
 
     terms.push({
       kind: 'field',
@@ -364,6 +377,7 @@ export function usesRegex(terms: readonly FieldTerm[]): boolean {
 export function filterHint(dtype: DType | undefined): string {
   if (!dtype) return 'filter'
   if (isNumericDType(dtype)) return '>10'
+  if (dtype === 'time') return '>2024-06-01'
   if (dtype === 'bool') return 'true'
   return 'text'
 }

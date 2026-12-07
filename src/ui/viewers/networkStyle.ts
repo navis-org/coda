@@ -14,7 +14,7 @@ import type { TableSchema } from '../../core/types'
 import type { NetworkValue, TableValue } from '../../core/values'
 import type { Mode } from '../../style/colors'
 import { CHART_INK, chartSurface, mixHex } from '../../style/colors'
-import { formatCell } from '../../style/format'
+import { formatTableCell } from '../../style/format'
 
 // ---------------------------------------------------------------------------
 // Focus
@@ -243,10 +243,9 @@ export function tipColumns(
 }
 
 function showCell(table: TableValue, name: string, row: number): string {
-  const value = table.data[name]?.[row]
-  // `formatCell` rather than a third copy of the number/string branch — and it is what knows
-  // that a tooltip row for `neuronId` is a name and not a count.
-  return value === '' ? '—' : formatCell(value ?? null, name)
+  // `formatTableCell` rather than a third copy of the number/string branch — and it is what knows
+  // that a tooltip row for `neuronId` is a name and not a count, and a `time` is a date.
+  return table.data[name]?.[row] === '' ? '—' : formatTableCell(table, name, row)
 }
 
 export function describeNodeTip(

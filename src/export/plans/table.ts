@@ -16,7 +16,10 @@
 
 import type { ParamValues } from '../../core/node'
 import type { DType } from '../../core/types'
-import { isNumericDType } from '../../core/types'
+import { isNumericDType, isOrderedDType } from '../../core/types'
+import { parseTime } from '../../core/time'
+import type { TimeBucket } from '../../core/time'
+import { readTimeBucket } from '../../core/time'
 import { tableFromRows } from '../../core/values'
 import { rawFileUrl } from '../../data/rawFileUrl'
 import { distinctStrings } from '../../core/collections'
@@ -40,7 +43,7 @@ import {
 } from '../../nodes/lib/tableOps'
 import { qualifyTarget } from '../../nodes/table/qualifyIds'
 import type { NeutralContext, Noted, Refusable } from '../neutral'
-import { dtypeOf } from '../neutral'
+import { dtypeOf, timeColumnsOf } from '../neutral'
 
 /** What the table plans read: params, the input's schema and the column pickers. */
 type TableContext = Pick<NeutralContext, 'params' | 'schema' | 'column' | 'columns'>
@@ -62,6 +65,8 @@ export type FilterComparison = {
 } & (
   | {
       numeric: true
+      instant?: undefined
+      time?: undefined
       /**
        * Whether a missing cell passes the comparison, as the canvas answers it: `rowPredicate`
        * reads a null through `Number`, so on a numeric column it is **0** — kept by `== 0` and by
@@ -72,8 +77,16 @@ export type FilterComparison = {
     }
   | {
       numeric: false
-      /** Absent where the dtype is not known, or the canvas throws. No renderer reads it here. */
+      /**
+       * Absent where the dtype is not known, or the canvas throws. Read only for a time column:
+       * the canvas keeps a missing time under `!=` alone, which is pandas' reading of `NaT` and
+       * not dplyr's of `NA`.
+       */
       keepsNull?: boolean
+      /** On a time column, the typed value as epoch ms (`parseTime`); absent where it is not one. */
+      instant?: number
+      /** A time column: a text operator reads it as its ISO text (`cellText`), as the canvas does. */
+      time?: boolean
     }
 )
 
@@ -121,9 +134,13 @@ export function filterComparison(
   // A numeric condition the canvas throws on has a value that is not a number or an operator
   // that is not a comparison, and each renderer refuses both before it reads `keepsNull`.
   const keepsNull = 'keepsNull' in canvas ? canvas.keepsNull : undefined
-  return isNumericDType(dtype)
-    ? { ...base, numeric: true, keepsNull: keepsNull ?? false }
-    : { ...base, numeric: false, ...(keepsNull === undefined ? {} : { keepsNull }) }
+  if (isNumericDType(dtype)) return { ...base, numeric: true, keepsNull: keepsNull ?? false }
+  return {
+    ...base,
+    numeric: false,
+    keepsNull,
+    ...(dtype === 'time' ? { time: true, instant: parseTime(value) } : {}),
+  }
 }
 
 export type FilterTablePlan = Refusable<FilterComparison>
@@ -173,7 +190,8 @@ export type SortPlan = Refusable<{
 export function sortPlan(ctx: TableContext): SortPlan {
   const column = ctx.column('column')
   if (!column) return { refusal: 'No column is chosen on this Sort.' }
-  const numeric = isNumericDType(dtypeOf(ctx, 'in', column) ?? 'str')
+  // A time sorts as an instant in both libraries, so it needs no collation note.
+  const numeric = isOrderedDType(dtypeOf(ctx, 'in', column) ?? 'str')
   return {
     column,
     descending: ctx.params.descending === true,
@@ -242,6 +260,11 @@ export function relabelPlan(ctx: TableContext): RelabelPlan {
  */
 export type GroupByPlan = Refusable<{
   by: string[]
+  /** `Time bucket`, applied to `bucketed`: the time columns among `by`. */
+  bucket: TimeBucket
+  bucketed: string[]
+  /** `by` columns whose type was not known at export: bucketed where they turn out to be times. */
+  maybeTimes: string[]
   aggregate: Refusable<{
     agg: AggFn
     /** Empty for `count`, which counts rows and reads no column. */
@@ -254,8 +277,16 @@ export function groupByPlan(ctx: TableContext): GroupByPlan {
   if (by.length === 0) return { refusal: 'No group-by columns are chosen.' }
   const agg = String(ctx.params.agg) as AggFn
   const values = agg === 'count' ? [] : ctx.columns('value')
+  const bucket = readTimeBucket(ctx.params)
   return {
     by,
+    // The time columns grouped by their bucket — as the node buckets them, those it knows to be
+    // `time`; a column whose type was not known at export is grouped as it is.
+    bucket,
+    bucketed: bucket === 'asIs' ? [] : timeColumnsOf(ctx, 'in', by),
+    // A table file's timestamp is the commonest column whose type is unknown at export: asked
+    // of the column when the code runs, as the node asks the table it is handed.
+    maybeTimes: bucket === 'asIs' ? [] : by.filter((c) => dtypeOf(ctx, 'in', c) === undefined),
     aggregate:
       agg !== 'count' && values.length === 0
         ? { refusal: `"${agg}" needs at least one value column.` }

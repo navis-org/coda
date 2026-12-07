@@ -1,6 +1,7 @@
 import { registerNode } from '../../core/registry'
 import { NUMERIC_DTYPES, T } from '../../core/types'
 import { isTableValue } from '../../core/values'
+import { readTimeBucket, TIME_BUCKETS } from '../../core/time'
 import type { AggFn } from '../lib/tableOps'
 import { AGG_OPTIONS, groupBySchema, groupByTable } from '../lib/tableOps'
 
@@ -51,12 +52,23 @@ registerNode({
   guide:
     'Collapses rows that share the same values in one or more columns and aggregates the rest, ' +
     'e.g. total synapses per cell type. Each aggregate is named <agg>_<column> (summing weight ' +
-    'gives sum_weight), and a row count n is always added.',
+    'gives sum_weight), and a row count n is always added. A time column can be grouped by ' +
+    'day, week, month, year or day of the week, e.g. edits per user per month.',
   cost: 'cheap',
   inputs: [{ id: 'in', label: 'Table', type: T.table() }],
   outputs: [{ id: 'out', label: 'Table', type: T.table() }],
   params: [
     { id: 'by', kind: 'columns', label: 'Group by', from: 'in', default: [] },
+    {
+      id: 'timeBucket',
+      kind: 'enum',
+      label: 'Time bucket',
+      default: 'asIs',
+      options: [...TIME_BUCKETS],
+      // Only where a time is grouped by; elsewhere it does nothing, and `evaluate` ignores it.
+      whenColumns: { param: 'by', dtypes: ['time'] },
+      help: 'How each time column in `Group by` is grouped: by the time itself, or by the day, week (from Monday), month or year it falls in, in UTC. A bucket is its start, still a time, so it sorts and plots on a time axis: June 2024 is 2024-06-01. "day of the week" groups by weekday instead, as text from "1 Mon" to "7 Sun".',
+    },
     {
       id: 'agg',
       kind: 'enum',
@@ -85,7 +97,13 @@ registerNode({
   inferOutputs: (ctx) => {
     const agg = String(ctx.params.agg) as AggFn
     const by = ctx.columns('by')
-    const schema = groupBySchema(ctx.schema('in'), by, ctx.columns('value'), agg)
+    const schema = groupBySchema(
+      ctx.schema('in'),
+      by,
+      ctx.columns('value'),
+      agg,
+      readTimeBucket(ctx.params),
+    )
     return { out: schema ? T.table(schema) : T.table() }
   },
 
@@ -109,6 +127,8 @@ registerNode({
       throw new Error(
         'No columns are picked in `Group by`. Pick at least one column to group by.',
       )
-    return { out: groupByTable(table, by, ctx.columns('value'), agg) }
+    return {
+      out: groupByTable(table, by, ctx.columns('value'), agg, readTimeBucket(ctx.params)),
+    }
   },
 })

@@ -1204,7 +1204,8 @@ const VIEWERS: Record<string, ViewerEntry> = {
     render: ({ value, ctx, params, choice, shared }) => {
       if (!isTableValue(value)) return undefined
       const x = ctx.column('x')
-      if (!x) return <NoColumns known={!!schemaOf(ctx.inputs.in)} what="a numeric X column" />
+      if (!x)
+        return <NoColumns known={!!schemaOf(ctx.inputs.in)} what="a numeric or time X column" />
       const series = ctx.column('series')
       const y2s = ctx.columns('y2s')
       return (

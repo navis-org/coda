@@ -8,7 +8,8 @@
  */
 
 import type { DType } from './types'
-import { isNumericDType } from './types'
+import { isOrderedDType } from './types'
+import { isoTime, notATime, parseTime } from './time'
 import type { CellValue } from './values'
 
 export type FilterOp =
@@ -27,6 +28,14 @@ export type FilterOp =
   | 'notEmpty'
   | 'isTrue'
   | 'isFalse'
+
+/** The operators that compare an ordered column as a number or an instant. */
+const COMPARISONS: ReadonlySet<FilterOp> = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le'])
+
+/** Whether `op` compares (`=` … `≤`), as opposed to testing text or truth. */
+export function isComparison(op: FilterOp): boolean {
+  return COMPARISONS.has(op)
+}
 
 /**
  * The test a condition applies to one cell, as that cell's column is typed.
@@ -47,43 +56,61 @@ export function rowPredicate(
   if (op === 'isEmpty') return (c) => c === null || c === ''
   if (op === 'notEmpty') return (c) => c !== null && c !== ''
 
-  if (isNumericDType(dtype)) {
-    const target = Number(rawValue)
-    if (!Number.isFinite(target)) {
-      throw new Error(`"${rawValue}" is not a number`)
+  // A time also takes the text operators, tested against the ISO text it reads as — `contains
+  // 2024-06` finds June, and a file timestamp filtered by text before it was a `time` still is.
+  const timeAsText = dtype === 'time' && !isComparison(op)
+  if (isOrderedDType(dtype) && !timeAsText) {
+    // A time compares as an instant typed in ISO 8601 (`parseTime`: no zone is UTC), and a
+    // missing one is no instant — it passes only `≠`, as a missing label does. A number reads a
+    // null as 0 (`Number(null)`), which the exporters' `keepsNull` reproduces.
+    const time = dtype === 'time'
+    const target = time ? parseTime(rawValue) : Number(rawValue)
+    if (target === undefined || !Number.isFinite(target)) {
+      throw new Error(time ? notATime(rawValue) : `"${rawValue}" is not a number`)
     }
+    const read = time
+      ? (c: CellValue) => (typeof c === 'number' ? c : undefined)
+      : (c: CellValue) => Number(c)
+    const present = time
+      ? (c: CellValue) => typeof c === 'number'
+      : (c: CellValue) => c !== null
     switch (op) {
       case 'eq':
-        return (c) => Number(c) === target
+        return (c) => read(c) === target
       case 'ne':
-        return (c) => Number(c) !== target
+        return (c) => read(c) !== target
       case 'gt':
-        return (c) => c !== null && Number(c) > target
+        return (c) => present(c) && read(c)! > target
       case 'ge':
-        return (c) => c !== null && Number(c) >= target
+        return (c) => present(c) && read(c)! >= target
       case 'lt':
-        return (c) => c !== null && Number(c) < target
+        return (c) => present(c) && read(c)! < target
       case 'le':
-        return (c) => c !== null && Number(c) <= target
+        return (c) => present(c) && read(c)! <= target
       default:
-        throw new Error(`Operator "${op}" does not apply to numeric columns`)
+        throw new Error(
+          `Operator "${op}" does not apply to ${time ? 'time' : 'numeric'} columns`,
+        )
     }
   }
 
   const needle = rawValue
+  const text = timeAsText
+    ? (c: CellValue) => (typeof c === 'number' ? isoTime(c) : String(c ?? ''))
+    : (c: CellValue) => String(c ?? '')
   switch (op) {
     case 'eq':
-      return (c) => String(c ?? '') === needle
+      return (c) => text(c) === needle
     case 'ne':
-      return (c) => String(c ?? '') !== needle
+      return (c) => text(c) !== needle
     case 'contains':
-      return (c) => String(c ?? '').includes(needle)
+      return (c) => text(c).includes(needle)
     case 'notContains':
-      return (c) => !String(c ?? '').includes(needle)
+      return (c) => !text(c).includes(needle)
     case 'startsWith':
-      return (c) => String(c ?? '').startsWith(needle)
+      return (c) => text(c).startsWith(needle)
     case 'endsWith':
-      return (c) => String(c ?? '').endsWith(needle)
+      return (c) => text(c).endsWith(needle)
     case 'matches': {
       let re: RegExp
       try {
@@ -91,7 +118,7 @@ export function rowPredicate(
       } catch (err) {
         throw new Error(`Invalid regex /${needle}/: ${(err as Error).message}`)
       }
-      return (c) => re.test(String(c ?? ''))
+      return (c) => re.test(text(c))
     }
     default:
       throw new Error(`Operator "${op}" does not apply to text columns`)

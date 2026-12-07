@@ -21,6 +21,7 @@ import {
   LABEL_COLUMN_NAME,
   aggColumnName,
   combineLayout,
+  combinePlan,
   keepsUnmatchedRight,
   renameMapping,
 } from '../../../nodes/lib/tableOps'
@@ -49,10 +50,18 @@ import { decodeSetters, disabledEditNote, editPlan } from '../../../nodes/lib/ta
 import { usesRegex } from '../../../nodes/lib/tableFilter'
 import { filterMasks } from './tableFilters'
 import { carryLines } from './common'
-import { pyList, pyStr, pyValue } from '../py'
+import {
+  pyIsoText,
+  pyList,
+  pyStr,
+  pyTimeBucket,
+  pyTimesAsText,
+  pyTimestamp,
+  pyValue,
+} from '../py'
 import { registerEmitter } from '../registry'
 import type { EmitContext } from '../types'
-import { COMPARISON, dtypeOf } from '../../neutral'
+import { COMPARISON, dtypeOf, timeColumnsOf } from '../../neutral'
 import type { StackPlan } from '../../plans/stack'
 import { stackPlan } from '../../plans/stack'
 import type { FilterComparison, SortNote } from '../../plans/table'
@@ -168,28 +177,31 @@ export type FilterMask =
   { mask: string; notes: readonly string[] } | { mask?: undefined; reason: string }
 
 export function pyFilterMask(frame: string, comparison: FilterComparison): FilterMask {
-  const { column: name, op, value: raw, numeric, keepsNull } = comparison
+  const { column: name, op, value: raw, numeric, keepsNull, instant, time } = comparison
   const c = col(frame, name)
+  // What a text operator reads: a time as its ISO text, as the canvas does (`rowPredicate`).
+  const text = time ? `${pyIsoText(c)}.fillna('')` : `${c}.fillna('').astype(str)`
   const ok = (mask: string, notes: readonly string[] = []): FilterMask => ({ mask, notes })
   switch (op) {
+    // A time has no empty text, only a missing value.
     case 'isEmpty':
-      return ok(`${c}.isna() | (${c} == '')`)
+      return ok(time ? `${c}.isna()` : `${c}.isna() | (${c} == '')`)
     case 'notEmpty':
-      return ok(`${c}.notna() & (${c} != '')`)
+      return ok(time ? `${c}.notna()` : `${c}.notna() & (${c} != '')`)
     case 'isTrue':
       return ok(`${c}.astype('boolean').fillna(False)`)
     case 'isFalse':
       return ok(`~${c}.astype('boolean').fillna(True)`)
     case 'contains':
-      return ok(`${c}.fillna('').astype(str).str.contains(${pyStr(raw)}, regex=False)`)
+      return ok(`${text}.str.contains(${pyStr(raw)}, regex=False)`)
     case 'notContains':
-      return ok(`~${c}.fillna('').astype(str).str.contains(${pyStr(raw)}, regex=False)`)
+      return ok(`~${text}.str.contains(${pyStr(raw)}, regex=False)`)
     case 'startsWith':
-      return ok(`${c}.fillna('').astype(str).str.startswith(${pyStr(raw)})`)
+      return ok(`${text}.str.startswith(${pyStr(raw)})`)
     case 'endsWith':
-      return ok(`${c}.fillna('').astype(str).str.endswith(${pyStr(raw)})`)
+      return ok(`${text}.str.endswith(${pyStr(raw)})`)
     case 'matches':
-      return ok(`${c}.fillna('').astype(str).str.contains(${pyStr(raw)}, regex=True)`, [
+      return ok(`${text}.str.contains(${pyStr(raw)}, regex=True)`, [
         'Coda matches this regex with JavaScript semantics and pandas uses Python `re`. ' +
           'The two agree on ordinary patterns and differ on lookbehind and named groups.',
       ])
@@ -206,6 +218,9 @@ export function pyFilterMask(frame: string, comparison: FilterComparison): Filte
         if (keepsNull === (op === 'ne')) return ok(compared)
         return ok(keepsNull ? `${c}.isna() | (${compared})` : `${c}.notna() & (${compared})`)
       }
+      // A time column against the typed instant. pandas reads `NaT` as the canvas reads a
+      // missing time — kept by `!=` alone — so the mask needs no guard.
+      if (instant !== undefined) return ok(`${c} ${operator} ${pyTimestamp(instant)}`)
       // A text comparison in Coda reads a null cell as the empty string, so `!= x` keeps the
       // unlabelled rows. pandas would drop them, which silently shrinks the result.
       return ok(`${c}.fillna('').astype(str) ${operator} ${pyStr(raw)}`)
@@ -223,12 +238,34 @@ function unknownDtypeMask(frame: string, params: ParamValues, column: string): F
   const [asNumber, asText] = (['f64', 'str'] as const).map((dtype) =>
     pyFilterMask(frame, filterComparison(params, column, dtype, FILTER_TABLE_DEFAULT_OP)),
   )
-  // One mask where the two readings agree — `is empty` asks the same of either.
-  if (asNumber!.mask === undefined || asNumber!.mask === asText!.mask) return asText!
-  if (asText!.mask === undefined) return asNumber!
+  const untimed = numberOrText(frame, column, asNumber!, asText!)
+  // A table file's timestamp is the commonest column whose type is not known at export: asked of
+  // the column too, or it is compared as `astype(str)`'s spelling rather than as an instant.
+  const timed = filterComparison(params, column, 'time', FILTER_TABLE_DEFAULT_OP)
+  // `is empty` needs no branch: a datetime compared with '' is simply unequal in pandas.
+  if (timed.op === 'isEmpty' || timed.op === 'notEmpty') return untimed
+  const asTime = pyFilterMask(frame, timed)
+  if (asTime.mask === undefined || untimed.mask === undefined || asTime.mask === untimed.mask) {
+    return untimed
+  }
   return {
-    mask: `(${asNumber!.mask}) if pd.api.types.is_numeric_dtype(${frame}[${pyStr(column)}]) else (${asText!.mask})`,
-    notes: asText!.notes,
+    mask: `(${asTime.mask}) if pd.api.types.is_datetime64_any_dtype(${frame}[${pyStr(column)}]) else (${untimed.mask})`,
+    notes: untimed.notes,
+  }
+}
+
+function numberOrText(
+  frame: string,
+  column: string,
+  asNumber: FilterMask,
+  asText: FilterMask,
+): FilterMask {
+  // One mask where the two readings agree — `is empty` asks the same of either.
+  if (asNumber.mask === undefined || asNumber.mask === asText.mask) return asText
+  if (asText.mask === undefined) return asNumber
+  return {
+    mask: `(${asNumber.mask}) if pd.api.types.is_numeric_dtype(${frame}[${pyStr(column)}]) else (${asText.mask})`,
+    notes: asText.notes,
   }
 }
 
@@ -544,12 +581,16 @@ registerEmitter('core.combineColumns', (ctx) => {
   const renames = inNames.flatMap((name, i) =>
     layout.renamed[i] === name ? [] : [`${pyStr(name)}: ${pyStr(layout.renamed[i]!)}`],
   )
+  // A time combined into text is written as the canvas writes it (`cellText`).
+  const textResult =
+    combinePlan(ctx.schema('in'), { columns, into, sourceColumn })?.dtype === 'str'
+  const from = textResult ? pyTimesAsText(src, timeColumnsOf(ctx, 'in', columns)) : src
 
   const lines = [
     renames.length > 0
       ? `${out} = ${src}.rename(columns={${renames.join(', ')}})`
       : `${out} = ${src}.copy()`,
-    `${out}[${pyStr(into)}] = coda_combine(${src}, ${pyList(columns)})`,
+    `${out}[${pyStr(into)}] = coda_combine(${from}, ${pyList(columns)})`,
   ]
   if (sourceColumn) {
     const name = layout.sourceName ?? sourceColumn
@@ -613,8 +654,19 @@ registerEmitter('core.groupBy', (ctx) => {
   ctx.require('pandas')
   const out = ctx.output('out')
   if (plan.aggregate.refusal !== undefined) return ctx.todo(plan.aggregate.refusal)
-  const { by } = plan
+  const { by, bucket, bucketed, maybeTimes } = plan
   const { agg, values } = plan.aggregate
+  // `Time bucket`: each time key grouped by its bucket, as a Series under the column's name, so
+  // the column itself — which `Of columns` may also read — keeps its own times, as on the canvas.
+  // A column whose type was not known at export is asked when the cell runs.
+  const keys = by.map((c) => {
+    const bucketedKey = `${pyTimeBucket(col(src, c), bucket)}.rename(${pyStr(c)})`
+    if (bucketed.includes(c)) return bucketedKey
+    if (!maybeTimes.includes(c)) return pyStr(c)
+    return `(${bucketedKey} if pd.api.types.is_datetime64_any_dtype(${col(src, c)}) else ${pyStr(c)})`
+  })
+  // `join` lists a time as the canvas writes it (`cellText`), not `str`'s spelling.
+  const frame = agg === 'join' ? pyTimesAsText(src, timeColumnsOf(ctx, 'in', values)) : src
 
   /*
    * `n` rides along with every aggregation, exactly as the node emits it — you almost always
@@ -640,7 +692,7 @@ registerEmitter('core.groupBy', (ctx) => {
     // `dropna=False`: Coda buckets an unlabelled row under a null key rather than discarding
     // it, so the default would quietly drop every neuron with no type.
     `${out} = (`,
-    `    ${src}.groupby(${pyList(by)}, dropna=False)`,
+    `    ${frame}.groupby([${keys.join(', ')}], dropna=False)`,
     `    .agg(${aggs.join(', ')})`,
     `    .reset_index()`,
     `)`,
@@ -896,10 +948,13 @@ registerEmitter('core.unpivot', (ctx) => {
       ? pyList(plan?.kept ?? [...new Set(spec.keep)])
       : `[c for c in ${src}.columns if c not in ${pyList(melted)}]`
 
+  // A time folded into a text value column is written as the canvas writes it (`cellText`).
+  const meltFrom =
+    plan?.dtype === 'str' ? pyTimesAsText(src, timeColumnsOf(ctx, 'in', melted)) : src
   const lines = [
     // pandas emits one folded column's whole block before the next; Coda interleaves, keeping
     // an input row's cells together. Same rows either way — sort if the order matters.
-    `${out} = ${src}.melt(`,
+    `${out} = ${meltFrom}.melt(`,
     `    id_vars=${idVars},`,
     `    value_vars=${pyList(melted)},`,
     `    var_name=${pyStr(nameCol)},`,
@@ -1090,6 +1145,7 @@ const PY_DTYPE: Record<DType, string> = {
   f64: 'Float64',
   str: 'string',
   bool: 'boolean',
+  time: 'datetime64[ms, UTC]',
 }
 
 /**
@@ -1099,8 +1155,9 @@ const PY_DTYPE: Record<DType, string> = {
  * to be `pd.NA` and not `None`, or an assignment into a nullable column puts an object in it.
  * Quoting and number formatting stay in `py.ts`, which is the module that owns them.
  */
-function pyCell(cell: CellValue): string {
-  return cell === null ? 'pd.NA' : pyValue(cell)
+function pyCell(cell: CellValue, dtype: DType): string {
+  if (cell === null) return 'pd.NA'
+  return dtype === 'time' && typeof cell === 'number' ? pyTimestamp(cell) : pyValue(cell)
 }
 
 /**
@@ -1135,8 +1192,12 @@ registerEmitter('core.editTable', (ctx) => {
   const lines = [`${out} = ${src}.copy()`]
 
   for (const entry of plan.widened) {
+    // A time widened to text reads as the canvas writes it (`cellText`), not `astype`'s spelling.
+    const from = col(out, entry.column)
     lines.push(
-      `${col(out, entry.column)} = ${col(out, entry.column)}.astype(${pyStr(PY_DTYPE[entry.to])})`,
+      entry.from === 'time' && entry.to === 'str'
+        ? `${from} = ${pyIsoText(from)}.astype('string')`
+        : `${from} = ${from}.astype(${pyStr(PY_DTYPE[entry.to])})`,
     )
   }
   for (const entry of plan.added) {
@@ -1151,16 +1212,20 @@ registerEmitter('core.editTable', (ctx) => {
     const masks = filterMasks(out, target.terms, plan.schema)
     if (target.setter.where.trim()) lines.push(`# where ${target.setter.where.trim()}`)
     if (masks.length === 0) {
-      lines.push(`${out}.loc[:, ${pyStr(target.column)}] = ${pyCell(target.cell)}`)
+      lines.push(
+        `${out}.loc[:, ${pyStr(target.column)}] = ${pyCell(target.cell, target.dtype)}`,
+      )
     } else if (masks.length === 1) {
-      lines.push(`${out}.loc[${masks[0]}, ${pyStr(target.column)}] = ${pyCell(target.cell)}`)
+      lines.push(
+        `${out}.loc[${masks[0]}, ${pyStr(target.column)}] = ${pyCell(target.cell, target.dtype)}`,
+      )
     } else {
       // Inside the subscript brackets, so the continuation needs no backslashes and a reader can
       // comment one clause out without touching the others. `out.table`'s layout, same reason.
       lines.push(
         `${out}.loc[`,
         ...masks.map((mask, i) => `    ${i === 0 ? ' ' : '&'} ${mask}`),
-        `, ${pyStr(target.column)}] = ${pyCell(target.cell)}`,
+        `, ${pyStr(target.column)}] = ${pyCell(target.cell, target.dtype)}`,
       )
     }
   }

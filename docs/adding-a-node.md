@@ -204,6 +204,13 @@ Two flags worth knowing:
   nothing since an unwired socket's settings reach no `evaluate`. Read by the card, its `… N more`
   count and the inspector — **not by a node body**, which is handed no wiring, so
   `paramFold.test.tsx` refuses the flag on a type with one.
+- `whenColumns: { param, dtypes }` draws the param only while a column picked in `param` has one of
+  `dtypes` — Group By's `Time bucket`, for a time column in `Group by`. The same rule as
+  `whenWired`, asked of the columns (`paramShown` reads both), and likewise **display only**: it
+  stays in the key, so `evaluate` must ignore it where no such column is picked. Unlike
+  `whenWired` it is also asked by a viewer's styling sidebar and rail (`columnsAdmit`, the
+  column half alone), where a chart's `Log X` lives. A picked column whose type is not known yet
+  counts as matching, so the control does not vanish until a run.
 
 ### Always resolve column params through the context
 

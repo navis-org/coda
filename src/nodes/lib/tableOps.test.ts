@@ -103,6 +103,99 @@ describe('filter', () => {
   })
 })
 
+describe('a time column', () => {
+  const at = (iso: string) => Date.parse(iso)
+  const edits = () =>
+    makeTable(tableSchema(column('when', 'time'), column('who', 'str')), {
+      when: [
+        at('2024-06-03T08:00:00Z'),
+        null,
+        at('2024-05-31T23:59:59Z'),
+        at('2024-06-01T00:00:00Z'),
+      ],
+      who: ['a', 'b', 'c', 'd'],
+    })
+
+  it('filters against a time typed in ISO 8601, a bare date being UTC midnight', () => {
+    expect(filterTable(edits(), 'when', 'ge', '2024-06-01').data.who).toEqual(['a', 'd'])
+    expect(filterTable(edits(), 'when', 'lt', '2024-06-01T00:00:00Z').data.who).toEqual(['c'])
+    // A missing time is no instant: kept by ≠ alone, as a missing label is.
+    expect(filterTable(edits(), 'when', 'ne', '2024-06-01').data.who).toEqual(['a', 'b', 'c'])
+    expect(() => filterTable(edits(), 'when', 'gt', '12')).toThrow(/not a time/)
+  })
+
+  it('takes the text operators against the ISO text, so a filter saved on a file timestamp still runs', () => {
+    expect(filterTable(edits(), 'when', 'contains', '2024-06').data.who).toEqual(['a', 'd'])
+    expect(filterTable(edits(), 'when', 'matches', 'T23:').data.who).toEqual(['c'])
+  })
+
+  it('groups a time by its month, the bucket a time again, and by weekday as text', () => {
+    const table = makeTable(tableSchema(column('when', 'time'), column('who', 'str')), {
+      when: [
+        at('2024-06-03T08:00:00Z'),
+        at('2024-05-31T23:59:59Z'),
+        at('2024-06-29T00:00:00Z'),
+      ],
+      who: ['a', 'a', 'a'],
+    })
+    const months = groupByTable(table, ['when', 'who'], [], 'count', 'month')
+    expect(months.schema).toEqual(
+      groupBySchema(table.schema, ['when', 'who'], [], 'count', 'month'),
+    )
+    expect(months.schema.columns[0]!.dtype).toBe('time')
+    expect(months.data.when).toEqual([at('2024-06-01T00:00:00Z'), at('2024-05-01T00:00:00Z')])
+    expect(months.data.n).toEqual([2, 1])
+    const days = groupByTable(table, ['when'], [], 'count', 'weekday')
+    expect(days.schema.columns[0]!.dtype).toBe('str')
+    expect(days.data.when).toEqual(['1 Mon', '5 Fri', '6 Sat'])
+    // A text key is left alone by a bucket.
+    expect(groupByTable(table, ['who'], [], 'count', 'month').data.who).toEqual(['a'])
+  })
+
+  it('matches a time key against a text key as its ISO text', () => {
+    const left = makeTable(tableSchema(column('when', 'time')), {
+      when: [at('2024-06-01T00:00:00Z')],
+    })
+    const right = makeTable(tableSchema(column('when', 'str'), column('tag', 'str')), {
+      when: ['2024-06-01'],
+      tag: ['found'],
+    })
+    const out = joinTables(left, right, { leftKey: 'when', rightKey: 'when', how: 'left' })
+    expect(out.data.tag).toEqual(['found'])
+  })
+
+  it('sorts by instant', () => {
+    expect(sortTable(edits(), 'when', false).data.who).toEqual(['c', 'd', 'a', 'b'])
+  })
+
+  it('writes ISO 8601 when combined into a text column', () => {
+    const table = makeTable(tableSchema(column('when', 'time'), column('note', 'str')), {
+      when: [at('2024-06-01T12:00:00Z'), null],
+      note: [null, 'later'],
+    })
+    const out = combineTable(table, { columns: ['when', 'note'], into: 'either' })
+    expect(out.data.either).toEqual(['2024-06-01T12:00:00Z', 'later'])
+  })
+
+  it('reads a Time column from ISO text on import, counting what it could not read', () => {
+    const table = makeTable(tableSchema(column('t', 'str')), {
+      t: ['2024-06-01', 'June 2024', null, '2024-06-01T14:00:00+02:00'],
+    })
+    const warnings: string[] = []
+    const out = uploadShapeTable(table, { timeColumns: ['t'] }, (m) => warnings.push(m))
+    expect(out.schema.columns[0]!.dtype).toBe('time')
+    expect(out.data.t).toEqual([
+      at('2024-06-01T00:00:00Z'),
+      null,
+      null,
+      at('2024-06-01T12:00:00Z'),
+    ])
+    expect(warnings.join(' ')).toMatch(
+      /"t": 1 of its cells are not ISO 8601 \(e.g. "June 2024"\)/,
+    )
+  })
+})
+
 describe('sort', () => {
   it('sorts descending and applies a limit', () => {
     const out = sortTable(conn(), 'weight', true, 2)

@@ -182,7 +182,7 @@ function readableColumns(
 /**
  * Logical and converted types left out and named: decoded into objects no cell holds (JSON,
  * geometry), not decoded at all (BSON, INTERVAL), or a time of day — a duration since midnight,
- * which `timeText` would print as a 1970 date.
+ * which a `time` cell would read as a 1970 date.
  */
 const UNREAD: ReadonlySet<string> = new Set([
   'JSON',
@@ -196,7 +196,7 @@ const UNREAD: ReadonlySet<string> = new Set([
   'TIME_MICROS',
 ])
 
-/** Logical and converted types read as a timestamp's text. */
+/** Logical and converted types read as a `time` column: epoch ms, UTC. */
 const TIMES: ReadonlySet<string> = new Set([
   'TIMESTAMP',
   'DATE',
@@ -218,7 +218,7 @@ function describe(node: SchemaTree): TableFileColumn | undefined {
   if (logical === 'FLOAT16') return { name, dtype: 'f64' }
   if (UNREAD.has(logical ?? '') || UNREAD.has(converted ?? '')) return undefined
   if (TIMES.has(logical ?? '') || TIMES.has(converted ?? '') || element.type === 'INT96') {
-    return { name, dtype: 'str', time: true }
+    return { name, dtype: 'time' }
   }
   const dtype = physicalDType(element.type)
   if (!dtype) return undefined

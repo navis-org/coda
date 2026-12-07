@@ -20,6 +20,7 @@
  * fetches, and as the first argument of each peek, which has no request to read it off.
  */
 
+import { parseTime } from '../../core/time'
 import type { DatastackInfo } from './api'
 import type { VersionInfo } from './api'
 import { datastackInfo, listDatastacks, versionsMetadata } from './api'
@@ -158,14 +159,11 @@ async function load(
  * makes `Update root IDs` write root ids that do not exist in the pinned materialization, which
  * is the exact drift it exists to repair.
  *
- * An offset already on the string is honoured, so a deployment that starts sending one is not
- * shifted twice; extra fractional digits are truncated by the parser, which is what CAVE's six
- * of them need.
+ * The reading itself is the `time` dtype's, `parseTime` (`core/time.ts`) — an offset honoured,
+ * six fractional digits truncated — so a CAVE instant and a time column agree.
  */
 export function parseCaveTimestamp(stamp: string): number | undefined {
-  const naive = !/(?:Z|[+-]\d{2}:?\d{2})$/.test(stamp)
-  const at = Date.parse(naive ? `${stamp}Z` : stamp)
-  return Number.isFinite(at) ? at : undefined
+  return parseTime(stamp)
 }
 
 /**
