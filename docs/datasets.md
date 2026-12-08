@@ -389,9 +389,11 @@ and Find Merge Candidates found its own neuron in none of the ten boxes.
 
 - **Find Open Ends** reads the nucleus table live (`somataLive`), each root at a moment it is
   current — now, or the last moment before it was replaced.
-- **Find Merge Candidates** keeps a moment per neuron in `Searched at`, a run record
-  ([core.md](core.md#a-run-record-is-a-param-the-run-writes-and-the-key-leaves-out)), and reads
-  every box of that neuron at it.
+- **Find Merge Candidates** and **Find Parent Neurons** keep a moment per neuron in `Searched at`, a
+  run record ([core.md](core.md#a-run-record-is-a-param-the-run-writes-and-the-key-leaves-out)),
+  and read every box of that neuron at it. By default (`Search at` = Present) that is the present
+  once per page load; Saved moment keeps it across reloads
+  ([seam-live-default-plan.md](seam-live-default-plan.md)).
 - **Proofread Merges** tells no time of its own: the currency check and Submit's plan read at the
   server's now.
 

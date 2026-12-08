@@ -298,6 +298,30 @@ export function freshChains(
 }
 
 /**
+ * The accepts and unsures on chains the search no longer finds (`docs/seam-live-default-plan.md`):
+ * on an orphan whose search is done (`searched` true), on a path none of its chains holds. Most
+ * often a chain through a root somebody edited since, searched again at the present. Not a
+ * reject — making the search pass over a chain is what a reject is for — nor a chain Submit has
+ * merged (`locked`), nor an orphan no longer listed, which the filters or the input may hide.
+ */
+export function unfoundVerdicts(
+  rows: readonly OrphanRow[],
+  verdicts: ReadonlyMap<string, ChainVerdict>,
+  locked: ReadonlySet<string>,
+): string[] {
+  const done = new Map(
+    rows
+      .filter((row) => row.searched === true)
+      .map((row) => [row.orphan, new Set(row.chains.map(pathKey))]),
+  )
+  return [...verdicts].flatMap(([path, verdict]) =>
+    verdict !== 'reject' && !locked.has(path) && done.get(orphanOf(path))?.has(path) === false
+      ? [path]
+      : [],
+  )
+}
+
+/**
  * The next row after `from` with a chain still to judge, going round from the top: one with no
  * verdict on any chain, or with chains still to look at after a reject (`freshChains`, given
  * `lookedAt`). `undefined` where there is none.

@@ -94,6 +94,7 @@ import {
   nextToJudge,
   orphanRows,
   rejectedText,
+  unfoundVerdicts,
   cursorRow,
   shownChain,
   nextLink,
@@ -102,6 +103,7 @@ import {
 } from '../../packs/seam/orphanReview'
 import { pathKey } from '../../packs/seam/pieces'
 import { formatNumber, plural } from '../../style/format'
+import { UnfoundVerdicts } from './UnfoundVerdicts'
 import { sequentialColor } from '../../style/colors'
 import { useLatest } from '../useLatest'
 import { useThemeMode } from '../useThemeMode'
@@ -200,7 +202,6 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const setNotice = useGraphStore((s) => s.setNotice)
   // Primitives, so the selectors allocate nothing (invariant 7).
   const searchId = useGraphStore((s) => referrerOf(s.graph, node.id, REJECTED_PORT))
-  const runNode = useGraphStore((s) => s.runNode)
   const drives = useGraphStore((s) => feedsFrom(s.graph, node.id, 'current'))
   const wired = useGraphStore((s) => edgeInto(s.graph, node.id, 'chains') !== undefined)
   const hovered = useHoveredSegment()
@@ -452,9 +453,10 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   /*
    * **The rejects reach the search here, whatever set them** — a press, a key, an undo. Once the
    * search is not running (a reject moves its key, which mid-run would stop it and start the walk
-   * again), `sent` takes the rejects (`Rejected` reads it) and the search runs, as Proofread
-   * Merges' Extend runs its own: it is `expensive`, and would otherwise only go stale. `sent` is
-   * unrecorded, so this write is no undo step of its own.
+   * again), `sent` takes the rejects (`Rejected` reads it). **The search runs as auto-run says**
+   * (user, 2026-12-07): the write is an edit like any other, so with auto-run on the next full
+   * pass re-runs it, and with auto-run off it goes stale until Run — several rejects, one run.
+   * `sent` is unrecorded, so this write is no undo step of its own.
    */
   const rejects = useMemo(() => rejectedText(verdicts), [verdicts])
   const sent = String(node.params['sent'])
@@ -465,8 +467,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   useEffect(() => {
     if (rejects === sent || searching) return
     setNodeParam(node.id, 'sent', rejects)
-    if (searchId !== undefined) void runNode(searchId)
-  }, [rejects, sent, searching, searchId, node.id, setNodeParam, runNode])
+  }, [rejects, sent, searching, node.id, setNodeParam])
 
   /*
    * **Following an edit announced in this tab** (`orphanFollow.ts`, user 2026-12-06): a split from
@@ -608,20 +609,62 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     })
   }, [allRows, followed, scope, signedIn, submitting, locked, following])
 
+  /** Take back every reject on `orphan`'s chains, as one undo step. */
+  const takeBackRejects = (orphan: string) =>
+    dropVerdicts(
+      [...verdicts]
+        .filter(([path, verdict]) => verdict === 'reject' && orphanOf(path) === orphan)
+        .map(([path]) => path),
+    )
+  /**
+   * Take `paths`' verdicts back, with `also` in the same edit — one undo step — and say so to
+   * SEAM where shared. False where a Submit holds the verdicts, and nothing was written.
+   */
+  const dropVerdicts = (
+    paths: readonly string[],
+    also: Readonly<Record<string, string | number>> = {},
+  ): boolean => {
+    if (heldBySubmit()) return false
+    const next = new Map(verdicts)
+    for (const path of paths) next.delete(path)
+    setParams(node.id, { verdicts: encodeChainVerdicts(next), ...also })
+    sendPresses(verdicts, next)
+    return true
+  }
+
+  /*
+   * **Clear verdicts** (user, 2026-12-07): every verdict, rejects included, and the cursor, as one
+   * undo step — asked in place first, as Proofread Merges' Start over is. What stays: the merge
+   * record (real edits), the accepts of chains Submit has merged any of (`locked`, which the card
+   * already refuses to change one at a time), and the edits followed, which say what the
+   * segmentation is, not what was judged. The chains looked at this session are forgotten too.
+   */
+  const [askingClear, setAskingClear] = useState(false)
+  const kept = [...verdicts.keys()].filter((path) => locked.has(path)).length
+  const clearable = verdicts.size - kept
+  const clearVerdicts = () => {
+    setAskingClear(false)
+    const gone = [...verdicts.keys()].filter((path) => !locked.has(path))
+    if (dropVerdicts(gone, { orphan: '', chain: '', step: 1 })) forgetLooked(card)
+  }
+
+  /*
+   * **Verdicts on chains the search no longer finds** (`unfoundVerdicts`,
+   * `docs/seam-live-default-plan.md`): searched at the present after a reload, a chain through a
+   * root somebody edited comes back with other ids, and its accept names nothing. Said in the
+   * foot, and cleared on their own as one undo step.
+   */
+  const unfound = useMemo(
+    () => unfoundVerdicts(allRows, verdicts, locked),
+    [allRows, verdicts, locked],
+  )
+
   // The rows get one stable set of callbacks, which reach this render's state through a ref.
   const actions = useLatest<RowActions>({
     go: (index, path, link) => setParams(node.id, cursorOf(index, path, link)),
     judge: (path, verdict) => judge(at, path, verdict, false),
     menu: setRowMenu,
-    unreject: (orphan) => {
-      if (heldBySubmit()) return
-      const next = new Map(verdicts)
-      for (const [path, verdict] of verdicts) {
-        if (verdict === 'reject' && path.startsWith(`${orphan}/`)) next.delete(path)
-      }
-      setParams(node.id, { verdicts: encodeChainVerdicts(next) })
-      sendPresses(verdicts, next)
-    },
+    unreject: takeBackRejects,
   })
   const stable = useMemo<RowActions>(
     () => ({
@@ -843,6 +886,46 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
             Wire Current into a Neuroglancer card to see the chain you are on.
           </span>
         )}
+        {askingClear ? (
+          <>
+            <span className="review-body__ask">{clearQuestion(clearable, kept)}</span>
+            <button
+              type="button"
+              className="btn review-body__clear"
+              data-tone="danger"
+              onClick={clearVerdicts}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn review-body__cancel"
+              onClick={() => setAskingClear(false)}
+            >
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn review-body__start-over"
+            disabled={clearable === 0}
+            title={
+              clearable > 0
+                ? 'Clear every verdict, rejects included, and start the review over. Chains Submit has merged keep their accept, and the merge record stays. Ctrl+Z brings the verdicts back.'
+                : 'Nothing to clear: no verdict is stored that Submit has not merged.'
+            }
+            onClick={() => setAskingClear(true)}
+          >
+            Clear verdicts
+          </button>
+        )}
+        <UnfoundVerdicts
+          count={unfound.length}
+          on="chains"
+          title="Clear the accepts and unsures on chains this search did not find again, usually because a root on them was edited since. With Help improve on, each one already sent is taken back. Ctrl+Z brings them back."
+          onClear={() => dropVerdicts(unfound)}
+        />
         {counts.rejected > 0 && searchId === undefined && (
           <span className="review-body__ask">
             Wire Rejected back into Find Parent Neurons’ Review so a rejected chain makes way
@@ -1219,6 +1302,23 @@ function markLooked(card: string, path: string): void {
   const held = lookedAtOf(card)
   if (held.has(path)) return
   LOOKED.set(card, new Set([...held, path]))
+  lookedWatchers.forEach((watcher) => watcher())
+}
+
+/** What Clear verdicts asks: how many go, how many merged chains keep theirs. */
+function clearQuestion(clearable: number, kept: number): string {
+  const keeps =
+    kept === 0
+      ? ''
+      : kept === 1
+        ? ' 1 merged chain keeps its accept.'
+        : ` ${formatNumber(kept)} merged chains keep theirs.`
+  return `Clear ${plural(clearable, 'verdict')}?${keeps} The merge record stays.`
+}
+
+/** Forget the chains looked at on one card, as a reload does. */
+function forgetLooked(card: string): void {
+  if (!LOOKED.delete(card)) return
   lookedWatchers.forEach((watcher) => watcher())
 }
 

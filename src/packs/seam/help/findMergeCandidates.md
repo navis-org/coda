@@ -52,11 +52,20 @@ Find Merge Candidates searches every row it is given. To search fewer, cut the t
 
 ## Which moment is searched
 
-Each neuron is searched as it stood at one moment, which follows the neuron rather than the Dataset. The first run that meets a neuron searches it at the present and keeps that moment in the document, in `Searched at` (shown in the inspector). The same suggestions then come back after a reload, and when you return to the neuron from another one. On a dataset with a chunkedgraph, the Dataset's materialization does not change what is searched, so it can stay on "Latest".
+Each neuron is searched as it stood at one moment, which follows the neuron rather than the Dataset. The first run that meets a neuron searches it at the present, and later runs in the same session use the same moment, so a re-run is answered from what this session has already searched. The moment is kept in the document, in `Searched at` (shown in the inspector). On a dataset with a chunkedgraph, the Dataset's materialization does not change what is searched, so it can stay on "Latest".
+
+`Search at` (in the inspector) decides what happens after a reload:
+
+- **Present** (the default): each neuron is searched as it is now, once per session. You see other people's edits since your last session. Verdicts on candidates that have not changed still match; the review card counts those that no longer do.
+- **Saved moment**: each neuron is searched at its moment in `Searched at`, so the same suggestions come back after a reload. Use this to share a workflow with somebody who should see what you saw, or to repeat a benchmark.
+
+Switching between the two changes nothing until the next reload: a neuron searched in this session keeps its moment.
+
+A piece you extended is searched at its neuron's moment. If somebody has edited the piece since you accepted it, the neuron is searched as it stood just before that edit, so the piece is still itself, and the card says so. Take the piece back on the review card to search the neuron as it is now.
 
 If a neuron has been edited since its moment, by you through the review card or by somebody else, the card says so. A root that has been replaced is searched as it last stood. To search the neuron as it is now, run [Update Root IDs](#cave.updateRootIds) above `Tips`: the new root is met for the first time and searched at the present.
 
-The card's ⟳ forgets every moment, and the run after it searches each neuron at the present. `Clear Cache` keeps them.
+The foot of the card says how old the oldest moment the next run will use is, for example **searched 2h ago ⟳**. With **Saved moment** it says so straight after a reload, before anything has run; with **Present** it appears once a run has searched in this session. Its ⟳ forgets every moment, and the run after it searches each neuron at the present, in either mode. `Clear Cache` keeps them.
 
 If the chunkedgraph cannot be asked whether a neuron has changed, the run goes on at the moments in `Searched at` and says so. A neuron with no moment yet has to wait for the chunkedgraph.
 

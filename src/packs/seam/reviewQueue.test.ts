@@ -76,6 +76,8 @@ import {
   withVerdict,
   mergedAs,
   stillToMerge,
+  clearedPairs,
+  unfoundPairs,
 } from './reviewQueue'
 import { LARGE_PIECE_CHUNKS, extendPlanOf, extendedTable, pairsOf } from './pieces'
 import type { ExtendPair } from './pieces'
@@ -3217,6 +3219,48 @@ describe('the rejects an accept implies', () => {
       )
       expect(got.rejected).toEqual([])
       expect([...decodeExtend(got.autoRefused)].sort()).toEqual(['n/z', 'q/y'])
+    })
+  })
+})
+
+/** Searched again at the present, a candidate edited since is another id (seam-live-default-plan). */
+describe('verdicts on candidates no longer found', () => {
+  const tip = (neuronId: string, ids: string[], search = 'done'): QueueTip =>
+    ({
+      neuronId,
+      search,
+      candidates: ids.map((id, at) => one(id, at + 1)),
+    }) as unknown as QueueTip
+
+  it('lists an accept or unsure on a searched root whose ends list the candidate no more', () => {
+    const tips = [
+      tip('n', ['a']),
+      tip('n', ['b']),
+      // An end outside the volume is never searched, and holds nothing up.
+      tip('n', [], 'never'),
+      tip('p', ['c'], 'waiting'),
+    ]
+    const said = decodeVerdicts('n/a=a,b=a,x=a,y=u,z=r;p/w=a;q/v=a')
+    // x and y gone; z a reject; p still searching; q not listed.
+    expect(unfoundPairs(tips, said, new Set())).toEqual(['n/x', 'n/y'])
+    // A candidate the merge record names was retired by Submit itself.
+    expect(unfoundPairs(tips, said, new Set(['x']))).toEqual(['n/y'])
+  })
+
+  it('takes each pair out of the verdicts and of extend, Auto-extend and the refusals', () => {
+    const write = clearedPairs(
+      {
+        verdicts: 'n/a=a,x=a',
+        extend: encodeExtend(['n/a', 'n/x']),
+        autoRoots: encodeExtend(['n/x']),
+        autoRefused: '',
+      },
+      ['n/x'],
+    )
+    expect(write).toEqual({
+      verdicts: 'n/a=a',
+      extend: encodeExtend(['n/a']),
+      autoRoots: '',
     })
   })
 })

@@ -285,6 +285,12 @@ A card with no record to empty gets Clear Cache and a run, as before. Clear Cach
 alone, because it says "forget downloaded data", and a review card's saved verdicts may name the
 answer the record reproduces.
 
+**A record may be honoured for one session only.** The SEAM searches' `Search at` = Present
+(2026-12-07, [seam-live-default-plan.md](seam-live-default-plan.md)) uses an entry only where this
+page load searched at it (`honouredMoments` in `rootMoment.ts`, a module set); an entry from an
+earlier load is replaced by the present. The key is unaffected: the scheduler's result cache lives
+for the session too, so within it the same key still means the same record.
+
 ## A partial result, while the node is still running
 
 `ctx.publish(outputs)` puts a half-finished value on a node's output port without the node having

@@ -2429,6 +2429,62 @@ export const START_OVER_WRITE: Readonly<Record<string, string>> = Object.freeze(
   recent: '',
 })
 
+/**
+ * The accepts and unsures on pairs the search no longer finds (`docs/seam-live-default-plan.md`):
+ * on a root with no end still waiting (`search`), naming a candidate none of its ends
+ * lists. Most often a candidate somebody edited since, searched again at the present, so its id
+ * is another. Not a reject, nor `ends` or `ignore` (about an end, not a candidate); not a pair on
+ * a root not listed (an end still to come, or one the input no longer holds); not a candidate the
+ * merge record names (`merged`), which Submit retired itself. The card also asks nothing while the
+ * search runs: a `Tips` with no `searched` column reads every end as done.
+ */
+export function unfoundPairs(
+  tips: readonly QueueTip[],
+  verdicts: ReadonlyMap<string, Verdict>,
+  merged: ReadonlySet<string>,
+): string[] {
+  // A root with an end still waiting: nothing is known of it yet. One never searched (outside the
+  // volume) is as finished as it will get.
+  const pending = new Set(
+    tips.filter((tip) => tip.search === 'waiting').map((tip) => tip.neuronId),
+  )
+  const lists = new Map<string, Set<string>>()
+  for (const tip of tips) {
+    const into = lists.get(tip.neuronId) ?? new Set<string>()
+    for (const one of tip.candidates) into.add(one.candidateId)
+    lists.set(tip.neuronId, into)
+  }
+  return [...verdicts].flatMap(([key, verdict]) => {
+    if (verdict !== 'accept' && verdict !== 'unsure') return []
+    const pair = verdictPair(key)
+    if (!pair || merged.has(pair.candidateId)) return []
+    const listed = lists.get(pair.neuronId)
+    return listed && !pending.has(pair.neuronId) && !listed.has(pair.candidateId) ? [key] : []
+  })
+}
+
+/**
+ * What clearing `keys` writes: each pair as a press taking its verdict back would leave it
+ * (`judgedParams`) — out of `verdicts`, and so no longer extended, pressed for Auto-extend or
+ * refused to it. One edit, one undo step.
+ */
+export function clearedPairs(
+  params: Readonly<Record<string, unknown>>,
+  keys: readonly string[],
+): Record<string, string> {
+  const gone = new Set(keys)
+  const verdicts = new Map(
+    [...decodeVerdicts(params['verdicts'])].filter(([key]) => !gone.has(key)),
+  )
+  const write: Record<string, string> = { verdicts: encodeVerdicts(verdicts) }
+  for (const id of PAIR_PARAMS) {
+    const held = decodeExtend(params[id])
+    const kept = new Set([...held].filter((key) => !gone.has(key)))
+    if (kept.size !== held.size) write[id] = encodeExtend(kept)
+  }
+  return write
+}
+
 export const START_OVER_HELP =
   'Clear every verdict, extended piece, Auto-extend and hand pick on every neuron of this card, and ' +
   'what you double-clicked into the Neuroglancer cards wired directly to it, to review from the start. ' +

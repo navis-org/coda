@@ -39,7 +39,8 @@ export function momentsFrom(
   const later: string[] = []
   for (const [root, life] of lives) {
     const wanted = wantedOf(root)
-    moments.set(root, momentWithin(life, wanted))
+    // Whole milliseconds, as the record writes them: a replaced root's `last` is seconds × 1000.
+    moments.set(root, Math.floor(momentWithin(life, wanted)))
     if (!life.current) edited.set(root, life.last)
     else if (life.made >= wanted) later.push(root)
   }
@@ -124,6 +125,61 @@ export function readSearchedAt(text: string): {
     else moments.set(root, at)
   }
   return { moments, unread }
+}
+
+/**
+ * The moments this page load has searched at, as `root|moment` (`docs/seam-live-default-plan.md`)
+ * — a root id and a millisecond are one neuron's moment on any datastack. Under `Search at` =
+ * Present, an entry in `Searched at` is honoured only where it is listed here (`honouredMoments`):
+ * one the session searched at, so a re-run after a reject is answered from the memory of finished
+ * ends. An entry from an earlier load is not, and the neuron is searched at the present.
+ *
+ * **`false` marks a moment gone on at without the chunkedgraph** (the record's, unchecked): the
+ * card's age line counts it, since the run did read that segmentation, but the search does not,
+ * so once the chunkedgraph answers again Present searches afresh.
+ *
+ * Module-wide, as the memory is, and shared by every document: two documents opened from one file
+ * share roots, so one's Saved-moment run makes the other's Present honour the same old moments for
+ * the session. Accepted — the same workflow, read the same way. Never emptied: after a Clear
+ * Cache, or past the memory's cap, a kept moment is searched again rather than answered — at the
+ * same moment, which is what verdicts need.
+ */
+const sessionMoments = new Map<string, boolean>()
+const sessionKey = (root: string, moment: number) => `${root}|${moment}`
+
+/**
+ * The entries of `Searched at` a run goes on at: every one where the moments are saved, else only
+ * those this page load searched at — with `unchecked`, those it went on at without the chunkedgraph
+ * too, as the age line reads them. One reading for the search and the line.
+ */
+export function honouredMoments(
+  record: ReadonlyMap<string, number>,
+  saved: boolean,
+  unchecked = false,
+): ReadonlyMap<string, number> {
+  if (saved) return record
+  return new Map(
+    [...record].filter(([root, at]) => {
+      const noted = sessionMoments.get(sessionKey(root, at))
+      return noted === true || (unchecked && noted === false)
+    }),
+  )
+}
+
+/**
+ * Note the moments a run searches at, so the rest of the session keeps them; `checked` false for
+ * the record's, gone on at without the chunkedgraph — never over one that was checked.
+ */
+export function noteSessionMoments(moments: ReadonlyMap<string, number>, checked = true): void {
+  for (const [root, moment] of moments) {
+    const key = sessionKey(root, moment)
+    if (checked || !sessionMoments.has(key)) sessionMoments.set(key, checked)
+  }
+}
+
+/** A new page load, for tests. */
+export function forgetSessionMoments(): void {
+  sessionMoments.clear()
 }
 
 /** `readSearchedAt`'s inverse, in the order given. */

@@ -51,7 +51,11 @@ A piece is a parent if it has a nucleus in `Nucleus table`, or if it has at leas
 
 ## Which moment is searched
 
-Each orphan is searched as it stood at one moment, kept in `Searched at` as in Find Merge Candidates, so you get the same chains after a reload. The card's ⟳ forgets the moments.
+Each orphan is searched as it stood at one moment, as in [Find Merge Candidates](#seam:findMergeCandidates). With `Search at` on **Present** (the default), the first run after a reload searches every orphan as the segmentation is now, and keeps that moment for the rest of the session, so a re-run after a reject is quick. With **Saved moment**, it searches at the moments kept in `Searched at`, so you get the same chains after a reload.
+
+Verdicts name the IDs along a chain, so a verdict on a chain whose pieces nobody edited still matches. Where somebody edited a piece, the chain comes back with other IDs; [Review Orphans](#seam:reviewOrphans) counts the verdicts on chains no longer found and can clear them.
+
+The foot of the card says how old the oldest moment the next run will use is, for example **searched 2h ago ⟳**; with **Saved moment** it shows even before anything has run since a reload. Its ⟳ forgets the moments, and the next run searches every orphan as the segmentation is now, in either mode.
 
 ## What is remembered
 

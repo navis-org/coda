@@ -114,6 +114,54 @@ export function CacheAge({
 }
 
 /**
+ * `searched 3d ago ⟳`: how old the moments a node keeps in a run record are (`recordedSince`) —
+ * the segmentation its runs go on reading. Drawn from the record, so it is there straight after a
+ * reload, before anything has run; the ⟳ forgets the moments, so the next run reads the present.
+ */
+export function RecordAge({
+  since,
+  onRefresh,
+  onMenu,
+  fetchedAt,
+  policy,
+}: {
+  /** The oldest moment the record holds that the next run goes on at, epoch ms. */
+  since: number
+  onRefresh: () => void
+  onMenu?: (at: { x: number; y: number }) => void
+  /** When the result's data was read, and how long it may be kept — the cache line's own facts. */
+  fetchedAt?: number | undefined
+  policy?: CachePolicy | undefined
+}) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), TICK_MS)
+    return () => clearInterval(id)
+  }, [])
+  const now = Date.now()
+  const age = formatAge(now - since)
+  const expired = cacheExpired(fetchedAt, policy, now)
+  const sentences = [
+    `The oldest moment kept is the segmentation as it stood ${age} ago.`,
+    'Click to forget the moments: the next run searches as the segmentation is now, and verdicts ' +
+      'on anything whose id changed since will not match' +
+      (onMenu ? '; right-click to choose how long data is kept.' : '.'),
+    expired && 'The data is past this node’s cache lifetime.',
+    policy && `Cache lifetime: ${cacheLifetimeLabel(policy)}.`,
+  ]
+  return (
+    <RefreshButton
+      title={sentences.filter(Boolean).join(' ')}
+      onRefresh={onRefresh}
+      onMenu={onMenu}
+      modifier={expired ? 'expired' : undefined}
+    >
+      searched {age} ago{expired ? ' · expired' : ''}
+    </RefreshButton>
+  )
+}
+
+/**
  * The clause as a button: its words and a ⟳. Exported for a foot control whose words are not an
  * age — Link Table's "read again" after a failed read, the one case where no age still wants the
  * button `empty` withholds on purpose.

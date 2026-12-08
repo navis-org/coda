@@ -200,6 +200,25 @@ describe('the inspector', () => {
     expect(inspector()).toBeNull()
   })
 
+  it('draws no bookkeeping param, though it draws an internal one', async () => {
+    // `Rejects sent` mirrors Review Orphans' rejects: cleared here, the card wrote it straight back.
+    act(() => switchPack('seam', true))
+    render(<App />)
+    fireEvent.click(inspectorToggle())
+    const id = useGraphStore.getState().addNode('seam:reviewOrphans', { x: 0, y: 0 })
+    // Settled first: the canvas reports its own selection as the new card mounts.
+    await act(async () => {
+      await Promise.resolve()
+    })
+    act(() => {
+      useGraphStore.getState().setSelection([id])
+    })
+    const panel = inspector()!
+    expect(panel.textContent).toContain('Merge record')
+    expect(panel.textContent).not.toContain('Rejects sent')
+    resetPackSwitchesForTest()
+  })
+
   it('summarises a table as text rather than drawing one', async () => {
     /*
      * This panel is 320 × 300, the smallest surface a viewer is drawn on. A 60-column annotation

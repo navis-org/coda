@@ -95,6 +95,8 @@ import {
   gapLabel,
   IN_NEURON_NOTE,
   judgedParams,
+  clearedPairs,
+  unfoundPairs,
   leavesWith,
   listedAutoPairs,
   listedAutoParams,
@@ -159,6 +161,7 @@ import {
   MERGE_RECORD_PARAM,
   appendEntry,
   decodeRecord,
+  recordRoots,
   isFollow,
   mergedSoFar,
   rootNow,
@@ -182,6 +185,7 @@ import {
   verdictsHeld,
 } from './mergeSession'
 import { formatNumber, plural } from '../../style/format'
+import { UnfoundVerdicts } from './UnfoundVerdicts'
 import { cycleColor } from '../../style/colors'
 import { CardFields, FilterFoldButton, useFilterFold } from './CardFilters'
 import { cardParams } from '../params/paramGroups'
@@ -833,6 +837,21 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     () => (neuron === undefined ? undefined : mergedSoFar(record, neuron, target)),
     [record, neuron, target],
   )
+  /*
+   * **Verdicts on pairs the search no longer finds** (`unfoundPairs`,
+   * `docs/seam-live-default-plan.md`), on every neuron of the card: searched at the present after a
+   * reload, a candidate somebody edited comes back as another id, and its accept names nothing.
+   * Not while the search runs: a `Tips` with no `searched` column reads every end as done.
+   */
+  const unfound = useMemo(() => {
+    if (search.running) return []
+    // The tips as listed, hand picks included: a pick is a candidate nobody searched for.
+    return unfoundPairs(placed, stored, recordRoots(record, target))
+  }, [search.running, record, target, placed, stored])
+  const clearUnfound = () => {
+    if (heldBySubmit()) return
+    setParams(node.id, clearedPairs(node.params, unfound))
+  }
   // The pieces this neuron is extended with. Counted for the foot, and what keeps Submit off.
   const grown = useMemo(
     () => tree.filter((piece) => piece.seed === neuron).length,
@@ -2254,6 +2273,12 @@ export function ReviewBody({ node, ctx, inputValues, compact, setParam }: NodeBo
          * wrapping row, they broke onto a second line anyway, wherever the facts ran out.
          */}
         <div className="review-body__actions">
+          <UnfoundVerdicts
+            count={unfound.length}
+            on="candidates"
+            title="Clear the accepts and unsures on candidates this search did not find again, usually because they were edited since. An accepted piece is no longer extended. Ctrl+Z brings them back."
+            onClear={clearUnfound}
+          />
           {askingStartOver ? (
             <>
               <span className="review-body__ask">

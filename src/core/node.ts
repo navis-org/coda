@@ -409,6 +409,13 @@ interface ParamBase {
    */
   unrecorded?: boolean
   /**
+   * Kept by its card in step with another param, so drawn nowhere — not even the inspector, where
+   * `internal` still shows a param: a hand edit there would only be written back (Review Orphans'
+   * `Rejects sent`, which mirrors the rejects in its verdicts; user, 2026-12-07). Still a real
+   * param: saved, and in the key like any other.
+   */
+  bookkeeping?: boolean
+  /**
    * **A record the run keeps**, not a setting: what the node decided while it ran, written back
    * into the document through `ctx.record` so the next run — after a reload too — answers the
    * same. The card's ⟳ (the store's `refreshNode`) empties it. `core/runRecord.ts`.
@@ -434,6 +441,15 @@ interface ParamBase {
    * writes nothing, so `evaluate` must still answer a record that lacks what it is about to add.
    */
   runRecord?: boolean
+  /**
+   * For a run record that holds moments: the oldest the next run goes on at, epoch ms, or
+   * undefined where there is none. Given the node's params, since which entries count can depend
+   * on another (the SEAM searches' `Search at`). The card's foot draws it as `searched 3d ago ⟳` (`RecordAge`) — **from the record, so
+   * straight after a reload**, where the cache line waits for a run to finish (a fetch time is
+   * written with a result, and results are not kept across a reload). The ⟳ empties the record,
+   * as the cache line's does (user, 2026-12-07).
+   */
+  recordedSince?: (params: Readonly<Record<string, unknown>>) => number | undefined
   /** Conditional visibility, evaluated against the node's current params. */
   visibleIf?: (params: ParamValues) => boolean
   /**

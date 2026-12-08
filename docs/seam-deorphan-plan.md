@@ -867,3 +867,47 @@ shares with an open chain is split, since `locked` is read off chains `chainNow`
 placed. And a chain broken as `unanchored` is not repaired by an Undo, as there are no anchors to
 read; its message points to ⟳.
 
+
+## A re-run publishes at once (2026-12-07)
+
+The user saw the Neuroglancer card stick on an orphan for seconds: clicking another row, Q/W or E
+moved the card's cursor and nothing else. A reject (W) re-runs Find Parent Neurons, which moves
+its key, and a re-run said nothing until its first orphan finished a turn (`somethingSaid`),
+after the models, the moments and the segmentation had opened. With no partial and no answer for
+its new key, Review Orphans had no input to be evaluated against: no derive
+(`derivePreviews` needs a partial) and no walk (it waits on the search). So `Current` stood on
+the last orphan.
+
+The silence dates from when a re-run started every orphan as waiting, which would have blanked the
+card. Since `startOf` a re-run starts from the last chains, so it now publishes those at once, as a
+first run publishes its waiting list, and the card is derived from that partial at every click.
+
+## Rejects sent is bookkeeping, and the search runs as auto-run says (2026-12-07)
+
+The user could not clear `Rejects sent` in the inspector: the card writes it back from the
+verdicts whenever the two differ, and ran Find Parent Neurons itself (`runNode`), auto-run off or
+not. Decided with the user:
+
+- **`sent` is not in the inspector.** A new `ParamBase.bookkeeping` keeps a param a card holds in
+  step with another out of the inspector, where `internal` alone still shows it. Still saved, and
+  in the key. Rejects are taken back on the card: a row's `↺ N rejected`, or all at once by
+  **Clear verdicts** (below).
+- **The card no longer runs the search.** Writing `sent` is an edit like any other: with auto-run
+  on the next full pass re-runs the search, with it off the search goes stale until Run.
+- **Clear verdicts** (user, 2026-12-07), at the card's foot, asked in place as Proofread Merges'
+  Start over is: every verdict and the cursor, one undo step, and the session's looked-at marks.
+  It keeps the merge record, the accepts of chains Submit has merged any of (`locked`), and the
+  edits followed. It replaced a "take back all rejects" button.
+
+## The age of `Searched at`, on the card (2026-12-07)
+
+The user found no ⟳ on Find Parent Neurons. It lived in the foot's `cached 3d ago` line, which
+appears only once a node has a fetch time, and a fetch time is written with a result when a run
+finishes. Results are not kept across a reload, so the card a reader opens days later, wanting
+to search at the present, had no ⟳ until a whole run at the old moments was over.
+
+Now a run record can say how old it is (`ParamBase.recordedSince`), and `Searched at` does: its
+oldest moment. The foot draws that as `searched 3d ago ⟳` (`RecordAge`) in place of the cache
+line, from the record, so it is there before anything runs. The ⟳ and the right-click menu are
+the cache line's own. It covers Find Merge Candidates too.
+

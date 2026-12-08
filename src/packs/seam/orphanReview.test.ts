@@ -23,8 +23,9 @@ import {
   rejectedText,
   shownChain,
   withChainVerdict,
+  unfoundVerdicts,
 } from './orphanReview'
-import type { ChainVerdict } from './orphanReview'
+import type { ChainVerdict, OrphanRow } from './orphanReview'
 import { chain, withAnchors } from './__fixtures__/orphanChains'
 import { chainContactLayer } from './scene'
 import { encodeFollowed } from './orphanFollow'
@@ -313,5 +314,31 @@ describe('the link E moves to', () => {
   it('is none on a one-link chain, or where there is no chain', () => {
     expect(nextLink(chain(['1', '900']), 1)).toBeUndefined()
     expect(nextLink(undefined, 1)).toBeUndefined()
+  })
+})
+
+describe('verdicts on chains no longer found', () => {
+  const row = (orphan: string, paths: string[][], searched: boolean | null): OrphanRow => ({
+    orphan,
+    chains: paths.map((path) => chain(path)),
+    searched,
+  })
+
+  it('lists an accept or unsure on a done orphan whose chains no longer hold its path', () => {
+    const rows = [row('1', [['1', '5', '9']], true), row('2', [['2', '8']], null)]
+    const verdicts = new Map<string, ChainVerdict>([
+      ['1/5/9', 'accept'],
+      ['1/6/9', 'accept'],
+      ['1/7/9', 'unsure'],
+      // A reject passed over is what a reject asks for.
+      ['1/4/9', 'reject'],
+      // Still being searched: nothing is known yet.
+      ['2/3/8', 'accept'],
+      // Not listed at all.
+      ['3/9', 'accept'],
+    ])
+    expect(unfoundVerdicts(rows, verdicts, new Set())).toEqual(['1/6/9', '1/7/9'])
+    // A chain Submit merged keeps its accept.
+    expect(unfoundVerdicts(rows, verdicts, new Set(['1/6/9']))).toEqual(['1/7/9'])
   })
 })

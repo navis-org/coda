@@ -66,6 +66,12 @@ verbatim. Read the entry before arguing with the rule.
    the rule: the same key means the same upstream and so the same record, `internal` keeps hand
    edits out, and the ⟳ that empties it moves the key itself (`Scheduler.renewNode`).
    `registerNode` refuses a `runRecord` without `presentational`, `unrecorded` and `internal`.
+   Since 2026-12-07 the SEAM searches honour an entry from an earlier page load only under
+   `Search at` = Saved moment (`honouredMoments`), so under Present the record is not the
+   whole input across loads; it still is within one, which is as long as the result cache lives.
+   `Search at` itself is presentational for the same reason, though not a record: it decides only
+   the moment of a neuron no run has met in this page load, which has no cached answer to disagree
+   with. A result cache that outlived a page load would break both.
    Anything else that changes a result belongs in the key. See
    [core.md](core.md#a-run-record-is-a-param-the-run-writes-and-the-key-leaves-out).
 

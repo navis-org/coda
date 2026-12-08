@@ -172,7 +172,9 @@ export const reviewOrphansNode = packNode({
      * `Review` reads. **Apart from `verdicts`**, and written by the card only while the search is
      * not running: a reject moves the search's key, and mid-run that would stop it and start the
      * whole walk again. Unrecorded, so an undo of a reject brings `verdicts` back and the card
-     * hands the change on, rather than Ctrl+Z rewinding what was sent.
+     * hands the change on, rather than Ctrl+Z rewinding what was sent. **Bookkeeping**: a mirror of
+     * the verdicts, so not in the inspector, where clearing it only had it written back (user,
+     * 2026-12-07); rejects are taken back on the card.
      */
     {
       id: 'sent',
@@ -182,13 +184,9 @@ export const reviewOrphansNode = packNode({
       advanced: true,
       internal: true,
       unrecorded: true,
+      bookkeeping: true,
       help: 'The rejected chains handed to Find Parent Neurons. The card keeps this in step with your rejects, once the search is not running.',
     },
-    /*
-     * What Submit did (`mergeRecord.ts`), as on Proofread Merges, whose Submit this is: written
-     * only by the batch, never by `evaluate` or a gesture, and unrecorded so undo cannot erase a
-     * merge the server still holds. One record for every parent: each entry names its own.
-     */
     MERGE_RECORD_PARAM,
     FOLLOWED_PARAM,
     {

@@ -1,5 +1,9 @@
 # Proofreading on the live segmentation — plan
 
+**Superseded in part, 2026-12-07**: a neuron's moment is now the present once per page load by
+default, and the pin across reloads is opt-in (`Search at` = Saved moment). See
+[seam-live-default-plan.md](seam-live-default-plan.md).
+
 Status: **all five phases done** (2026-11-17 – 18): the two server calls, Find Open Ends reading the nucleus table live, Find Merge Candidates searching at `Searched at` within each neuron's life, the messages, and the docs. Follows [seam-extend-plan.md](seam-extend-plan.md)
 and [seam-merge-plan.md](seam-merge-plan.md).
 

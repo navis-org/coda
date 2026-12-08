@@ -1996,6 +1996,23 @@ describe('extending a neuron from the review card', () => {
     })
   })
 
+  describe('verdicts on candidates no longer found', () => {
+    it('says how many, and clears only those, in one step', () => {
+      useGraphStore.setState({ past: [] } as never)
+      // 999 is no candidate the search lists: searched again, the candidate came back otherwise.
+      draw(
+        { verdicts: `${ACCEPTED};${NEURON}/999=accept`, merges: '[]' },
+        true,
+        grownCandidates(),
+        grownTips(true),
+      )
+      expect(screen.getByText('1 verdict on candidates no longer found')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Clear these' }))
+      expect(decodeVerdicts(stored()['verdicts'])).toEqual(decodeVerdicts(ACCEPTED))
+      expect(useGraphStore.getState().past.length).toBe(1)
+    })
+  })
+
   describe('Start over', () => {
     const button = () => screen.getByRole('button', { name: /Start over/ }) as HTMLButtonElement
     const work = {
@@ -2797,6 +2814,24 @@ describe('hand picks on the review card', () => {
     await pick(PICKED)
     expect(notice()).toBe('That is the neuron itself.')
     expect(useGraphStore.getState().past.length).toBe(0)
+  })
+
+  it('never counts an accepted hand pick as a candidate no longer found', () => {
+    draw({
+      verdicts: `${NEURON}/${PICKED}=accept`,
+      picks: encodePicks([
+        {
+          n: 1,
+          seed: NEURON,
+          root: NEURON,
+          candidateId: PICKED,
+          contactNm: [9000, 9000, 9000],
+          gapUm: 0.3,
+          l2Chunks: 3,
+        },
+      ]),
+    })
+    expect(screen.queryByText(/no longer found/)).toBeNull()
   })
 
   it('draws a hand pick first, marked, with none of SEAM’s numbers', () => {

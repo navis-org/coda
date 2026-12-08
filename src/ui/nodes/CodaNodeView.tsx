@@ -42,7 +42,7 @@ import { dragPortSocket, useDragOrigin } from '../dragOrigin'
 import { drawsFromInputs, opensWithoutValue, ValuePreview } from '../viewers/ValuePreview'
 import { CardCanvasScale } from '../viewers/canvasScale'
 import { ExportNodeContext } from '../viewers/exportRegistry'
-import { CacheAge } from './CacheAge'
+import { CacheAge, RecordAge } from './CacheAge'
 import { CacheLifetimeMenu } from './CacheLifetimeMenu'
 import { DatasetCacheAge } from './DatasetCacheAge'
 import { nodeBody, nodeFooter } from './nodeBodies'
@@ -210,6 +210,15 @@ function CodaNodeViewImpl({
   }, [id, portsOnHeader, updateNodeInternals])
 
   const def = getNodeDef(node.type)
+  // How old the moments a run record keeps are (`ParamBase.recordedSince`), for the foot.
+  const recordParam = def?.params?.find((p) => p.recordedSince !== undefined)
+  // Read again when a run ends too: what counts can move without the record changing (a SEAM
+  // search noting the moments it went on at, `honouredMoments`).
+  const recordedSince = useMemo(
+    () => recordParam?.recordedSince?.(node.params),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `info.state` is the run ending.
+    [recordParam, node.params, info.state],
+  )
   // Dataset cards are tinted by backend; every other category falls through to its own token.
   const backend = backendForNodeType(node.type)
   const types = inference.nodes[id]
@@ -901,12 +910,27 @@ function CodaNodeViewImpl({
              * re-read — and it says so even when the answer is `0s`, because a line that shows
              * up only when something is wrong is one nobody learns to look at.
              */}
-            <CacheAge
-              fetchedAt={fetchedAt}
-              onRefresh={refreshData}
-              policy={node.cache}
-              onMenu={def.dataCache ? setCacheMenuAt : undefined}
-            />
+            {/*
+             * A node keeping moments in a run record says how old they are instead
+             * (`recordedSince`): read from the record, so it is there before anything has run,
+             * and its ⟳ is the same one.
+             */}
+            {recordedSince !== undefined ? (
+              <RecordAge
+                since={recordedSince}
+                onRefresh={refreshData}
+                onMenu={def.dataCache ? setCacheMenuAt : undefined}
+                fetchedAt={fetchedAt}
+                policy={node.cache}
+              />
+            ) : (
+              <CacheAge
+                fetchedAt={fetchedAt}
+                onRefresh={refreshData}
+                policy={node.cache}
+                onMenu={def.dataCache ? setCacheMenuAt : undefined}
+              />
+            )}
             {cacheMenuAt && (
               <CacheLifetimeMenu
                 at={cacheMenuAt}

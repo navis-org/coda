@@ -24,7 +24,13 @@ import { registerSource } from '../../data/source'
 import '../../nodes'
 import { useGraphStore } from '../../store/graphStore'
 import { clearStorage } from '../../test/jsdomStubs'
-import { CacheAge } from './CacheAge'
+import { CacheAge, RecordAge } from './CacheAge'
+import { SEARCH_AT, searchedAtParam } from '../../packs/seam/searchShared'
+import {
+  forgetSessionMoments,
+  noteSessionMoments,
+  writeSearchedAt,
+} from '../../packs/seam/rootMoment'
 import { CacheLifetimeMenu } from './CacheLifetimeMenu'
 
 const DAY = 86_400_000
@@ -225,5 +231,57 @@ describe('the cache lifetime', () => {
     expect(runs).toBe(0)
     useGraphStore.getState().undo()
     expect(cacheOf()).toBeUndefined()
+  })
+})
+
+/**
+ * `searched 3d ago ⟳`: the moments a search node keeps (`Searched at`), drawn from the record so
+ * it is there after a reload, where the cache line waits for a run to finish.
+ */
+describe('the age of a run record', () => {
+  it('says how old the oldest moment is, and calls back on a click', () => {
+    const onRefresh = vi.fn()
+    render(<RecordAge since={Date.now() - 3 * DAY} onRefresh={onRefresh} />)
+    const button = screen.getByRole('button')
+    expect(button.textContent).toContain('searched 3d ago')
+    fireEvent.click(button)
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('is read off `Searched at` as its oldest moment, and is none where it holds none', () => {
+    const since = searchedAtParam().recordedSince!
+    const old = Date.UTC(2026, 11, 1)
+    const recent = Date.UTC(2026, 11, 6)
+    const at = writeSearchedAt(
+      new Map([
+        ['720575940000000001', recent],
+        ['720575940000000002', old],
+      ]),
+    )
+    expect(since({ at, searchAt: SEARCH_AT.saved })).toBe(old)
+    expect(since({ at: '', searchAt: SEARCH_AT.saved })).toBeUndefined()
+    expect(since({})).toBeUndefined()
+  })
+
+  it('counts, under Present, only the moments this page load searched at', () => {
+    forgetSessionMoments()
+    const since = searchedAtParam().recordedSince!
+    const old = Date.UTC(2026, 11, 1)
+    const recent = Date.UTC(2026, 11, 6)
+    const at = writeSearchedAt(
+      new Map([
+        ['720575940000000001', recent],
+        ['720575940000000002', old],
+      ]),
+    )
+    // Straight after a reload: the next run searches at the present, so there is no age to show.
+    expect(since({ at, searchAt: SEARCH_AT.present })).toBeUndefined()
+    // Gone on at without the chunkedgraph: the run did read that segmentation, so it counts.
+    noteSessionMoments(new Map([['720575940000000002', old]]), false)
+    expect(since({ at, searchAt: SEARCH_AT.present })).toBe(old)
+    forgetSessionMoments()
+    noteSessionMoments(new Map([['720575940000000001', recent]]))
+    expect(since({ at, searchAt: SEARCH_AT.present })).toBe(recent)
+    forgetSessionMoments()
   })
 })

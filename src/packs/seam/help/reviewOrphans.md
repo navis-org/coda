@@ -76,7 +76,7 @@ With the card open, **Q** accepts, **W** rejects and **Y** marks the chain unsur
 
 ## Rejected chains
 
-**Wire `Rejected` back into Find Parent Neurons' `Review` input.** The wire is dotted and runs backwards. When you reject a chain, Find Parent Neurons runs again, passes over it and offers the orphan's next best chain in its place. The pieces it already searched in this session are remembered, so this usually takes seconds; after a reload it takes as long as the first run. The exception is an orphan whose search stopped early at `Stop at score`: its other pieces were never searched, so they are searched now. An accept or an unsure changes nothing upstream.
+**Wire `Rejected` back into Find Parent Neurons' `Review` input.** The wire is dotted and runs backwards. When you reject a chain, Find Parent Neurons runs again, passes over it and offers the orphan's next best chain in its place. With auto-run off it does not run by itself: it is marked out of date, and you press **Run** when you are ready, so several rejects cost one run. The pieces it already searched in this session are remembered, so this usually takes seconds; after a reload it takes as long as the first run. The exception is an orphan whose search stopped early at `Stop at score`: its other pieces were never searched, so they are searched now. An accept or an unsure changes nothing upstream.
 
 While Find Parent Neurons is still searching, your rejects wait and are handed over when it finishes, so rejecting does not start the search again from the first orphan.
 
@@ -89,6 +89,10 @@ While the orphan has chains you have not looked at since the reject, the row's *
 If the search does not find a rejected chain again, that chain is no longer listed. This happens when one of its pieces was edited, or when the search stops before reaching it (at `Stop at score`, or out of searches). The orphan's row then shows **↺ N rejected**: click it to take those rejects back, and the chains return on the next run. Ctrl+Z works too.
 
 Your verdicts stay in `Verdicts` whether or not the chain is still listed.
+
+**Verdicts on chains no longer found.** Find Parent Neurons searches at the present after a reload (see its `Search at`), so a chain through a piece somebody edited since comes back with other IDs, and an accept or unsure on the old chain applies to nothing. Once an orphan's search is done, the foot counts these, for example **3 verdicts on chains no longer found**, and **Clear these** clears just them, in one step. If you share verdicts with SEAM, each one already sent is taken back, as with Clear verdicts. A reject is not counted: making the search pass over a chain is what a reject is for. Nor is a chain Submit has merged.
+
+**Clear verdicts**, at the foot of the card, starts the review over. It asks first, then clears every verdict, rejects included, and puts the cursor back on the first orphan, in one step: Ctrl+Z brings it all back. Two things stay. A chain Submit has merged keeps its accept, since that merge is on the server. And the `Merges` record is never cleared. Clearing the rejects changes what Find Parent Neurons is asked, so it runs again as auto-run says. If you share verdicts with SEAM, each one already sent is taken back.
 
 ## Edits made while reviewing
 
@@ -122,7 +126,7 @@ Chains tagged `joins two parents` are not submitted. Reject one of them first.
 
 A chain whose pieces are all merged into its parent reads **✓ merged**. Once any of a chain's merges is made, its verdict can no longer be changed, and no other chain of its orphan can be accepted. While a Submit is open or running, the verdicts are held.
 
-If somebody else edits a parent between your Submits, its chains are refused as outdated. Run Find Parent Neurons again on those orphans, using ⟳ so the search reads the segmentation as it is now.
+If somebody else edits a parent between your Submits, its chains are refused as outdated. Run Find Parent Neurons again on those orphans, using the ⟳ in its foot (**searched … ago ⟳**) so the search reads the segmentation as it is now.
 
 ## Sending your verdicts to SEAM
 

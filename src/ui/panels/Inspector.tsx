@@ -103,7 +103,10 @@ export function Inspector() {
     )
   }
 
-  const params = visibleParams(def, node.params).filter((p) => shownWhenWired(p, wired))
+  // A bookkeeping param is its card's to keep in step: a hand edit would only be written back.
+  const params = visibleParams(def, node.params).filter(
+    (p) => !p.bookkeeping && shownWhenWired(p, wired),
+  )
   /*
    * Run state and edit-time issues in one list, ranked by `nodeIssues` — the same ranking the
    * card takes its single line from, so the top of this list and the card's line are always the

@@ -227,6 +227,8 @@ A row you accepted yourself, and have not extended, is Auto-extended and stays y
 
 ## Starting over
 
+**Verdicts on candidates no longer found.** Find Merge Candidates searches at the present after a reload (see its `Search at`), so a candidate somebody edited since comes back as another ID, and an accept or unsure on the old one applies to nothing. Once the search has finished, the footer counts these, for example **2 verdicts on candidates no longer found**, and **Clear these** clears just them, in one step. An accepted piece cleared this way is no longer extended. Rejects are not counted, nor a candidate Submit has merged.
+
 **Start over…**, in the footer, clears every verdict, extended piece, Auto-extend and hand pick on the card, for every neuron, so you can review from the beginning. It also clears what you double-clicked into, or out of, the Neuroglancer cards wired directly to it, such as pieces you selected in order to pick them by hand, and its question says so. It asks first and says how much it will clear. The whole clear is one undo step.
 
 It does not touch the merge record or the merges themselves: pieces Submit merged are still shown as merged, and the next Submit still starts from the neuron's new root. It sends nothing to SEAM, even with **Help improve** ticked: verdicts already sent stay sent.

@@ -443,7 +443,8 @@ describe('the orphan card', () => {
     expect(foot).toContain('Wire Rejected')
   })
 
-  it('runs Find Parent Neurons when a chain is rejected, so the next best arrives', () => {
+  /** Auto-run decides whether the search re-runs (user, 2026-12-07): `sent` is an edit like any. */
+  it('hands a reject to Find Parent Neurons, and never runs it itself', () => {
     draw({ orphan: '101', chain: '101/501/900' })
     const ran: string[] = []
     const { graph } = useGraphStore.getState()
@@ -469,9 +470,79 @@ describe('the orphan card', () => {
       },
     } as never)
     fireEvent.click(rows()[0]!.querySelector('[data-verdict="accept"]')!)
-    expect(ran).toEqual([])
+    expect(params()['sent']).toBe('')
     fireEvent.click(rows()[0]!.querySelector('[data-verdict="reject"]')!)
-    expect(ran).toEqual(['f1'])
+    expect(params()['sent']).toBe('101/501/900')
+    expect(ran).toEqual([])
+  })
+
+  describe('Clear verdicts', () => {
+    const clear = () => screen.getByRole('button', { name: 'Clear verdicts' })
+
+    it('asks first, then clears every verdict and the cursor in one step', () => {
+      draw({
+        orphan: '101',
+        chain: '101/901',
+        step: 1,
+        verdicts: '101/501/900=r;102/902=r;101/901=a',
+      })
+      fireEvent.click(clear())
+      expect(screen.getByText(/Clear 3 verdicts\? The merge record stays\./)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(params()['verdicts']).not.toBe('')
+      fireEvent.click(clear())
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      expect(params()['verdicts']).toBe('')
+      expect(params()['orphan']).toBe('')
+      expect(useGraphStore.getState().past).toHaveLength(1)
+    })
+
+    it('keeps the accept of a chain Submit has merged, and says so', () => {
+      // 102 merged into 902: its chain is locked, and its accept is what was merged.
+      const merges = JSON.stringify([
+        {
+          deployment: DEFAULT_CAVE_SERVER,
+          datastack: 'test_stack',
+          reviewedRoot: '902',
+          candidateRoot: '102',
+          endUid: 1,
+          neuronRoot: '902',
+          neuron: { supervoxel: '11', positionNm: [1, 2, 3] },
+          candidate: { supervoxel: '12', positionNm: [1, 2, 3] },
+          at: '2026-12-07T10:00:00.000Z',
+          outcome: 'merged',
+          newRoot: '9020',
+        },
+      ])
+      draw({ verdicts: '101/501/900=r;102/902=a', merges })
+      fireEvent.click(clear())
+      expect(
+        screen.getByText(/Clear 1 verdict\? 1 merged chain keeps its accept\./),
+      ).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      expect(params()['verdicts']).toBe('102/902=a')
+      expect(params()['merges']).toBe(merges)
+    })
+
+    it('is off with nothing to clear', () => {
+      draw()
+      expect(clear()).toHaveProperty('disabled', true)
+    })
+  })
+
+  describe('verdicts on chains no longer found', () => {
+    it('says how many, and clears only those, in one step', () => {
+      // 101/777/900 is no chain the search lists: searched again, the chain came back otherwise.
+      draw({ verdicts: '101/777/900=a;101/501/900=a;101/778/900=r' })
+      expect(screen.getByText('1 verdict on chains no longer found')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Clear these' }))
+      expect([...decodeChainVerdicts(params()['verdicts'])]).toEqual([
+        ['101/501/900', 'accept'],
+        ['101/778/900', 'reject'],
+      ])
+      expect(useGraphStore.getState().past).toHaveLength(1)
+      expect(screen.queryByText(/no longer found/)).toBeNull()
+    })
   })
 
   it('hands a taken-back reject on too, and holds rejects while the search runs', () => {
@@ -508,11 +579,10 @@ describe('the orphan card', () => {
     running = false
     act(() => useGraphStore.setState({ notice: undefined } as never))
     expect(params()['sent']).toBe('101/501/900')
-    expect(ran).toEqual(['f1'])
     // Taken back — as an undo would — and handed on again.
     act(() => useGraphStore.getState().setParams('o1', { verdicts: '' }))
     expect(params()['sent']).toBe('')
-    expect(ran).toEqual(['f1', 'f1'])
+    expect(ran).toEqual([])
   })
 
   /** A reject re-runs the search; the rejected chain stays in view until the next best arrives. */

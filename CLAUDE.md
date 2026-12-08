@@ -49,7 +49,8 @@ bundled corepack, so pnpm was installed with `npm i -g pnpm`.
 4. **Cache keys are provenance, not content** — `hash(type, params, upstream keys)`: `evaluate` is
    deterministic, hidden mutable state takes an explicit nonce param. `normalizeParams` drops hidden
    (`visibleIf` false) and `presentational: true` params — presentational **only** if it cannot
-   change what `evaluate` returns, the one exception being a run record (`ParamBase.runRecord`). Read
+   change what `evaluate` returns, the one exception being a run record (`ParamBase.runRecord`,
+   and the SEAM searches' `Search at` beside it). Read
    `ctx.params.x` plainly (`withDefaults`; no `?? literal`) and ask `visibleIf` through
    `visibleParams`.
 
@@ -532,7 +533,9 @@ rule belongs to one area, its record is in that area's doc.
 - **The proofreading nodes read the segmentation at the neuron's moment, never the Dataset's
   materialization** (`docs/seam-live-plan.md`). Find Merge Candidates keeps one per neuron in `Searched
   at`, a run record (`ParamBase.runRecord`: written mid-run by `ctx.record`, out of the key, emptied
-  only by the ⟳, which moves the key via `renewNode`); Find Open Ends reads its nucleus table live.
+  only by the ⟳, which moves the key via `renewNode`) — honoured across reloads only under `Search
+  at` = Saved moment; the default, Present, takes an entry only if this page load searched at it
+  (`honouredMoments`), and never mid-session. Find Open Ends reads its nucleus table live.
   A box is rooted through the memo it started with (`BoxReader.memo`), never a shared map moved.
 - **A step between two level-2 chunks is almost always one supervoxel's halves (infinite
   affinity)** — supervoxels are cut at every chunk border — so find path (F) weighs the route's

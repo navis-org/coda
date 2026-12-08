@@ -12,9 +12,9 @@ import { grapheneFor, rootLives } from '../../data/cave/rootIds'
 import type { RootLife } from '../../data/cave/rootIds'
 import type * as RootIds from '../../data/cave/rootIds'
 import { DEFAULT_CAVE_SERVER } from '../../data/cave/deployments'
-import { readSearchedAt } from './rootMoment'
+import { forgetSessionMoments, readSearchedAt } from './rootMoment'
 import type { TipRow } from './searchTips'
-import { momentsOf } from './searchShared'
+import { SEARCH_AT, momentsOf } from './searchShared'
 
 vi.mock('../../data/cave/rootIds', async (importOriginal) => ({
   ...(await importOriginal<typeof RootIds>()),
@@ -29,11 +29,17 @@ const OLD = '648518347585551219'
 const NEW = '720575940621039145'
 const current = (made: number): RootLife => ({ made, last: Date.now(), current: true })
 
-function ask(at: string, roots: string[] = [OLD]) {
+/** `searchAt` null: a document saved before the param, which `withDefaults` has not filled. */
+function ask(
+  at: string,
+  roots: string[] = [OLD],
+  searchAt: string | null = SEARCH_AT.saved,
+  pieces: ReadonlyMap<string, readonly string[]> = new Map(),
+) {
   const warnings: string[] = []
   const recorded: Array<[string, unknown]> = []
   const ctx = {
-    params: { at },
+    params: { at, searchAt: searchAt ?? undefined },
     signal: new AbortController().signal,
     warn: (text: string) => warnings.push(text),
     record: (param: string, value: unknown) => recorded.push([param, value]),
@@ -53,17 +59,19 @@ function ask(at: string, roots: string[] = [OLD]) {
       rows.map((tip) => tip.neuronId),
       { deployment: DEFAULT_CAVE_SERVER },
       'Tips',
+      pieces,
     ),
   }
 }
 
 beforeEach(() => {
+  forgetSessionMoments()
   graphene.mockReset()
   lives.mockReset()
   graphene.mockResolvedValue({ server: 'https://cave.example.org', table: 't', base: 'b' })
 })
 
-describe('the moment Find Merge Candidates searches each neuron at', () => {
+describe('the moment Find Merge Candidates searches each neuron at, under Saved moment', () => {
   it('keeps a neuron at its moment, and meets a new one at the present, recording it', async () => {
     lives.mockResolvedValueOnce({
       lives: new Map([
@@ -196,5 +204,106 @@ describe('the moment Find Merge Candidates searches each neuron at', () => {
       ),
     )
     expect(warnings[0]).not.toMatch(/⟳/)
+  })
+})
+
+/**
+ * `Search at` = Present (`docs/seam-live-default-plan.md`): a neuron is searched as it is now once
+ * per page load, and keeps that moment for the rest of it, so a re-run is answered from memory.
+ */
+describe('under Present', () => {
+  const alive = () =>
+    lives.mockResolvedValue({ lives: new Map([[OLD, current(KEPT - 60_000)]]), unknown: [] })
+
+  it('searches at the present where the entry is from an earlier load, and records it', async () => {
+    alive()
+    const before = Date.now()
+    const { moments, recorded } = ask(
+      `${OLD}=2026-11-17T08:40:12.000Z`,
+      [OLD],
+      SEARCH_AT.present,
+    )
+    const got = (await moments).get(OLD)!
+    expect(got).toBeGreaterThan(before - 60_000)
+    expect(readSearchedAt(String(recorded[0]![1])).moments.get(OLD)).toBe(got)
+  })
+
+  it('keeps the moment it searched at for the rest of the session, in either mode', async () => {
+    alive()
+    const first = (await ask('', [OLD], SEARCH_AT.present).moments).get(OLD)!
+    const entry = `${OLD}=${new Date(first).toISOString()}`
+    const again = ask(entry, [OLD], SEARCH_AT.present)
+    expect((await again.moments).get(OLD)).toBe(first)
+    expect(again.recorded).toEqual([])
+    // Switched to Saved moment mid-session: the same moment.
+    expect((await ask(entry, [OLD], SEARCH_AT.saved).moments).get(OLD)).toBe(first)
+  })
+
+  it('keeps an entry a run under Saved moment searched at this session', async () => {
+    alive()
+    const entry = `${OLD}=2026-11-17T08:40:12.000Z`
+    expect((await ask(entry, [OLD], SEARCH_AT.saved).moments).get(OLD)).toBe(KEPT)
+    expect((await ask(entry, [OLD], SEARCH_AT.present).moments).get(OLD)).toBe(KEPT)
+  })
+
+  it('searches afresh once the chunkedgraph answers again, not at the moment used without it', async () => {
+    const entry = `${OLD}=2026-11-17T08:40:12.000Z`
+    lives.mockRejectedValueOnce(new Error('CAVE returned 503'))
+    expect((await ask(entry, [OLD], SEARCH_AT.present).moments).get(OLD)).toBe(KEPT)
+    alive()
+    expect((await ask(entry, [OLD], SEARCH_AT.present).moments).get(OLD)).not.toBe(KEPT)
+  })
+
+  it('reads an absent mode as Present', async () => {
+    alive()
+    const { moments } = ask(`${OLD}=2026-11-17T08:40:12.000Z`, [OLD], null)
+    expect((await moments).get(OLD)).not.toBe(KEPT)
+  })
+})
+
+/**
+ * A piece is read at its neuron's moment, so the moment must be one it is still itself at: an
+ * extended piece somebody edited since it was accepted moves its neuron back to before that edit.
+ */
+describe('a neuron with an extended piece edited since', () => {
+  const PIECE = '648518347585551300'
+  const LATER = '648518347585551301'
+
+  it('is searched as it stood before the first edit, naming that piece only', async () => {
+    const editedAt = KEPT + 3_600_000.25
+    lives.mockResolvedValueOnce({
+      lives: new Map([
+        [OLD, current(KEPT - 60_000)],
+        [PIECE, { made: KEPT - 30_000, last: editedAt, current: false }],
+        // Edited later than the first: still itself at the moment searched.
+        [LATER, { made: KEPT - 30_000, last: editedAt + 60_000, current: false }],
+      ]),
+      unknown: [],
+    })
+    const { moments, warnings, recorded } = ask(
+      '',
+      [OLD],
+      SEARCH_AT.present,
+      new Map([[OLD, [PIECE, LATER]]]),
+    )
+    expect((await moments).get(OLD)).toBe(Math.floor(editedAt))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatch(new RegExp(`^${PIECE} is no longer a current root`))
+    expect(warnings[0]).not.toMatch(LATER)
+    expect(readSearchedAt(String(recorded[0]![1])).moments.get(OLD)).toBe(Math.floor(editedAt))
+  })
+
+  it('stays at its moment where the piece was edited after it', async () => {
+    lives.mockResolvedValueOnce({
+      lives: new Map([
+        [OLD, current(KEPT - 60_000)],
+        [PIECE, { made: KEPT - 30_000, last: KEPT + 60_000, current: false }],
+      ]),
+      unknown: [],
+    })
+    const entry = `${OLD}=2026-11-17T08:40:12.000Z`
+    const { moments, warnings } = ask(entry, [OLD], SEARCH_AT.saved, new Map([[OLD, [PIECE]]]))
+    expect((await moments).get(OLD)).toBe(KEPT)
+    expect(warnings).toEqual([])
   })
 })

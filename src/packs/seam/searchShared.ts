@@ -16,6 +16,7 @@ import type { LoadedManifest } from '../../ml/manifest'
 import type { CaveTarget } from '../../nodes/lib/caveParams'
 import type { CaveRequestOptions } from '../../data/cave/client'
 import { grapheneFor, instantOf, rootLives } from '../../data/cave/rootIds'
+import type { RootLife } from '../../data/cave/rootIds'
 import { DEFAULT_CHUNK_BUDGET } from '../../data/precomputed/chunkCache'
 import type { RunIdentity } from './endMemory'
 import type { AffinityModel } from './models'
@@ -29,6 +30,8 @@ import {
   noLongerCurrent,
   momentsFrom,
   notRoots,
+  honouredMoments,
+  noteSessionMoments,
   readSearchedAt,
   writeSearchedAt,
 } from './rootMoment'
@@ -181,6 +184,32 @@ export function chunkCacheParam(): ParamDef {
   }
 }
 
+/** `Search at`'s two values. */
+export const SEARCH_AT = { present: 'present', saved: 'saved' } as const
+
+/**
+ * `Search at`: whether a neuron first met in this page load is searched at the present or at its
+ * entry in `Searched at` (`docs/seam-live-default-plan.md`). Presentational: it decides only the
+ * moment of a neuron no run has met this session, which has no cached answer to disagree with —
+ * every one met keeps its moment for the session in both modes (`honouredMoments`).
+ */
+export function searchAtParam(): ParamDef {
+  return {
+    id: 'searchAt',
+    kind: 'enum',
+    label: 'Search at',
+    default: SEARCH_AT.present,
+    absentMeans: SEARCH_AT.present,
+    options: [
+      { value: SEARCH_AT.present, label: 'Present' },
+      { value: SEARCH_AT.saved, label: 'Saved moment' },
+    ],
+    advanced: true,
+    presentational: true,
+    help: 'Present searches each neuron as it is now, once per session: after a reload you see other people’s edits. Saved moment searches at the moment in `Searched at`, so the results are the same after a reload, for example to share a workflow or repeat a benchmark. Within a session a neuron keeps its moment in either mode, until you press the card’s ⟳.',
+  }
+}
+
 /** `Searched at`: the run record of each neuron's moment that `momentsOf` keeps. */
 export function searchedAtParam(): ParamDef {
   return {
@@ -203,11 +232,20 @@ export function searchedAtParam(): ParamDef {
      * eighteen-digit roots and timestamps has no place on the card (user, 2026-11-26).
      */
     runRecord: true,
+    // The oldest moment the next run goes on at: how stale the segmentation it reads may be.
+    // Under Present, an entry from an earlier load is not one (`honouredMoments`).
+    recordedSince: (params) => {
+      const { moments } = readSearchedAt(String(params.at ?? ''))
+      const kept = honouredMoments(moments, params.searchAt === SEARCH_AT.saved, true)
+      let oldest: number | undefined
+      for (const at of kept.values()) if (oldest === undefined || at < oldest) oldest = at
+      return oldest
+    },
     advanced: true,
     presentational: true,
     unrecorded: true,
     internal: true,
-    help: 'When each neuron was searched, as `root=moment` entries (UTC). The node fills this in: the first run searches a neuron at the present, and later runs use the same moment, so you get the same suggestions after a reload. The card’s ⟳ clears it, and the next run searches at the present.',
+    help: 'When each neuron was searched, as `root=moment` entries (UTC). The node fills this in: the first run searches a neuron at the present, and later runs in the session use the same moment. With `Search at` on Saved moment, runs after a reload use it too. The card’s ⟳ clears it, and the next run searches at the present.',
   }
 }
 
@@ -238,7 +276,9 @@ export function runIdentity(
  * chunkedgraph never made, which is said and not searched.
  *
  * **Each neuron's own moment, kept in `Searched at`** (`ParamBase.runRecord`): the moment the
- * first run that met it searched it at. A neuron with no entry is searched at the present —
+ * first run that met it searched it at. Under `Search at` = Present, only an entry this page load
+ * searched at counts (`honouredMoments`): a neuron is searched as it is now once a session.
+ * A neuron with no entry that counts is searched at the present —
  * `FILL_BEHIND_MS` behind this browser's clock — and its moment is written back at once, before
  * anything is measured, so a run cancelled half way and run again searches it at the same moment
  * and the memory of finished ends answers what was done. A run outside the store writes nothing
@@ -264,6 +304,11 @@ export async function momentsOf(
   options: CaveRequestOptions,
   /** The input whose neurons these are, for the one remedy a warning names. */
   input: string,
+  /**
+   * Each neuron's extended pieces (`piecesOf`), read at its moment: where one has been edited
+   * since it was accepted, the neuron is searched as it stood before that edit.
+   */
+  piecesOf: ReadonlyMap<string, readonly string[]> = new Map(),
 ): Promise<Map<string, number>> {
   // Plainly: `withDefaults` has put `absentMeans` in (invariant 4).
   const { moments: record, unread } = readSearchedAt(String(ctx.params.at))
@@ -291,10 +336,16 @@ export async function momentsOf(
   }
 
   const now = Date.now() - FILL_BEHIND_MS
-  const wantedOf = (root: string) => record.get(root) ?? now
+  const saved = ctx.params.searchAt === SEARCH_AT.saved
+  const kept = honouredMoments(record, saved)
+  const wantedOf = (root: string) => kept.get(root) ?? now
   let asked: Awaited<ReturnType<typeof rootLives>>
   try {
-    asked = await rootLives(graphene, neurons, options)
+    asked = await rootLives(
+      graphene,
+      distinctStrings([...neurons, ...neurons.flatMap((root) => piecesOf.get(root) ?? [])]),
+      options,
+    )
   } catch (error) {
     throwIfAborted(ctx.signal)
     if (neurons.some((root) => !record.has(root))) throw error
@@ -303,9 +354,15 @@ export async function momentsOf(
         `edited (${errorMessage(error)}), so the moments in \`Searched at\` were used.`,
     )
     healed()
-    return new Map(neurons.map((root) => [root, record.get(root)!]))
+    // Under Present noted unchecked: the age line counts them, and once the chunkedgraph answers
+    // again the search goes on at the present. Under Saved moment they are what it goes on at.
+    const used = new Map(neurons.map((root) => [root, record.get(root)!]))
+    noteSessionMoments(used, saved)
+    return used
   }
-  const { lives, unknown } = asked
+  const asNeuron = new Set(neurons)
+  const lives = new Map([...asked.lives].filter(([root]) => asNeuron.has(root)))
+  const unknown = asked.unknown.filter((root) => asNeuron.has(root))
   if (unknown.length > 0) {
     ctx.warn(
       `${notRoots(unknown, target.datastack)}, so ${agree(unknown.length, 'its', 'their')} ` +
@@ -313,12 +370,15 @@ export async function momentsOf(
     )
   }
   const { moments, edited, later } = momentsFrom(lives, wantedOf)
+  const piecesEdited = beforePieceEdits(moments, lives, asked.lives, piecesOf)
   /*
    * The moment each neuron is searched at, kept — written before anything is measured. Written
    * back where an entry is new, or names a moment outside its root's life (typed by hand: the
    * node writes only moments inside one), so the record always holds the moment used and the
    * run that cannot ask the chunkedgraph goes on at the same one. Or where one was set aside.
    */
+  // Noted first, so the card's age line, drawn from the record write, counts them.
+  noteSessionMoments(moments)
   const fresh = [...moments].filter(([root, moment]) => record.get(root) !== moment)
   if (fresh.length > 0 || unread.length > 0) {
     ctx.record?.('at', writeSearchedAt(new Map([...record, ...fresh])))
@@ -337,13 +397,21 @@ export async function momentsOf(
       })} To search the neuron as it is now, run Update Root IDs above \`${input}\`.`,
     )
   }
+  if (piecesEdited.size > 0) {
+    ctx.warn(
+      `${noLongerCurrent(piecesEdited, {
+        one: 'its neuron was searched as it stood before that edit, so the piece is still itself',
+        many: 'their neurons were searched as they stood before those edits',
+      })} To search a neuron as it is now, take the edited piece back on the review card.`,
+    )
+  }
   /*
    * Only a neuron the record held a moment for. A new one's moment is the present a few seconds
    * back (`FILL_BEHIND_MS`), and a root made in those seconds — the neuron just merged and its
    * new root brought in by Update Root IDs — is not one to tell about, and the ⟳ the warning
    * names would answer the same.
    */
-  const madeLater = later.filter((root) => record.has(root))
+  const madeLater = later.filter((root) => kept.has(root))
   if (madeLater.length > 0) {
     ctx.warn(
       `${namedFew(madeLater)} ${agree(madeLater.length, 'was', 'were')} made after ` +
@@ -353,6 +421,39 @@ export async function momentsOf(
     )
   }
   return moments
+}
+
+/**
+ * **A piece is read at its neuron's moment, so the moment must be one the piece is itself at**
+ * (`docs/seam-live-default-plan.md`). Searched at the present after a reload, a neuron whose
+ * piece somebody edited since it was accepted would have that piece's boxes rooted where its
+ * supervoxels are another root's, and its ends would list the wrong candidates. So each neuron's
+ * moment is moved back to just before the first such edit — as a replaced root's is — and the
+ * pieces are handed back, each with the moment it was edited, to be said. Moves `moments` in
+ * place. A piece edited before its neuron was made cannot have been accepted on it, and is left.
+ */
+function beforePieceEdits(
+  moments: Map<string, number>,
+  neuronLives: ReadonlyMap<string, RootLife>,
+  pieceLives: ReadonlyMap<string, RootLife>,
+  piecesOf: ReadonlyMap<string, readonly string[]>,
+): Map<string, number> {
+  const edited = new Map<string, number>()
+  for (const [neuron, moment] of moments) {
+    const made = neuronLives.get(neuron)?.made ?? -Infinity
+    const replaced = (piecesOf.get(neuron) ?? []).flatMap((piece) => {
+      const life = pieceLives.get(piece)
+      return life && !life.current && life.last < moment && life.last > made
+        ? [[piece, life.last] as const]
+        : []
+    })
+    if (replaced.length === 0) continue
+    const first = Math.min(...replaced.map(([, last]) => last))
+    // Only the pieces edited by then: one edited later is still itself at that moment.
+    for (const [piece, last] of replaced) if (last === first) edited.set(piece, last)
+    moments.set(neuron, Math.floor(first))
+  }
+  return edited
 }
 
 /** The warning for open ends whose search box lies outside the segmentation volume. */

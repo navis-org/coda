@@ -126,6 +126,7 @@ import {
   outsideVolume,
   rankerParam,
   runIdentity,
+  searchAtParam,
   searchedAtParam,
 } from './searchShared'
 import type { TipRule } from './tips'
@@ -158,7 +159,7 @@ const endsMemo = new LruMap<
 >(20_000)
 
 /**
- * The lists of orphans this session has searched, by datastack and list (`listAtOnce`), with what
+ * The lists of orphans this session has searched, by datastack and list, with what
  * the last run that finished answered for each orphan: the first run of a list lists every orphan
  * as waiting at once; a later one — a reject on the review card starts one — **starts each orphan
  * from its last answer** (`startOf`), so nothing on the card blanks out while the memory answers
@@ -476,6 +477,7 @@ export const findParentsNode = packNode({
     caveDatastackParam(
       'The datastack to search, as `datastack:materialization`. Only the datastack is used: when each orphan is searched is set by `Searched at`.',
     ),
+    searchAtParam(),
     searchedAtParam(),
   ],
 
@@ -588,25 +590,25 @@ export const findParentsNode = packNode({
     }
     if (orphans.length === 0) return answer()
     /*
-     * **The whole list at once, every orphan waiting** (user, 2026-12-05): before the models are
-     * read or a moment is asked for, so Review Orphans lists what is coming rather than nothing
-     * until the first orphan is done.
+     * **The whole list at once** (user, 2026-12-05), before the models are read or a moment is
+     * asked for: the first time this list is searched every orphan waiting, so Review Orphans lists
+     * what is coming rather than nothing until the first orphan is done; a re-run — a reject on the
+     * review card, or one taken back — every orphan from its last answer (`startOf`,
+     * `listedBefore`), so no row loses its chains.
      *
-     * **Only the first time this list is searched** (`listedBefore`): a later run is a re-run —
-     * a reject on the review card, or one taken back, starts one — and an all-waiting list would
-     * take every chain off the card, and the chain in view out of the Neuroglancer card, for the
-     * seconds until the memory has answered them again. A re-run starts every orphan from its last
-     * answer instead (`startOf`), and says nothing until a turn has
-     * ended (`somethingSaid`); each orphan's row changes only when its own walk has a new answer.
+     * **A re-run publishes at once too, and that is what keeps the Neuroglancer card following.**
+     * The reject moved this node's key, so until it publishes, Review Orphans has no input it can be
+     * evaluated against: a row clicked, Q/W or E moved the card's cursor and nothing else — `Current`
+     * stood on the last orphan for the seconds the models, the moments and the segmentation took to
+     * open. Published, the card is derived from the partial at every click (`derivePreviews`).
      */
     const listKey = hashValue({ where, orphans })
     // Marked only by a run that ends with an answer: one that failed or was cancelled had its
     // partial dropped, and the run after it must list the orphans afresh. So must a Clear Cache.
     const before = ctx.refresh === true ? undefined : listedBefore.get(listKey)
-    const listAtOnce = before === undefined
     for (const orphan of orphans)
       states.set(orphan, startOf(orphan, before, rejected.get(orphan)))
-    if (listAtOnce) ctx.publish(answer())
+    ctx.publish(answer())
 
     ctx.progress(0, 'reading the models')
     const rankerManifest = await readRankerManifest(ranked.model, ctx.signal)
@@ -622,7 +624,7 @@ export const findParentsNode = packNode({
           : { orphan, never: 'not a root at any moment' },
       )
     }
-    if (listAtOnce && moments.size < orphans.length) ctx.publish(answer())
+    if (moments.size < orphans.length) ctx.publish(answer())
     const live = orphans.filter((id) => moments.has(id))
     if (live.length === 0) {
       listedBefore.set(listKey, new Map(states))
@@ -681,15 +683,12 @@ export const findParentsNode = packNode({
     let walked = 0
     let timing: TimingReport | undefined
     let publishedAt = performance.now()
-    /** Whether this run has published anything: a re-run says no progress before a turn's end. */
-    let somethingSaid = listAtOnce
     /** A publish held back by its interval, to be made when the interval ends, and when that is. */
     let held:
       { readonly timer: ReturnType<typeof setTimeout>; readonly due: number } | undefined
     const publishNow = () => {
       clearTimeout(held?.timer)
       held = undefined
-      somethingSaid = true
       ctx.publish(answer())
       publishedAt = performance.now()
     }
@@ -773,7 +772,7 @@ export const findParentsNode = packNode({
         if (!state || 'never' in state) return
         states.set(orphan, { ...state, searching })
         // One clock with the turns' publishes, so a result just published delays this too.
-        if (somethingSaid) publishWithin(PROGRESS_INTERVAL_MS)
+        publishWithin(PROGRESS_INTERVAL_MS)
       }
 
       /** Orphans whose first turn is over; those wholly done are `doneCandidates`'. */

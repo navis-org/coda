@@ -83,6 +83,7 @@
  * 7 — made by `seam:proofreadMerges`'s Submit, which this module does not import (`importGraph.test.ts`).
  */
 
+import { distinctStrings, groupBy } from '../../core/collections'
 import type { EvalContext } from '../../core/node'
 import { sayTiming } from './runClock'
 import { packNode } from '../../core/registry'
@@ -110,6 +111,7 @@ import {
   outsideVolume,
   rankerParam,
   runIdentity,
+  searchAtParam,
   searchedAtParam,
 } from './searchShared'
 
@@ -260,6 +262,7 @@ export const suggestMergesNode = packNode({
     caveDatastackParam(
       'The datastack to search, as `datastack:materialization`. Only the datastack is used: when each neuron is searched is set by `Searched at`, not by the materialization.',
     ),
+    searchAtParam(),
     searchedAtParam(),
   ],
 
@@ -358,12 +361,25 @@ export const suggestMergesNode = packNode({
      * is in every end's key. A neuron the chunkedgraph never made is passed through unsearched,
      * as a row with no position is.
      */
+    // The pieces extended by hand, first: each is read at its neuron's moment, which must be one
+    // it is still itself at. What Auto-extend takes is not known before their ends are.
+    const extendPlan = extendPlanOf(ctx.input('review'))
+    const allPieces = piecesOf(
+      extendPlan.pairs,
+      distinctStrings(parsed.rows.map((tip) => tip.neuronId)),
+    )
     const moments = await momentsOf(
       ctx,
       target,
       parsed.rows.map((tip) => tip.neuronId),
       options,
       'Tips',
+      new Map(
+        [...groupBy(allPieces, (piece) => piece.seed)].map(([seed, of]) => [
+          seed,
+          of.map((piece) => piece.id),
+        ]),
+      ),
     )
     const rows = parsed.rows.filter((tip) => moments.has(tip.neuronId))
     if (rows.length === 0) return nothing()
@@ -391,8 +407,7 @@ export const suggestMergesNode = packNode({
      * decided here — and because a Clear Cache has to reach every piece now, while its flag is
      * still in hand, not as the loop comes to each.
      */
-    const extendPlan = extendPlanOf(ctx.input('review'))
-    // The pieces extended by hand. What Auto-extend takes is not known before their ends are.
+    // As placed among the neurons searched, as before: a neuron with no moment places none.
     const pieces = piecesOf(
       extendPlan.pairs,
       neurons.map((one) => one.neuron),
