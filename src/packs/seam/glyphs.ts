@@ -66,6 +66,15 @@ const glyphs: Readonly<Record<string, readonly GlyphShape[]>> = {
     ['path', { d: 'M7 6.5h3.5M9.5 5l1.5 1.5-1.5 1.5' }],
   ],
   /*
+   * An eye with a tick under it: something looked at, and a judgement made on it. The tick is
+   * the statement — this card is where a verdict is given, not where anything is found.
+   */
+  'seam:eyeCheck': [
+    ['path', { d: 'M2 10s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 10 2 10z' }],
+    ['circle', { cx: '12', cy: '10', r: '2.5' }],
+    ['path', { d: 'M8.5 19.5l2.5 2.5 4.5-5' }],
+  ],
+  /*
    * Find Parent Neurons' chain with a tick beside it, as Proofread Merges is Load Merge
    * Candidates' drawing with one: this is where the chain is judged.
    */

@@ -24,6 +24,24 @@ exists to prevent.
 `Editor.tsx`, rather than being copied — a key added to either listener is declined by name in one
 place, and the next field kind that has to be exempt is exempt in both.
 
+### A third listener: card keys
+
+A card whose bare letters answer it — the review cards, Eye Check, a review card's hand pick (`J`)
+— binds them while it is mounted, through **one registry, `ui/cardKeys.ts`**, never a `keydown`
+listener of its own. The keys belong to the card, as an overlay's Escape does, so they are not
+`Editor.tsx`'s; they reach the window by two roads (pressed in Coda, or in a neuroglancer frame
+and handed back, [viewers-neuroglancer.md](viewers-neuroglancer.md) item 10) and are decided
+there alike. A press goes to the one card that reads it (`keyOf`, per card), else to the card
+expanded, pinned or alone selected — a viewer in one of those places standing for the one such
+card wired into it — else a status-bar notice. A card may hold two kinds (a review card's keys and
+its pick), so "newest surface" is per kind. It stands down in a tour, a menu, and any dialog but
+the card's own overlay (`.viewer-surface`).
+
+Built first as one listener per kind, and the kind that mounted first took every shared letter:
+with Proofread Merges open, an Eye Check `U` marked a merge row Ignore, and one `J` over a segment
+both picked it into the merges card and moved the Eye Check on. `cardKeys.test.tsx` holds those
+cases.
+
 ## Collapsible panels
 
 The inspector and the minimap are both **closed by default** and remembered in `localStorage`

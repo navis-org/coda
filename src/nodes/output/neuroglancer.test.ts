@@ -22,12 +22,19 @@ import { asString, makeTable, num, tableFromRows } from '../../core/values'
 import type { NgScene } from '../../data/neuroglancer/scene'
 import { parseSceneUrl, layerSourceUrl } from '../../data/neuroglancer/scene'
 import { MockSource } from '../../data/mock/MockSource'
+import { carriedSceneDataset, carriedSceneSource } from '../../data/neuroglancer/carriedScene'
 import type { DataSource } from '../../data/source'
 import { CANONICAL_SCHEMAS, registerSource, requireSource } from '../../data/source'
 import { resolveColor } from '../../style/encoding'
 import { readColorSpec } from '../lib/encodingParams'
 import { FOCUS_GREEN } from '../../style/colors'
-import { controlFocusNm, controlPartColor, frameTarget } from './neuroglancer'
+import {
+  controlFocusNm,
+  controlPartColor,
+  frameFraming,
+  frameTarget,
+  CONTROL_FRAME_NM,
+} from './neuroglancer'
 import '../index'
 
 const NEURON_SCHEMA = tableSchema(
@@ -197,6 +204,97 @@ describe('the scene it builds', () => {
       ]),
     )
     expect(layersOf(scene)[1]!['segments']).toEqual(['7', '8'])
+  })
+})
+
+describe('a scene carried on the dataset (an Eye Check item)', () => {
+  const STATE: NgScene = {
+    dimensions: { x: [1.6e-8, 'm'], y: [1.6e-8, 'm'], z: [4.5e-8, 'm'] },
+    layout: 'xy-3d',
+    prefetch: false,
+    layers: [
+      { type: 'image', name: 'em', source: 'precomputed://gs://b/em' },
+      {
+        type: 'segmentation',
+        name: 'orphan',
+        source: 'precomputed://gs://b/seg',
+        segments: ['648518346974762954'],
+        segmentColors: { '648518346974762954': '#f97316' },
+      },
+      { type: 'segmentation', name: 'piece', source: 'precomputed://gs://b/seg', segments: [] },
+    ],
+  }
+  const carried = () =>
+    carriedSceneDataset(
+      'eye:abc',
+      'dense eye',
+      STATE,
+      { position: [5, 6, 7], projectionScale: 900 },
+      { cameraFor: 'e01#0', zoomFor: 'e01#0', selectionFor: 'e01#0' },
+    )
+
+  it('frames the camera once its own run’s link arrives, points included', async () => {
+    const withPoints = carriedSceneDataset(
+      'eye:abc',
+      'dense eye',
+      {
+        ...STATE,
+        layers: [
+          ...(STATE['layers'] as unknown[]),
+          {
+            type: 'annotation',
+            name: 'ends',
+            source: 'local://annotations',
+            annotations: [{ type: 'point', id: 'p', point: [1, 2, 3] }],
+          },
+        ],
+      },
+      { position: [5, 6, 7], projectionScale: 900 },
+      { cameraFor: 'e01#0', zoomFor: 'e01#0', selectionFor: 'e01#0' },
+    )
+    const { url } = await sceneFrom({}, null, carriedSceneSource(), [], { dataset: withPoints })
+    expect(frameFraming(undefined, withPoints, url)).toMatchObject({ focusFor: 'e01#0' })
+  })
+
+  it('shows the scene as written, its camera kept out of the link', async () => {
+    const said: string[] = []
+    const { scene } = await sceneFrom({}, null, carriedSceneSource(), said, {
+      dataset: carried(),
+    })
+    expect(layersOf(scene).map((l) => l['name'])).toEqual(['em', 'orphan', 'piece'])
+    expect(layersOf(scene)[1]).toMatchObject({
+      segments: ['648518346974762954'],
+      segmentColors: { '648518346974762954': '#f97316' },
+    })
+    expect(layersOf(scene)[2]!['segments']).toEqual([])
+    expect(scene['prefetch']).toBe(false)
+    expect(scene).not.toHaveProperty('position')
+    expect(scene).not.toHaveProperty('projectionScale')
+    expect(said).toEqual([])
+  })
+
+  /** Edits stored on the card (from before, or pasted in with a graph) would follow every item. */
+  it('applies no stored double-click edit to a carried scene', async () => {
+    const { scene } = await sceneFrom(
+      { selectionEdits: ['-648518346974762954', '+12345'] },
+      null,
+      carriedSceneSource(),
+      [],
+      { dataset: carried() },
+    )
+    expect(layersOf(scene)[1]!['segments']).toEqual(['648518346974762954'])
+    expect(JSON.stringify(scene)).not.toContain('12345')
+  })
+
+  it('adds wired neurons to what the scene shows rather than replacing it', async () => {
+    const { scene } = await sceneFrom(
+      {},
+      neurons([{ neuronId: 10001, type: 'A' }]),
+      carriedSceneSource(),
+      [],
+      { dataset: carried() },
+    )
+    expect(layersOf(scene)[1]!['segments']).toEqual(['648518346974762954', '10001'])
   })
 })
 
@@ -1076,5 +1174,119 @@ describe('a card driving the scene', () => {
     )
     expect(controlFocusNm(bare)).toBeUndefined()
     expect(controlFocusNm(undefined)).toBeUndefined()
+  })
+})
+
+describe('where the frame looks', () => {
+  /** 16 × 16 × 45 nm voxels, as the link's `dimensions` say. */
+  const LINK = `https://ng.example.org/#!${encodeURIComponent(
+    JSON.stringify({
+      dimensions: { x: [1.6e-8, 'm'], y: [1.6e-8, 'm'], z: [4.5e-8, 'm'] },
+      layers: [],
+    }),
+  )}`
+  const camera = { position: [5, 6, 7], projectionScale: 900, crossSectionScale: 2 }
+  const carried = carriedSceneDataset('eye:abc', 'dense eye', { layers: [] }, camera, {
+    cameraFor: 'e01#0',
+    zoomFor: 'e01#0',
+    selectionFor: 'e01#0',
+  })
+  const point = makeTable(
+    tableSchema(
+      column(ID_COLUMN_NAME, 'str'),
+      column('x', 'f64'),
+      column('y', 'f64'),
+      column('z', 'f64'),
+    ),
+    { [ID_COLUMN_NAME]: ['1'], x: [160], y: [320], z: [450] },
+    'neurons',
+  )
+
+  it('sends a carried scene’s camera as it is, in its own units and scales', () => {
+    expect(frameFraming(undefined, carried, LINK)).toEqual({
+      focus: [5, 6, 7],
+      focusScales: camera,
+      focusFor: 'e01#0',
+      focusZoomFor: 'e01#0',
+      selectionFor: 'e01#0',
+    })
+  })
+
+  it('converts a Control point from nanometres, and lets it win over a carried camera', () => {
+    const framing = { focus: [10, 20, 10], focusWidth: CONTROL_FRAME_NM / 45 }
+    expect(frameFraming(point, undefined, LINK)).toEqual(framing)
+    // The carried scene's segments keep their tag: the Control point frames, it keeps no picks.
+    expect(frameFraming(point, carried, LINK)).toEqual({ ...framing, selectionFor: 'e01#0' })
+  })
+
+  it('falls back to the carried camera where a Control point cannot be converted', () => {
+    const unitless = `https://ng.example.org/#!${encodeURIComponent(JSON.stringify({ layers: [] }))}`
+    expect(frameFraming(point, carried, unitless)).toEqual({
+      focus: [5, 6, 7],
+      focusScales: camera,
+      focusFor: 'e01#0',
+      focusZoomFor: 'e01#0',
+      selectionFor: 'e01#0',
+    })
+  })
+
+  it('says what a carried camera is for, so an equal one for another item is sent again', () => {
+    const forItem = carriedSceneDataset('eye:abc', 'x', { layers: [] }, camera, {
+      cameraFor: 'e05',
+      zoomFor: 'e05',
+      selectionFor: 'e05',
+    })
+    expect(frameFraming(undefined, forItem, LINK)).toMatchObject({ focusFor: 'e05' })
+  })
+
+  it('holds a carried camera until the link shows its scene', () => {
+    const state = {
+      layers: [{ type: 'segmentation', name: 'orphan', segments: ['648518346974762954'] }],
+    }
+    const next = carriedSceneDataset('eye:abc', 'x', state, camera, {
+      cameraFor: 'e04',
+      zoomFor: 'e04',
+      selectionFor: 'e04',
+    })
+    const linkOf = (segments: string[]) =>
+      `https://ng.example.org/#!${encodeURIComponent(
+        JSON.stringify({ layers: [{ type: 'segmentation', name: 'orphan', segments }] }),
+      )}`
+    // The node has not run for this item yet: its link still shows the last one.
+    expect(frameFraming(undefined, next, linkOf(['11']))).toEqual({})
+    expect(frameFraming(undefined, next, linkOf(['648518346974762954', '11']))).toMatchObject({
+      focus: [5, 6, 7],
+      focusFor: 'e04',
+    })
+  })
+
+  it('holds a points-only item’s camera until the link carries its points', () => {
+    const points = (at: number[]) => ({
+      type: 'annotation',
+      name: 'ends',
+      source: 'local://annotations',
+      annotations: [{ type: 'point', id: 'p', point: at }],
+    })
+    const next = carriedSceneDataset('eye:abc', 'x', { layers: [points([1, 2, 3])] }, camera, {
+      cameraFor: 'e06',
+      zoomFor: 'e06',
+      selectionFor: 'e06',
+    })
+    const linkOf = (at: number[]) =>
+      `https://ng.example.org/#!${encodeURIComponent(JSON.stringify({ layers: [points(at)] }))}`
+    expect(frameFraming(undefined, next, linkOf([9, 9, 9]))).toEqual({})
+    expect(frameFraming(undefined, next, linkOf([1, 2, 3]))).toMatchObject({ focusFor: 'e06' })
+  })
+
+  it('points nowhere with neither, or a camera with no position, but tags its segments', () => {
+    expect(frameFraming(undefined, DATASET, LINK)).toEqual({})
+    const zoomOnly = carriedSceneDataset(
+      'eye:abc',
+      'x',
+      { layers: [] },
+      { projectionScale: 900 },
+      { cameraFor: 'e01#0', zoomFor: 'e01#0', selectionFor: 'e01#0' },
+    )
+    expect(frameFraming(undefined, zoomOnly, LINK)).toEqual({ selectionFor: 'e01#0' })
   })
 })

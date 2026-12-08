@@ -1204,6 +1204,8 @@ export interface GraphState {
    * Several params of one node in **one commit** — one undo step and one auto-run — for an edit
    * that is one act across params (a region renamed in the strokes that paint it and the channel
    * rows placed on it). Two `setParam`s would be two steps, and undoing one leaves the other.
+   * Always an undo step: an `unrecorded` param written here is recorded. Write one alone through
+   * `setParam`.
    */
   setParams(nodeId: string, values: Readonly<Record<string, ParamValue>>): void
   /**

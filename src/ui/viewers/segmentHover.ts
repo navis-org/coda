@@ -15,13 +15,11 @@
  * button is pressed the pointer has left the frame, crossing whatever lay on its way out.
  */
 
-import { useEffect, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 
-import { isTypingTarget } from '../../core/keys'
 import { channel } from '../../data/channel'
 import { isPickKey } from '../../data/neuroglancer/frameMessage'
-import { useGraphStore } from '../../store/graphStore'
-import { useLatest } from '../useLatest'
+import { useCardKeys } from '../cardKeys'
 
 /** How long the pointer rests on a segment before the card scrolls its row into view. */
 export const REST_MS = 500
@@ -144,60 +142,18 @@ export function restedPoint(): PointedSegment | undefined {
   return rest && { ...rest.point }
 }
 
-type Take = (pointed: PointedSegment) => void
-
 /**
- * Who takes a pick, by node id, each card's surfaces in the order they mounted: a card drawn on
- * two surfaces answers once, from the newest, and the older answers again when that one goes.
- *
- * Bound here rather than in `Editor.tsx`, which owns the app's bindings: the key belongs to the
- * review card and exists only while one is mounted, as `useOverlayEscape`'s Escape belongs to an
- * overlay. `shortcuts.ts` still lists it, so the shortcut dialog shows it.
+ * The press as a pick: the segment under the pointer, a copy, where the pick key was pressed over
+ * one. Bound per card rather than in `Editor.tsx`, which owns the app's bindings: the key belongs
+ * to the review card and exists only while one is mounted, as `useOverlayEscape`'s Escape belongs
+ * to an overlay. `shortcuts.ts` still lists it, so the shortcut dialog shows it. Which card takes it
+ * when several read the key — Eye Check's `J` among them — is `ui/cardKeys.ts`'.
  */
-const pickers = new Map<string, Take[]>()
-
-function onKey(event: KeyboardEvent): void {
-  // A held key repeats: one pick per press.
-  if (event.repeat || !isPickKey(event) || isTypingTarget(event.target) || !hovered) return
-  event.preventDefault()
-  const nodeId = pickingNode([...pickers.keys()])
-  if (nodeId === undefined) {
-    useGraphStore
-      .getState()
-      .setNotice(
-        'Several Proofread Merges cards are open. Select the one to add the piece to, and press J again.',
-      )
-    return
-  }
-  pickers.get(nodeId)?.at(-1)?.({ ...hovered.point })
-}
-
-/**
- * Which card a pick goes to: the only one open, else the one expanded, pinned or alone selected —
- * never every card, each of which would add the piece to its own neuron. The verdict keys ask the
- * same (`ui/seam/reviewKeys.ts`).
- */
-export function pickingNode(ids: readonly string[]): string | undefined {
-  if (ids.length <= 1) return ids[0]
-  const { expandedNodeId, pinnedNodeId, selection } = useGraphStore.getState()
-  const selected = selection.filter((id) => ids.includes(id))
-  return [expandedNodeId, pinnedNodeId, selected.length === 1 ? selected[0] : undefined].find(
-    (id) => id !== undefined && ids.includes(id),
-  )
+function pickOf(event: KeyboardEvent): PointedSegment | undefined {
+  return isPickKey(event) && hovered ? { ...hovered.point } : undefined
 }
 
 /** Hand `take` the segment under the pointer whenever the pick key is pressed, while mounted. */
-export function useSegmentPick(nodeId: string, take: Take): void {
-  const latest = useLatest(take)
-  useEffect(() => {
-    const mine: Take = (pointed) => latest.current(pointed)
-    if (pickers.size === 0) window.addEventListener('keydown', onKey)
-    pickers.set(nodeId, [...(pickers.get(nodeId) ?? []), mine])
-    return () => {
-      const left = (pickers.get(nodeId) ?? []).filter((one) => one !== mine)
-      if (left.length > 0) pickers.set(nodeId, left)
-      else pickers.delete(nodeId)
-      if (pickers.size === 0) window.removeEventListener('keydown', onKey)
-    }
-  }, [nodeId, latest])
+export function useSegmentPick(nodeId: string, take: (pointed: PointedSegment) => void): void {
+  useCardKeys('pick', nodeId, pickOf, take)
 }

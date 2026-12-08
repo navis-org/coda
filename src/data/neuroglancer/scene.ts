@@ -29,6 +29,7 @@ import type { SegmentPlacement } from '../source'
 import { isSegmentId } from '../../core/ids'
 import { uniqueName } from '../../core/types'
 import { stableStringify } from '../../core/hash'
+import type { NgCamera } from '../../core/values'
 
 /** A neuroglancer viewer state. Opaque apart from the handful of keys touched here. */
 export type NgScene = Readonly<Record<string, unknown>>
@@ -104,6 +105,13 @@ export interface SceneOptions {
   placements?: ReadonlyMap<string, SegmentPlacement> | undefined
   /** Segments listed but hidden, written `!id` — selected, not drawn. */
   hiddenSegments?: ReadonlySet<string> | undefined
+  /**
+   * The scene's own selections and colours are content, to keep and add to: a layer is written
+   * only where segments are given for it, and never cleared. True for a scene somebody wrote
+   * (`DatasetValue.viewerScene`); a published scene's target layer is always written, which is what
+   * clears the preset selections and stray colours some publish (manc).
+   */
+  keepSceneSelections?: boolean | undefined
 }
 
 /**
@@ -115,7 +123,7 @@ export interface SceneOptions {
  */
 const NON_VIEWER_KEYS = ['badlayers']
 
-function layerList(scene: NgScene): NgLayer[] {
+export function layerList(scene: NgScene): NgLayer[] {
   const raw = scene['layers']
   if (!Array.isArray(raw)) return []
   return raw.filter((layer): layer is NgLayer => Boolean(layer) && typeof layer === 'object')
@@ -193,29 +201,83 @@ export function buildScene(published: NgScene | undefined, options: SceneOptions
   const colors = options.segmentColors
   const hide = options.hiddenSegments
 
+  const keep = options.keepSceneSelections === true
+  // Every id a scene somebody wrote already shows, in any layer: a given segment is not added again.
+  const sceneIds = new Set(
+    keep
+      ? layers
+          .filter((layer) => isSegmentationType(layer.type))
+          .flatMap((layer) =>
+            readableEntries(layer['segments']).map((e) => segmentEntry(e)!.id),
+          )
+      : [],
+  )
   const decorated = layers.map((layer, index) => {
-    if (index !== target && !byLayer.has(index)) return layer
+    // A scene somebody wrote has every segmentation layer read, so none passes unchecked.
+    if (keep ? !isSegmentationType(layer.type) : index !== target && !byLayer.has(index)) {
+      return layer
+    }
     const own = byLayer.get(index) ?? []
     // Read only for segments that passed the grammar, so a colour keyed by an id neuroglancer could
     // not parse never reaches a layer.
     const ownColors =
       colors && Object.fromEntries(own.flatMap((id) => (colors[id] ? [[id, colors[id]]] : [])))
+    const written = (ids: readonly string[]) =>
+      ids.map((id) => (hide?.has(id) ? `${HIDDEN_PREFIX}${id}` : id))
+    if (!keep) {
+      return {
+        ...layer,
+        segments: written(own),
+        // Explicitly cleared rather than left behind: manc publishes a `segmentColors` entry
+        // for one body, which would otherwise survive as a stray colour nobody chose.
+        segmentColors: ownColors ?? {},
+        ...(options.segmentDefaultColor
+          ? { segmentDefaultColor: options.segmentDefaultColor }
+          : {}),
+      }
+    }
+    /*
+     * A scene somebody wrote keeps what its layer shows — the ids neuroglancer can read, as this
+     * function's chokepoint asks of every id — and the given segments join it, an id it lists
+     * hidden (`!id`) counting as there, in whichever layer. Its colours and hidden state win, a
+     * Control wire's included; a given segment takes the card's colour,
+     * or the card's default as a colour of its own, never as the layer's default, which would
+     * recolour every segment the scene left uncoloured.
+     */
+    const kept = readableEntries(layer['segments'])
+    const added = own.filter((id) => !sceneIds.has(id))
+    if (added.length === 0 && !('segments' in layer) && !('segmentColors' in layer))
+      return layer
+    const addedColors = Object.fromEntries(
+      added.flatMap((id) => {
+        const colour = colors?.[id] ?? options.segmentDefaultColor
+        return colour ? [[id, colour]] : []
+      }),
+    )
     return {
       ...layer,
-      segments: own.map((id) => (hide?.has(id) ? `${HIDDEN_PREFIX}${id}` : id)),
-      // Explicitly cleared rather than left behind: manc publishes a `segmentColors` entry
-      // for one body, which would otherwise survive as a stray colour nobody chose.
-      segmentColors: ownColors ?? {},
-      ...(options.segmentDefaultColor
-        ? { segmentDefaultColor: options.segmentDefaultColor }
-        : {}),
+      segments: [...kept, ...written(added)],
+      segmentColors: { ...addedColors, ...readableColors(layer['segmentColors']) },
     }
   })
 
+  /*
+   * `neurons only`: a published scene keeps its neuron layer and the layers given segments. A
+   * scene somebody wrote keeps every layer that is its content — segmentation and local points —
+   * and drops only the rest (EM, remote annotations): its other layers are the question.
+   */
   const kept =
-    options.layers === 'segmentation' && target >= 0
-      ? decorated.filter((_, index) => index === target || byLayer.has(index))
-      : decorated
+    options.layers !== 'segmentation'
+      ? decorated
+      : options.keepSceneSelections
+        ? decorated.filter(
+            (layer) =>
+              isSegmentationType(layer.type) ||
+              (layer.type === 'annotation' && isLocalSource(layer['source'])),
+          )
+        : target >= 0
+          ? decorated.filter((_, index) => index === target || byLayer.has(index))
+          : decorated
 
   const scene: Record<string, unknown> = { ...base }
   for (const key of NON_VIEWER_KEYS) delete scene[key]
@@ -469,6 +531,10 @@ const GRAPHENE_LAYER_TYPE: Readonly<Record<ViewerKind, string>> = {
 /** `nglui`'s own `SEGMENTATION_LAYER_TYPES`: the two names one layer can be going under. */
 const SEGMENTATION_TYPES: ReadonlySet<string> = new Set(Object.values(GRAPHENE_LAYER_TYPE))
 
+/** Whether a layer `type` is a segmentation layer, in either flavour's spelling. */
+export const isSegmentationType = (type: unknown): boolean =>
+  SEGMENTATION_TYPES.has(String(type))
+
 /**
  * The scene as this particular viewer needs it.
  *
@@ -681,6 +747,52 @@ export function sceneIdentity(scene: NgScene): string {
 }
 
 /**
+ * The keys a state's camera lives in (`NgCamera`): where it looks and how far out. A strict subset
+ * of the frame's saved view (`VIEW_KEYS` in `frameMessage.ts`), which also keeps the layout,
+ * orientations and depths: those stay in a scene `withoutCamera` returns, so a scene that changes
+ * them still navigates.
+ */
+const CAMERA_KEYS = ['position', 'projectionScale', 'crossSectionScale'] as const
+
+/** A finite number above zero. */
+export const isPositive = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0
+
+/** A state's camera, the keys it has that are readable. */
+export function sceneCamera(scene: NgScene): NgCamera {
+  const position = scene['position']
+  return {
+    ...(isNumberList(position) && position.length > 0 ? { position } : {}),
+    ...(isPositive(scene['projectionScale'])
+      ? { projectionScale: scene['projectionScale'] }
+      : {}),
+    ...(isPositive(scene['crossSectionScale'])
+      ? { crossSectionScale: scene['crossSectionScale'] }
+      : {}),
+  }
+}
+
+/**
+ * A state with its camera taken out, for a card that moves the camera itself
+ * (`coda:ng-set-view`): a camera is part of `sceneIdentity`, so one left in makes every move a
+ * navigation that rebuilds every layer.
+ */
+export function withoutCamera(scene: NgScene): NgScene {
+  const rest: Record<string, unknown> = { ...scene }
+  for (const key of CAMERA_KEYS) delete rest[key]
+  return rest
+}
+
+/** A list of finite numbers, of `length` where one is asked. */
+export function isNumberList(value: unknown, length?: number): value is number[] {
+  return (
+    Array.isArray(value) &&
+    (length === undefined || value.length === length) &&
+    value.every((v) => typeof v === 'number' && Number.isFinite(v))
+  )
+}
+
+/**
  * Same-origin prefixes that proxy a viewer instance, and the reason this module cares about
  * hosting at all.
  *
@@ -795,9 +907,18 @@ function inPlaceFields(layer: NgLayer): readonly string[] {
 }
 
 /** A layer source that is `local://annotations`, written alone or as `{ url }`. */
-function isLocalSource(source: unknown): boolean {
+export function isLocalSource(source: unknown): boolean {
   const url = source && typeof source === 'object' ? (source as { url?: unknown }).url : source
   return url === 'local://annotations'
+}
+
+/** Every segmentation layer's selection, as the frame takes it: the scene's segments, whole. */
+export function segmentSelections(scene: NgScene): LayerSelection[] {
+  return layerList(scene).flatMap((layer) =>
+    typeof layer.name === 'string' && inPlaceFields(layer) === SEGMENT_FIELDS
+      ? [selectionOf(layer.name, layer)]
+      : [],
+  )
 }
 
 /** A layer's selection as the frame takes it (`FrameSegmentsMessage`). */
@@ -832,6 +953,22 @@ function sameSelection(a: NgLayer, b: NgLayer): boolean {
 
 function stringList(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.map(String) : []
+}
+
+/** A layer's own `segments` entries neuroglancer can read: text, `id` or `!id`. */
+function readableEntries(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? raw.filter((entry): entry is string => typeof entry === 'string' && !!segmentEntry(entry))
+    : []
+}
+
+/** A layer's own `segmentColors`, keyed by ids neuroglancer can read. */
+function readableColors(raw: unknown): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(colorMap(raw)).filter(
+      ([id, colour]) => isSegmentId(id) && typeof colour === 'string',
+    ),
+  )
 }
 
 function colorMap(raw: unknown): Record<string, string> {

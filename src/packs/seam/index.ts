@@ -39,6 +39,7 @@
  */
 
 import type { PackDefinition } from '../../core/registry'
+import { eyeCheckNode } from './eyeCheckNode'
 import { findParentsNode } from './findParents'
 import { reviewOrphansNode } from './reviewOrphans'
 import { openEndsNode } from './openEnds'
@@ -59,5 +60,6 @@ export const seam: PackDefinition = {
     openEndsNode,
     findParentsNode,
     reviewOrphansNode,
+    eyeCheckNode,
   ],
 }

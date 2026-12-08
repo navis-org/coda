@@ -832,6 +832,15 @@ export interface CoarseRefusal {
  */
 export const ID_ONLY: TableSchema = tableSchema(column(ID_COLUMN_NAME, 'str'))
 
+/** Every kind of table as `ID_ONLY`: the schemas of a source that is a scene and nothing more. */
+export const ID_ONLY_SCHEMAS: SourceSchemas = {
+  neurons: ID_ONLY,
+  connectivity: ID_ONLY,
+  roiCounts: ID_ONLY,
+  morphology: ID_ONLY,
+  synapses: ID_ONLY,
+}
+
 /**
  * Nothing at all, the base a source that answers a few questions spreads its own over — so a key
  * `SourceCapabilities` gains later starts refused there rather than missing.

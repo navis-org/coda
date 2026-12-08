@@ -96,6 +96,7 @@ viewer:
   - [No bounding boxes, written as `bounds: false` on every volume source](viewers-neuroglancer.md#no-bounding-boxes-written-as-bounds-false-on-every-volume-source)
   - [The Neuroglancer frame is handed between surfaces, not reloaded](viewers-neuroglancer.md#the-neuroglancer-frame-is-handed-between-surfaces-not-reloaded)
   - [Coda's own neuroglancer, and the `Selected` output](viewers-neuroglancer.md#codas-own-neuroglancer-and-the-selected-output)
+  - [A scene carried on the dataset (Eye Check, 2026-12-08)](viewers-neuroglancer.md#a-scene-carried-on-the-dataset-eye-check-2026-12-08)
 
 
 ## Output widgets

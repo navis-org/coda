@@ -131,8 +131,11 @@ describe('the graphs themselves', () => {
      *
      * 41 since two SEAM nodes were dropped (2026-11-26), measured: Find Split Candidates' consent
      * gate warned until `Download the model` was ticked, which a demo graph never does.
+     *
+     * 42 since Eye Check (2026-12-08): a fresh card has no item file, and says so — the honest
+     * state of a card whose items an agent writes and a link brings.
      */
-    expect(warnings.length).toBeLessThanOrEqual(41)
+    expect(warnings.length).toBeLessThanOrEqual(42)
   })
 
   it('wires every required input of the node being demonstrated', () => {

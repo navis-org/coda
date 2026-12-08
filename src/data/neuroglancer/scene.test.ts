@@ -18,6 +18,8 @@ import {
   FRAME_KEYS_MESSAGE,
   isFrameHoverMessage,
   isFrameKeysMessage,
+  isFrameSetViewMessage,
+  eyeCheckKeyOf,
   isPickKey,
   reviewKeyOf,
 } from './frameMessage'
@@ -233,6 +235,182 @@ describe('pointing a scene at segments', () => {
     })
     expect(layersOf(scene)).toHaveLength(1)
     expect(layersOf(scene)[0]!['name']).toBe('manc:v1.2.3')
+  })
+})
+
+describe('a scene somebody wrote, carried on the dataset', () => {
+  const layersOf = (scene: NgScene) => scene['layers'] as Array<Record<string, unknown>>
+  /** Two filled layers and an empty one, as an Eye Check item's scene arrives. */
+  const CARRIED: NgScene = {
+    layout: 'xy-3d',
+    prefetch: false,
+    layers: [
+      { type: 'image', name: 'em', source: 'precomputed://gs://b/em' },
+      {
+        type: 'segmentation',
+        name: 'orphan',
+        source: 'graphene://x',
+        segments: ['11'],
+        segmentColors: { '11': '#f97316' },
+      },
+      { type: 'segmentation', name: 'target', source: 'graphene://x', segments: ['22'] },
+      {
+        type: 'segmentation',
+        name: 'piece',
+        source: 'graphene://x',
+        segments: [],
+        ignoreNullVisibleSet: false,
+      },
+    ],
+  }
+
+  it('keeps every selection as written when no segments are given', () => {
+    const scene = buildScene(CARRIED, {
+      datasetId: 'eye:1',
+      segments: [],
+      keepSceneSelections: true,
+    })
+    expect(layersOf(scene).map((l) => l['segments'])).toEqual([undefined, ['11'], ['22'], []])
+    expect(layersOf(scene)[1]!['segmentColors']).toEqual({ '11': '#f97316' })
+    expect(layersOf(scene)[3]!['ignoreNullVisibleSet']).toBe(false)
+    expect(scene['prefetch']).toBe(false)
+  })
+
+  it('adds given segments to the target layer rather than replacing what it shows', () => {
+    const scene = buildScene(CARRIED, {
+      datasetId: 'eye:1',
+      segments: ['33', '11'],
+      segmentColors: { '33': '#00ff00' },
+      keepSceneSelections: true,
+    })
+    expect(layersOf(scene)[1]).toMatchObject({
+      segments: ['11', '33'],
+      segmentColors: { '11': '#f97316', '33': '#00ff00' },
+    })
+  })
+
+  it('keeps only ids neuroglancer can read, and counts a hidden one as there', () => {
+    const scene = buildScene(
+      {
+        layers: [
+          {
+            type: 'segmentation',
+            name: 'orphan',
+            segments: [648518346974762900, 'LC4', '!22', '11'],
+            segmentColors: { LC4: '#000000', '11': '#f97316' },
+          },
+        ],
+      },
+      { datasetId: 'eye:1', segments: ['22', '33'], keepSceneSelections: true },
+    )
+    expect(layersOf(scene)[0]).toMatchObject({
+      segments: ['!22', '11', '33'],
+      segmentColors: { '11': '#f97316' },
+    })
+  })
+
+  it('adds nothing the scene shows in another layer, and checks the ids of every layer', () => {
+    const scene = buildScene(
+      {
+        layers: [
+          { type: 'segmentation', name: 'orphan', segments: ['11'] },
+          { type: 'segmentation', name: 'target', segments: ['22', 'LC4'] },
+        ],
+      },
+      { datasetId: 'eye:1', segments: ['22'], keepSceneSelections: true },
+    )
+    expect(layersOf(scene).map((l) => l['segments'])).toEqual([['11'], ['22']])
+  })
+
+  it('lets the scene’s colours win, and gives an added segment the default as its own colour', () => {
+    const scene = buildScene(CARRIED, {
+      datasetId: 'eye:1',
+      segments: ['11', '44'],
+      segmentColors: { '11': '#000000' },
+      segmentDefaultColor: '#123456',
+      keepSceneSelections: true,
+    })
+    const orphan = layersOf(scene)[1]!
+    expect(orphan['segmentColors']).toEqual({ '11': '#f97316', '44': '#123456' })
+    expect(orphan).not.toHaveProperty('segmentDefaultColor')
+  })
+
+  it('keeps every content layer under “neurons only”, dropping the EM', () => {
+    const withPoints: NgScene = {
+      ...CARRIED,
+      layers: [
+        ...(CARRIED['layers'] as unknown[]),
+        {
+          type: 'annotation',
+          name: 'contact',
+          source: { url: 'local://annotations' },
+          annotations: [],
+        },
+      ],
+    }
+    const scene = buildScene(withPoints, {
+      datasetId: 'eye:1',
+      segments: [],
+      layers: 'segmentation',
+      keepSceneSelections: true,
+    })
+    expect(layersOf(scene).map((l) => l['name'])).toEqual([
+      'orphan',
+      'target',
+      'piece',
+      'contact',
+    ])
+  })
+
+  it('still clears a published scene’s preset selection, which is what the option changes', () => {
+    const scene = buildScene(CARRIED, { datasetId: 'eye:1', segments: [] })
+    expect(layersOf(scene)[1]).toMatchObject({ segments: [], segmentColors: {} })
+  })
+})
+
+describe('the Eye Check keys', () => {
+  const chord = (
+    code: string,
+    mods: Partial<Record<'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey', boolean>> = {},
+  ) => ({
+    code,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    ...mods,
+  })
+  it('reads the answer letters by code and the actions by name, bare only', () => {
+    expect(eyeCheckKeyOf(chord('KeyQ'))).toEqual({ choice: 'KeyQ' })
+    expect(eyeCheckKeyOf(chord('KeyG'))).toEqual({ choice: 'KeyG' })
+    expect(eyeCheckKeyOf(chord('KeyJ'))).toEqual({ action: 'next' })
+    expect(eyeCheckKeyOf(chord('Enter'))).toEqual({ action: 'note' })
+    // Shift with a letter is a neuroglancer tool; E is its rotation.
+    expect(eyeCheckKeyOf(chord('KeyQ', { shiftKey: true }))).toBeUndefined()
+    expect(eyeCheckKeyOf(chord('KeyE'))).toBeUndefined()
+  })
+  it('is claimed only by a keys message that says so', () => {
+    expect(
+      isFrameKeysMessage({ type: FRAME_KEYS_MESSAGE, altDigits: false, eyeCheck: true }),
+    ).toBe(true)
+    expect(
+      isFrameKeysMessage({ type: FRAME_KEYS_MESSAGE, altDigits: false, eyeCheck: 'yes' }),
+    ).toBe(false)
+  })
+})
+
+describe('the camera message', () => {
+  const message = { type: 'coda:ng-set-view', position: [1, 2, 3] }
+  it('takes neuroglancer’s own scales, and refuses ones it could not apply', () => {
+    expect(
+      isFrameSetViewMessage({ ...message, projectionScale: 10000, crossSectionScale: 2 }),
+    ).toBe(true)
+    expect(isFrameSetViewMessage({ ...message, projectionScale: 0 })).toBe(false)
+    expect(isFrameSetViewMessage({ ...message, crossSectionScale: Number.NaN })).toBe(false)
+    expect(isFrameSetViewMessage({ ...message, position: [] })).toBe(false)
+    expect(isFrameSetViewMessage({ ...message, position: [1, Number.POSITIVE_INFINITY] })).toBe(
+      false,
+    )
   })
 })
 

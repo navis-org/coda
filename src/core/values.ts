@@ -132,6 +132,53 @@ export interface DatasetValue {
    * ways shares a single cached table rather than paying for two.
    */
   readonly population?: readonly PopulationFilter[]
+  /**
+   * A neuroglancer scene carried on the value, shown instead of the one the source publishes.
+   *
+   * For a dataset that *is* a scene somebody wrote — an Eye Check item (`packs/seam/eyeCheck.ts`)
+   * — rather than one a backend publishes. Carried on the value for `annotations`' reason: the
+   * source is one shared object (`data/neuroglancer/carriedScene.ts`) with nothing of its own to
+   * say, and the scene changes with the node that made it, so its provenance key is that node's.
+   * The camera is kept apart from the state: a camera is part of a scene's identity, and one
+   * inside it would make every move a navigation that rebuilds every layer.
+   */
+  readonly viewerScene?: CarriedScene
+}
+
+/** Where a neuroglancer scene looks, in its own units: the part of a state that is a camera. */
+export interface NgCamera {
+  readonly position?: readonly number[]
+  readonly projectionScale?: number
+  readonly crossSectionScale?: number
+}
+
+/** `DatasetValue.viewerScene`. */
+export interface CarriedScene {
+  /** A neuroglancer state, camera taken out. */
+  readonly state: Readonly<Record<string, unknown>>
+  /**
+   * Where to look: sent to the frame as a camera, never written into `state`. Without a
+   * `position` it is not sent at all, a set-view needing one.
+   */
+  readonly camera: NgCamera
+  /**
+   * What the camera is for (an Eye Check item's id): a new value sends the camera again even
+   * where it equals the last one, so two items framed alike each open at their framing, however
+   * the reader moved in between. The same value never re-sends an equal camera, so redrawing an
+   * item leaves the reader where they are.
+   */
+  readonly cameraFor: string
+  /**
+   * What the camera's zoom is for: the scales go only when this changes, or to a frame that has
+   * not had them, so a reader's own zoom survives a move. `cameraFor` again to send them every time.
+   */
+  readonly zoomFor: string
+  /**
+   * What the scene's segments are for: when this changes, the viewer shows exactly the scene's
+   * segments, dropping any the reader picked in the frame (which a carried scene never records).
+   * The same value keeps the reader's picks across an update.
+   */
+  readonly selectionFor: string
 }
 
 /**

@@ -38,9 +38,17 @@ import type { EvalContext, ParamValues } from '../../core/node'
 import { ID_COLUMN_NAME, idText, isSegmentId } from '../../core/ids'
 import type { TableSchema } from '../../core/types'
 import { T, column } from '../../core/types'
-import type { DatasetValue, TableValue } from '../../core/values'
-import { emptyTable, isTableValue, makeTable, str, tableFromRows } from '../../core/values'
+import type { CarriedScene, DatasetValue, NgCamera, TableValue, Value } from '../../core/values'
+import {
+  emptyTable,
+  isDatasetValue,
+  isTableValue,
+  makeTable,
+  str,
+  tableFromRows,
+} from '../../core/values'
 import { LruMap } from '../../core/lruMap'
+import { stableStringify } from '../../core/hash'
 import { groupBy } from '../../core/collections'
 import { ReplayedFailures, memoPromise, untilAborted } from '../../data/memoPromise'
 import { datasetCacheKey } from '../../data/neuronIndex'
@@ -52,12 +60,16 @@ import {
   applySelectionEdits,
   decodeSelectionEdits,
 } from '../../data/neuroglancer/selectionEdits'
-import type { NgLayerSet, NgLayout, ViewerKind } from '../../data/neuroglancer/scene'
+import type { NgLayerSet, NgLayout, NgScene, ViewerKind } from '../../data/neuroglancer/scene'
 import type { DataSource, SegmentPlacement } from '../../data/source'
 import { NoNeuronListError } from '../../data/source'
 import {
   DEFAULT_NEUROGLANCER_URL,
   buildScene,
+  layerListing,
+  parseSceneUrl,
+  sceneVoxelNm,
+  layerList,
   sceneUrl,
   viewerBaseFor,
 } from '../../data/neuroglancer/scene'
@@ -470,13 +482,18 @@ registerNode({
     const limit = Number(ctx.params.limit)
     const spec = readColorSpec('segment', ctx.params, ctx.column)
     const { segments: arrived, colors, dropped } = segmentColors(neurons, spec, limit, ctx)
-    const edits = decodeSelectionEdits(ctx.params.selectionEdits)
+    // A carried scene's selections are its own, item by item: no stored edit follows the reader.
+    const carried = carriedSceneOf(dataset)
+    const edits = decodeSelectionEdits(carried ? undefined : ctx.params.selectionEdits)
     const segments = applySelectionEdits(arrived, edits)
 
-    const published = await source.fetchViewerScene({
-      datasetId: dataset.datasetId,
-      ...(ctx.signal ? { signal: ctx.signal } : {}),
-    })
+    // A carried scene is shown as it is (`carriedSceneOf`); its camera is not in the link.
+    const published =
+      carried?.state ??
+      (await source.fetchViewerScene({
+        datasetId: dataset.datasetId,
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
+      }))
     if (!published) {
       throw new Error(
         `${dataset.label} publishes no neuroglancer scene, so there is nothing to show.`,
@@ -506,7 +523,8 @@ registerNode({
      * Added rather than replacing, so a scene somebody built still stands and the thing being
      * looked at arrives on top of it. Added *last* so it wins the colour: a controller is saying
      * "this one now", and a row that was already in `Neurons` keeping its table colour would
-     * hide exactly that.
+     * hide exactly that. Except on a carried scene (`carriedSceneOf`), whose own segments are its
+     * content: an id it already lists keeps the scene's colour and hidden state.
      */
     const control = ctx.input('control')
     if (control !== undefined && !isTableValue(control)) {
@@ -535,6 +553,7 @@ registerNode({
           }
         : {}),
       ...(placed ? { placements: placed } : {}),
+      keepSceneSelections: carried !== undefined,
       layout: String(ctx.params.layout) as NgLayout,
       layers: String(ctx.params.layers) as NgLayerSet,
       showSlices: ctx.params.showSlices === true,
@@ -645,6 +664,125 @@ export function controlFocusNm(
   }
   const [x, y, z] = [at('x'), at('y'), at('z')]
   return x !== undefined && y !== undefined && z !== undefined ? [x, y, z] : undefined
+}
+
+/**
+ * The scene a dataset carries on the value, where it is one somebody wrote (an Eye Check item,
+ * `DatasetValue.viewerScene`) rather than one its source publishes. The one place that asks.
+ *
+ * Such a scene is shown as it is, and its selections are its content: the scene keeps them
+ * (`buildScene`'s `keepSceneSelections`); the card neither applies nor records double-click edits
+ * (a hidden neuron would follow the reader to every later item) nor saves a view (every item
+ * brings its own camera, `frameFraming`). `Selected` lists the wired neurons only: the scene's own
+ * segments are its content, not anybody's selection. Its camera is never in the link, since the
+ * frame is pointed at the link and a camera there would make every item a navigation, so the link
+ * opens at the scene's own framing.
+ */
+export function carriedSceneOf(dataset: Value | undefined): CarriedScene | undefined {
+  return isDatasetValue(dataset) ? dataset.viewerScene : undefined
+}
+
+/**
+ * The dataset the card's frame is told it shows (`NeuroglancerViewer`'s `datasetId`) — none for a
+ * carried scene. Without one the frame has no dataset layer to splice into, so an update that
+ * cannot go in place sends the item's whole layer list and no layer of the last item survives a
+ * move; and it neither applies nor records edits nor saves a view, every item bringing its own.
+ */
+export function frameDatasetId(dataset: Value | undefined): string | undefined {
+  return isDatasetValue(dataset) && !dataset.viewerScene ? dataset.datasetId : undefined
+}
+
+/** `linkShows`' last answer per carried scene: asked on every render of the card. */
+const shownBy = new WeakMap<NgScene, { readonly link: string; readonly shows: boolean }>()
+
+/**
+ * Whether the scene in `link` is `state`'s: it lists every segment `state`'s layers list, and its
+ * local annotations are `state`'s own. Containment rather than equality for segments, since the
+ * card adds its wired neurons to the scene; so an item listing a subset of the last item's
+ * segments, and no annotations of its own, still passes before its run lands.
+ */
+function linkShows(link: string, state: NgScene): boolean {
+  const known = shownBy.get(state)
+  if (known?.link === link) return known.shows
+  const built = parseSceneUrl(link)
+  const shows =
+    built !== undefined &&
+    layerList(state).every((layer) => {
+      const name = typeof layer.name === 'string' ? layer.name : undefined
+      if (name === undefined) return true
+      if (
+        Array.isArray(layer['annotations']) &&
+        stableStringify(layer['annotations']) !==
+          stableStringify(layerList(built).find((one) => one.name === name)?.['annotations'])
+      )
+        return false
+      const wanted = layerListing(state, name)?.listed
+      if (!wanted?.length) return true
+      const listed = new Set(layerListing(built, name)?.listed)
+      return wanted.every((id) => listed.has(id))
+    })
+  shownBy.set(state, { link, shows })
+  return shows
+}
+
+/** Where the card's frame is asked to look (`NeuroglancerViewer`'s `focus` props). */
+export interface FrameFraming {
+  readonly focus?: readonly number[]
+  /** Across, for `focus` given in nanometres (a Control wire). */
+  readonly focusWidth?: number
+  /** Neuroglancer's own scales, for a carried scene's camera. */
+  readonly focusScales?: NgCamera
+  /** What a carried camera is for (`CarriedScene.cameraFor`): a new one re-sends an equal camera. */
+  readonly focusFor?: string
+  /** What its zoom is for (`CarriedScene.zoomFor`): the scales go only when this changes. */
+  readonly focusZoomFor?: string
+  /** What a carried scene's segments are for (`CarriedScene.selectionFor`), camera or not. */
+  readonly selectionFor?: string
+}
+
+/**
+ * Where the card's frame looks: a `Control` wire's point, in nanometres converted with the scene's
+ * own `dimensions`, which the link already carries; else a carried scene's camera
+ * (`DatasetValue.viewerScene`), already in the scene's units and with neuroglancer's own scales.
+ * A Control wire wins where there are both: it is the more specific instruction. Read beside the
+ * scene rather than by `evaluate`, since a camera is not part of a scene's identity.
+ */
+export function frameFraming(
+  control: Value | undefined,
+  dataset: Value | undefined,
+  link: string,
+): FrameFraming {
+  const carried = carriedSceneOf(dataset)
+  /*
+   * Not ahead of its scene: the camera is read off the live input, the link off the node's last
+   * run, and between an upstream move and that run finishing the frame would be sent the next
+   * item's camera while it still draws the last item's segments. So the camera goes only once
+   * the link shows every segment the carried scene does — and the segments' tag with it, so the
+   * reader's picks are dropped from the item's scene, not the last one's.
+   */
+  const shown = carried && linkShows(link, carried.state) ? carried : undefined
+  // The tag whichever camera wins: a Control point frames the item, it does not keep the picks.
+  const selection = shown ? { selectionFor: shown.selectionFor } : {}
+  const nm = controlFocusNm(isTableValue(control) ? control : undefined)
+  // A Control point the link's `dimensions` cannot convert falls through to the carried camera.
+  const voxel = nm ? sceneVoxelNm(parseSceneUrl(link) ?? {}) : undefined
+  if (nm && voxel) {
+    // Across the coarsest axis's units, so the span is the same physical distance whichever axis
+    // a scene samples most coarsely.
+    return {
+      ...selection,
+      focus: nm.map((at, i) => at / voxel[i]!),
+      focusWidth: CONTROL_FRAME_NM / Math.max(...voxel),
+    }
+  }
+  if (!shown?.camera.position) return selection
+  return {
+    ...selection,
+    focus: shown.camera.position,
+    focusScales: shown.camera,
+    focusFor: shown.cameraFor,
+    focusZoomFor: shown.zoomFor,
+  }
 }
 
 /** The hidden ids the scene still shows — a note about a neuron since removed means nothing. */

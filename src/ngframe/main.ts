@@ -33,6 +33,8 @@ import {
   isFrameKeysMessage,
   isFramePressMessage,
   isFrameLayerMessage,
+  entersControl,
+  eyeCheckKeyOf,
   isPickKey,
   isSplitKey,
   reviewKeyOf,
@@ -45,6 +47,7 @@ import {
   isFrameSetViewMessage,
   updateIn,
 } from '../data/neuroglancer/frameMessage'
+import type { FrameSetViewMessage } from '../data/neuroglancer/frameMessage'
 import type { LayerAnnotations, LayerSelection } from '../data/neuroglancer/scene'
 import { layerListing, parseSceneUrl, segmentEntry } from '../data/neuroglancer/scene'
 import { keepUnseenChanges } from '../data/neuroglancer/selectionEdits'
@@ -69,11 +72,11 @@ const viewer = setupDefaultViewer()
  * halves disagreed whenever an opening changed no view, so the user's next camera move was skipped.
  */
 let opening = true
+/** Post the layers at the next settle even if unchanged; set by `reportChanges`, in a frame only. */
+let reportRestore = () => {}
 
 window.addEventListener('hashchange', () => {
   // Neuroglancer restores the state on this same event, so a report after it describes this update.
-/** Post the layers at the next settle even if unchanged; set by `reportChanges`, in a frame only. */
-let reportRestore = () => {}
   applied = hashUpdate() ?? applied
   // A merge (`#!+`) restores only the keys it names. Anything else is a navigation, and opens.
   const merge = window.location.hash.startsWith('#!+')
@@ -81,12 +84,12 @@ let reportRestore = () => {}
   // What each layer was told is now the fragment's, read from it when next needed — wherever the
   // fragment names the layers. A merge naming none (the layer bar alone) told no layer anything.
   if (!merge || Array.isArray(parseSceneUrl(window.location.hash)?.['layers'])) told.clear()
-})
-if (window.parent !== window) {
-  reportChanges(viewer)
   // Every restore is answered: the card holds the camera and the picks until a report of this
   // update arrives (`awaitingReport`).
   reportRestore()
+})
+if (window.parent !== window) {
+  reportChanges(viewer)
   reportHover(viewer)
 }
 
@@ -244,6 +247,8 @@ let claimAltDigits = false
 let claimFindPath = false
 /** Whether the review keys are Coda's (`FrameKeysMessage.review`): only while a review card is open. */
 let claimReview = false
+/** Whether the Eye Check keys are Coda's (`FrameKeysMessage.eyeCheck`): only while one is open. */
+let claimEyeCheck = false
 
 window.addEventListener('message', (event) => {
   if (event.source !== window.parent || event.origin !== window.location.origin) return
@@ -251,6 +256,7 @@ window.addEventListener('message', (event) => {
     claimAltDigits = event.data.altDigits
     claimFindPath = event.data.findPath === true
     claimReview = event.data.review === true
+    claimEyeCheck = event.data.eyeCheck === true
     document.documentElement.toggleAttribute('data-coda-find-path', claimFindPath)
     return
   }
@@ -259,7 +265,7 @@ window.addEventListener('message', (event) => {
     return
   }
   if (isFrameSetViewMessage(event.data)) {
-    setView(event.data.position, event.data.width)
+    setView(event.data)
     return
   }
   if (isFrameLayerMessage(event.data)) {
@@ -270,7 +276,8 @@ window.addEventListener('message', (event) => {
   // Every layer, then the number: one that could not be set leaves the frame on the last update it
   // fully applied, so its reports are dropped rather than read against a scene it is not showing.
   let all = true
-  for (const selection of event.data.layers) all = setSelection(selection) && all
+  const replace = event.data.replace === true
+  for (const selection of event.data.layers) all = setSelection(selection, replace) && all
   for (const change of event.data.annotations ?? []) all = setAnnotations(change) && all
   if (all) applied = event.data.update
   else {
@@ -306,7 +313,12 @@ function pressInViewer(code: string, key: string): void {
  * the fragment uses, so a position set here and one restored from a URL cannot diverge; the
  * `value` assignment is the fallback for a build that exposes only the trackable.
  */
-function setView(position: readonly number[], width: number | undefined): void {
+function setView({
+  position,
+  width,
+  projectionScale,
+  crossSectionScale,
+}: FrameSetViewMessage): void {
   const ng = viewer as unknown as {
     navigationState?: { position?: unknown }
     projectionScale?: { value?: number }
@@ -318,7 +330,6 @@ function setView(position: readonly number[], width: number | undefined): void {
     if (typeof at.restoreState === 'function') at.restoreState([...position])
     else if (at.value instanceof Float32Array) at.value = Float32Array.from(position)
   }
-  if (width === undefined) return
   /*
    * The 3D camera's distance and the cross-sections' zoom, which are two trackables rather than
    * one. `crossSectionScale` is units per *pixel*, so a span becomes a scale by dividing by a
@@ -339,12 +350,18 @@ function setView(position: readonly number[], width: number | undefined): void {
    * coarsest mip (`pnpm probe:ng-chunks`), so anything that invalidates for no reason is worth
    * not doing.
    */
-  set(ng.projectionScale, width * PROJECTION_SPAN)
-  set(ng.crossSectionScale, (width * CROSS_SECTION_SPAN) / CROSS_SECTION_PIXELS)
+  // A zoom given as neuroglancer's own scale wins over the estimate from `width`, panel by panel.
+  const span = (factor: number) => (width === undefined ? undefined : width * factor)
+  set(ng.projectionScale, projectionScale ?? span(PROJECTION_SPAN))
+  set(
+    ng.crossSectionScale,
+    crossSectionScale ?? span(CROSS_SECTION_SPAN / CROSS_SECTION_PIXELS),
+  )
 }
 
 /** A trackable number, where it is one and the value is new. */
-function set(trackable: { value?: number } | undefined, value: number): void {
+function set(trackable: { value?: number } | undefined, value: number | undefined): void {
+  if (value === undefined) return
   if (trackable && typeof trackable.value === 'number' && trackable.value !== value) {
     trackable.value = value
   }
@@ -485,7 +502,8 @@ function toldByNavigation(name: string): Map<bigint, boolean> | undefined {
   return new Map(listing.listed.map((id) => [BigInt(id), !hidden.has(id)]))
 }
 
-function setSelection(selection: LayerSelection): boolean {
+/** `replace`: exactly what is asked, the reader's unseen picks dropped (`FrameSegmentsMessage`). */
+function setSelection(selection: LayerSelection, replace: boolean): boolean {
   const display = segmentationDisplay(selection.name)
   if (!display) return false
   const group = display.segmentationGroupState.value
@@ -498,11 +516,13 @@ function setSelection(selection: LayerSelection): boolean {
   const current = new Map<bigint, boolean>()
   for (const id of group.selectedSegments) current.set(id, group.visibleSegments.has(id))
   // The user's own changes since the card last said survive an update computed before it saw them.
-  const wanted = keepUnseenChanges(
-    asked,
-    told.get(selection.name) ?? toldByNavigation(selection.name),
-    current,
-  )
+  const wanted = replace
+    ? asked
+    : keepUnseenChanges(
+        asked,
+        told.get(selection.name) ?? toldByNavigation(selection.name),
+        current,
+      )
   told.set(selection.name, asked)
   for (const id of [...group.selectedSegments]) {
     if (!wanted.has(id)) group.selectedSegments.delete(id)
@@ -569,7 +589,8 @@ window.addEventListener(
       isPickKey(event) ||
       isSplitKey(event) ||
       (claimFindPath && isFindPathKey(event)) ||
-      (claimReview && reviewKeyOf(event) !== undefined)
+      (claimReview && reviewKeyOf(event) !== undefined) ||
+      (claimEyeCheck && eyeCheckKeyOf(event) !== undefined && !entersControl(event))
     if (!claimed) return
     event.preventDefault()
     event.stopImmediatePropagation()

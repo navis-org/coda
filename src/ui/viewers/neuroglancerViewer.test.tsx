@@ -35,6 +35,7 @@ import type { RootEdit } from '../../data/cave/rootEdits'
 import { onEdit } from '../../data/cave/rootEdits'
 import { NeuroglancerViewer } from './NeuroglancerViewer'
 import { useReviewKeys } from '../seam/reviewKeys'
+import { useEyeCheckKeys } from '../seam/eyeCheckKeys'
 import { hoveredSegment } from './segmentHover'
 import { useGraphStore } from '../../store/graphStore'
 import { RELEASE_AFTER_MS } from './persistentRoots'
@@ -1441,12 +1442,24 @@ describe('neurons changed inside the viewer', () => {
       const posted = speakingFrame(view.container, sceneWith(['1']))
       // Told on the frame's first report: on the canvas they stay neuroglancer's.
       expect(posted).toHaveBeenCalledWith(
-        { type: 'coda:ng-keys', altDigits: false, findPath: false, review: false },
+        {
+          type: 'coda:ng-keys',
+          altDigits: false,
+          findPath: false,
+          review: false,
+          eyeCheck: false,
+        },
         window.location.origin,
       )
       act(() => useGraphStore.setState({ dashboardOpen: true }))
       expect(posted).toHaveBeenLastCalledWith(
-        { type: 'coda:ng-keys', altDigits: true, findPath: false, review: false },
+        {
+          type: 'coda:ng-keys',
+          altDigits: true,
+          findPath: false,
+          review: false,
+          eyeCheck: false,
+        },
         window.location.origin,
       )
     })
@@ -1462,12 +1475,24 @@ describe('neurons changed inside the viewer', () => {
       frameLoaded(view.container)
       const posted = speakingFrame(view.container, sceneWith(['1']))
       expect(posted).toHaveBeenCalledWith(
-        { type: 'coda:ng-keys', altDigits: false, findPath: true, review: false },
+        {
+          type: 'coda:ng-keys',
+          altDigits: false,
+          findPath: true,
+          review: false,
+          eyeCheck: false,
+        },
         window.location.origin,
       )
       act(() => switchPack('seam', false))
       expect(posted).toHaveBeenLastCalledWith(
-        { type: 'coda:ng-keys', altDigits: false, findPath: false, review: false },
+        {
+          type: 'coda:ng-keys',
+          altDigits: false,
+          findPath: false,
+          review: false,
+          eyeCheck: false,
+        },
         window.location.origin,
       )
       resetPackSwitchesForTest()
@@ -1489,6 +1514,22 @@ describe('neurons changed inside the viewer', () => {
       card.unmount()
       expect(posted).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: 'coda:ng-keys', review: false }),
+        window.location.origin,
+      )
+    })
+
+    /** Its answer letters are the review keys', `G` among them: claimed only while one is open. */
+    it('tells the frame the Eye Check keys are Coda’s only while an Eye Check card is open', () => {
+      const view = mounted(URL_A)
+      const posted = speakingFrame(view.container, sceneWith(['1']))
+      const card = renderHook(() => useEyeCheckKeys('eye', [], () => {}))
+      expect(posted).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'coda:ng-keys', eyeCheck: true, review: false }),
+        window.location.origin,
+      )
+      card.unmount()
+      expect(posted).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'coda:ng-keys', eyeCheck: false }),
         window.location.origin,
       )
     })
@@ -1580,6 +1621,275 @@ describe('neurons changed inside the viewer', () => {
       ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
     )
     expect(views.length).toBeGreaterThan(1)
+  })
+
+  /**
+   * A carried scene's camera (an Eye Check item) comes with neuroglancer's own scales, which go to
+   * the frame as they are; moving to an item with only a new zoom is a new instruction.
+   */
+  it('posts the zoom a caller gave in neuroglancer’s own scales, and a change of zoom alone', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const asked = (projectionScale: number) =>
+      viewer(URL_A, [], view.onSelectionEdits, {
+        focus: [10, 20, 30],
+        focusScales: { projectionScale, crossSectionScale: 2 },
+      })
+    view.rerender(asked(10000))
+    view.rerender(asked(10000))
+    view.rerender(asked(5000))
+    const views = posted.mock.calls.filter(
+      ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
+    )
+    expect(views.map(([message]) => message)).toEqual([
+      {
+        type: 'coda:ng-set-view',
+        position: [10, 20, 30],
+        projectionScale: 10000,
+        crossSectionScale: 2,
+      },
+      {
+        type: 'coda:ng-set-view',
+        position: [10, 20, 30],
+        projectionScale: 5000,
+        crossSectionScale: 2,
+      },
+    ])
+  })
+
+  /**
+   * An Eye Check reader sets the zoom for the task: moving to the next item moves the camera and
+   * keeps that zoom, and the scales go again only when what they are for changes.
+   */
+  it('sends the zoom only when what it is for changes, keeping the reader’s otherwise', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const asked = (focus: number[], focusFor: string, focusZoomFor: string) =>
+      viewer(URL_A, [], view.onSelectionEdits, {
+        focus,
+        focusFor,
+        focusZoomFor,
+        focusScales: { projectionScale: 9000, crossSectionScale: 2 },
+      })
+    view.rerender(asked([1, 2, 3], 'e01#0', 'start#0'))
+    view.rerender(asked([4, 5, 6], 'e02#0', 'start#0'))
+    view.rerender(asked([4, 5, 6], 'e02#1', 'start#1'))
+    const views = posted.mock.calls
+      .map(([message]) => message as Record<string, unknown>)
+      .filter((message) => message['type'] === 'coda:ng-set-view')
+    expect(views).toEqual([
+      {
+        type: 'coda:ng-set-view',
+        position: [1, 2, 3],
+        projectionScale: 9000,
+        crossSectionScale: 2,
+      },
+      { type: 'coda:ng-set-view', position: [4, 5, 6] },
+      {
+        type: 'coda:ng-set-view',
+        position: [4, 5, 6],
+        projectionScale: 9000,
+        crossSectionScale: 2,
+      },
+    ])
+  })
+
+  /**
+   * A carried scene records no picks, so the frame would keep one through every move
+   * (`keepUnseenChanges`): a new `selectionFor` sets the scene's segments exactly, once.
+   */
+  it('drops the reader’s picks when what the segments are for changes, and only then', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const asked = (url: string, focus: number[], focusFor: string, selectionFor: string) =>
+      viewer(url, [], view.onSelectionEdits, { focus, focusFor, selectionFor })
+    const segmentMessages = () =>
+      posted.mock.calls
+        .map(([message]) => message as Record<string, unknown>)
+        .filter((message) => Array.isArray(message['layers']))
+    const replaced = () => segmentMessages().filter((message) => message['replace'] === true)
+    // The first tag a document sees is taken as it is: nothing has been picked against another.
+    view.rerender(asked(URL_A, [1, 2, 3], 'e01', 'e01'))
+    expect(replaced()).toEqual([])
+    // A move: the new item's segments, every segmentation layer, exactly.
+    view.rerender(asked(URL_B, [4, 5, 6], 'e02', 'e02'))
+    expect(replaced()).toEqual([
+      expect.objectContaining({
+        layers: [expect.objectContaining({ name: OWNED, segments: ['1', '2'] })],
+      }),
+    ])
+    // In the move's own update: one message, not a second after it.
+    expect(segmentMessages()).toHaveLength(1)
+    // Back to start moves the camera only; the rule switched after it is still a switch.
+    view.rerender(asked(URL_B, [4, 5, 6], 'e02#1', 'e02'))
+    // The rule switched on the same scene and camera (Keep added segments ticked): nothing goes.
+    view.rerender(asked(URL_B, [4, 5, 6], 'e02#1', 'all'))
+    // Kept: a move with the same tag leaves the picks.
+    view.rerender(asked(URL_A, [7, 8, 9], 'e03', 'all'))
+    expect(replaced()).toHaveLength(1)
+    // Off again, onto an item whose scene is the last one's: its own segments still go.
+    view.rerender(asked(URL_A, [1, 1, 1], 'e04', 'e04'))
+    expect(replaced()).toHaveLength(2)
+  })
+
+  /** `Reset zoom` switched: nothing moves now, and the next move follows the new rule. */
+  it('moves nothing when only what the zoom is for changes, and follows it on the next move', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const asked = (focus: number[], focusFor: string, focusZoomFor: string) =>
+      viewer(URL_A, [], view.onSelectionEdits, {
+        focus,
+        focusFor,
+        focusZoomFor,
+        focusScales: { projectionScale: 9000, crossSectionScale: 2 },
+      })
+    const setViews = () =>
+      posted.mock.calls
+        .map(([message]) => message as Record<string, unknown>)
+        .filter((message) => message['type'] === 'coda:ng-set-view')
+    view.rerender(asked([1, 2, 3], 'e01', 'start'))
+    view.rerender(asked([1, 2, 3], 'e01', 'e01')) // switched on: no camera now
+    expect(setViews()).toHaveLength(1)
+    view.rerender(asked([4, 5, 6], 'e02', 'e02')) // the next move: its own zoom
+    expect(setViews().at(-1)).toEqual({
+      type: 'coda:ng-set-view',
+      position: [4, 5, 6],
+      projectionScale: 9000,
+      crossSectionScale: 2,
+    })
+    view.rerender(asked([4, 5, 6], 'e02', 'start')) // switched off: nothing now either
+    view.rerender(asked([7, 8, 9], 'e03', 'start')) // and the reader's zoom kept after
+    expect(setViews().at(-1)).toEqual({ type: 'coda:ng-set-view', position: [7, 8, 9] })
+  })
+
+  /**
+   * The layer bar changes no layer, so the frame reports nothing new for it: numbered afresh while
+   * a navigation's report is awaited, it would leave that report out of date and every camera
+   * after it waiting.
+   */
+  it('keeps the camera coming when the layer bar is switched while a report is awaited', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    view.rerender(viewer(URL_OTHER, [], view.onSelectionEdits, { focus: [4, 5, 6] }))
+    frameLoaded(view.container)
+    const navigation = frameUpdate(view.container)
+    view.rerender(
+      viewer(URL_OTHER, [], view.onSelectionEdits, { focus: [4, 5, 6], layerBar: true }),
+    )
+    // The frame reports the navigation's scene; the bar, changing no layer, brings no report.
+    report(view.container, sceneWith(['9'], [900, 900, 900]), undefined, navigation)
+    const views = posted.mock.calls.filter(
+      ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
+    )
+    expect(views).toHaveLength(1)
+  })
+
+  /**
+   * A full navigation opens at the scene's own framing, so the zoom must go again; a merge patch
+   * keeps the live camera, and with it the reader's zoom.
+   */
+  it('sends the zoom again after a full navigation, never after a merge patch', () => {
+    const zoomed = { projectionScale: 9000, crossSectionScale: 2 }
+    const setViews = (posted: ReturnType<typeof vi.fn>) =>
+      posted.mock.calls
+        .map(([message]) => message as Record<string, unknown>)
+        .filter((message) => message['type'] === 'coda:ng-set-view')
+    const asked = (
+      view: ReturnType<typeof mounted>,
+      url: string,
+      focus: number[],
+      focusFor: string,
+    ) =>
+      viewer(url, [], view.onSelectionEdits, {
+        focus,
+        focusFor,
+        focusZoomFor: 'start#0',
+        focusScales: zoomed,
+      })
+
+    // Another place altogether: a full `#!` navigation.
+    const full = mounted(URL_A)
+    const fullPosted = speakingFrame(full.container, sceneWith(['1']))
+    full.rerender(asked(full, URL_A, [1, 2, 3], 'e01#0'))
+    full.rerender(asked(full, URL_OTHER, [4, 5, 6], 'e02#0'))
+    frameLoaded(full.container)
+    report(full.container, sceneWith(['9'], [900, 900, 900]))
+    expect(setViews(fullPosted).at(-1)).toEqual({
+      type: 'coda:ng-set-view',
+      position: [4, 5, 6],
+      ...zoomed,
+    })
+    full.unmount()
+
+    // The same scene with a layer more: not in place, but a merge, which keeps the camera.
+    const withLayer = {
+      ...sceneWith(['1']),
+      layers: [
+        ...sceneWith(['1']).layers,
+        { type: 'annotation', name: 'contact', source: 'local://annotations' },
+      ],
+    }
+    const merged = mounted(URL_A)
+    const mergedPosted = speakingFrame(merged.container, sceneWith(['1']))
+    merged.rerender(asked(merged, URL_A, [1, 2, 3], 'e01#0'))
+    merged.rerender(asked(merged, sceneUrl(undefined, withLayer), [4, 5, 6], 'e02#0'))
+    flushMerge()
+    expect(frameSrc(merged.container)).toContain('#!+')
+    report(merged.container, withLayer)
+    expect(setViews(mergedPosted).at(-1)).toEqual({
+      type: 'coda:ng-set-view',
+      position: [4, 5, 6],
+    })
+  })
+
+  /**
+   * Two items framed alike: the second must open at its framing however the reader moved, so a
+   * new `focusFor` sends an equal camera again — and the same one never does.
+   */
+  it('sends an equal camera again when it is for something else', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const asked = (focusFor: string) =>
+      viewer(URL_A, [], view.onSelectionEdits, { focus: [1, 2, 3], focusFor })
+    view.rerender(asked('e05'))
+    view.rerender(asked('e05'))
+    view.rerender(asked('e06'))
+    const views = posted.mock.calls.filter(
+      ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
+    )
+    expect(views).toHaveLength(2)
+    expect(views[1]![0]).not.toHaveProperty('focusFor')
+  })
+
+  /**
+   * A camera sent into a document a navigation is about to replace can land before the restore,
+   * which resets it; so it waits, and the new document's report sends it.
+   */
+  it('holds a camera behind a navigation until the new document reports', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const views = () =>
+      posted.mock.calls.filter(
+        ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
+      )
+    view.rerender(viewer(URL_OTHER, [], view.onSelectionEdits, { focus: [4, 5, 6] }))
+    expect(views()).toHaveLength(0)
+    frameLoaded(view.container)
+    report(view.container, sceneWith(['1']))
+    expect(views()).toHaveLength(1)
+  })
+
+  it('lets a camera go once a held navigation comes back to the scene shown', () => {
+    const view = mounted(URL_A)
+    const posted = speakingFrame(view.container, sceneWith(['1']))
+    const views = () =>
+      posted.mock.calls.filter(
+        ([message]) => (message as { type?: string }).type === 'coda:ng-set-view',
+      )
+    fireEvent.mouseEnter(scaleBox(view.container)!)
+    view.rerender(viewer(URL_OTHER, [], view.onSelectionEdits)) // held for the pointer
+    view.rerender(viewer(URL_A, [], view.onSelectionEdits, { focus: [4, 5, 6] }))
+    expect(views()).toHaveLength(1)
   })
 
   /** Re-rendering with the same camera is not a new instruction. */

@@ -23,6 +23,7 @@
 
 import { isSegmentId } from '../../core/ids'
 import type { LayerAnnotations, LayerSelection, NgScene } from './scene'
+import { isNumberList, isPositive } from './scene'
 
 /**
  * Which of the card's updates a report describes — the number every navigation and every in-place
@@ -71,6 +72,12 @@ export interface FrameSegmentsMessage {
   layers: LayerSelection[]
   /** Local annotation layers' contents, replaced whole. Left out where none changed. */
   annotations?: LayerAnnotations[]
+  /**
+   * Set exactly these segments, dropping the reader's own picks the card has not seen
+   * (`keepUnseenChanges`). For a carried scene, whose picks are never recorded, moved on to what
+   * its segments are for (`CarriedScene.selectionFor`).
+   */
+  replace?: true
   update: number
 }
 
@@ -79,6 +86,7 @@ export function isFrameSegmentsMessage(data: unknown): data is FrameSegmentsMess
   return (
     Array.isArray(message?.['layers']) &&
     (message['annotations'] === undefined || Array.isArray(message['annotations'])) &&
+    (message['replace'] === undefined || message['replace'] === true) &&
     typeof message['update'] === 'number'
   )
 }
@@ -118,6 +126,12 @@ export interface FrameSetViewMessage {
   position: readonly number[]
   /** How much to frame, across. Omitted leaves the zoom exactly as the reader left it. */
   width?: number
+  /**
+   * The zoom itself, in neuroglancer's own terms, where the caller has it (an Eye Check item's
+   * `scale`): applied as given, and in place of `width`'s estimate for that panel.
+   */
+  projectionScale?: number
+  crossSectionScale?: number
 }
 
 export function isFrameSetViewMessage(data: unknown): data is FrameSetViewMessage {
@@ -125,13 +139,11 @@ export function isFrameSetViewMessage(data: unknown): data is FrameSetViewMessag
   const message = data as Partial<FrameSetViewMessage>
   return (
     message.type === FRAME_SET_VIEW_MESSAGE &&
-    Array.isArray(message.position) &&
+    isNumberList(message.position) &&
     message.position.length > 0 &&
-    message.position.every((v) => typeof v === 'number' && Number.isFinite(v)) &&
-    (message.width === undefined ||
-      (typeof message.width === 'number' &&
-        Number.isFinite(message.width) &&
-        message.width > 0))
+    (message.width === undefined || isPositive(message.width)) &&
+    (message.projectionScale === undefined || isPositive(message.projectionScale)) &&
+    (message.crossSectionScale === undefined || isPositive(message.crossSectionScale))
   )
 }
 
@@ -227,6 +239,12 @@ export interface FrameKeysMessage {
    * every CAVE card. Absent: off.
    */
   review?: boolean
+  /**
+   * The Eye Check card's keys (`eyeCheckKeyOf`) only while one is open: its choice letters are the
+   * review keys', and `G` is neuroglancer's multicut swap-group. `J` and `K` the frame claims
+   * always (`isPickKey`, `isSplitKey`). Absent: off.
+   */
+  eyeCheck?: boolean
 }
 
 const optionalFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
@@ -236,7 +254,8 @@ export function isFrameKeysMessage(data: unknown): data is FrameKeysMessage {
   return (
     typeof message?.['altDigits'] === 'boolean' &&
     optionalFlag(message['findPath']) &&
-    optionalFlag(message['review'])
+    optionalFlag(message['review']) &&
+    optionalFlag(message['eyeCheck'])
   )
 }
 
@@ -457,6 +476,76 @@ export type ReviewKey = keyof typeof REVIEW_KEY_CODES
 const REVIEW_KEY_OF = new Map<string, ReviewKey>(
   Object.entries(REVIEW_KEY_CODES).map(([key, code]) => [code, key as ReviewKey]),
 )
+
+/**
+ * The Eye Check card's choice keys, in the order a check's choices take them (`packs/seam/eyeCheck.ts`,
+ * `docs/seam-eye-check-plan.md`). Letters only (user, 2026-12-08), so **the review keys' own**: the
+ * same physical keys, claimed by the frame only while a card that answers them is open, and given
+ * to one card by `ui/cardKeys.ts` when both kinds are. `G` is neuroglancer's multicut swap-group, so
+ * it is taken from the frame only while such a card is open, as for the review cards. `U` is the
+ * review cards' Ignore and the Eye Check's undo, and `E` neuroglancer's rotation, so neither is a
+ * choice key; past five choices, a choice is a button only.
+ */
+export const EYE_CHECK_CHOICE_CODES: readonly string[] = [
+  REVIEW_KEY_CODES.accept,
+  REVIEW_KEY_CODES.reject,
+  REVIEW_KEY_CODES.ends,
+  REVIEW_KEY_CODES.unsure,
+  REVIEW_KEY_CODES.skip,
+]
+
+/**
+ * The Eye Check card's other keys (user, 2026-12-08; `docs/seam-eye-check-plan.md`): `J`/`K` the
+ * next and previous item (the pick and split keys, which the frame hands back always), `U` undo
+ * the last verdict, and `Enter` a note — neither bound by neuroglancer outside its own fields. By
+ * position (`code`).
+ */
+export const EYE_CHECK_ACTION_CODES = {
+  next: 'KeyJ',
+  previous: 'KeyK',
+  undo: 'KeyU',
+  note: 'Enter',
+} as const
+
+export type EyeCheckAction = keyof typeof EYE_CHECK_ACTION_CODES
+
+/** An Eye Check key: a choice key, by its code in `EYE_CHECK_CHOICE_CODES`, or an action. */
+export type EyeCheckKey = { readonly choice: string } | { readonly action: EyeCheckAction }
+
+const EYE_CHECK_ACTION_OF = new Map<string, EyeCheckAction>(
+  Object.entries(EYE_CHECK_ACTION_CODES).map(([action, code]) => [
+    code,
+    action as EyeCheckAction,
+  ]),
+)
+
+/** Which Eye Check key this is, where it is one, pressed bare. */
+export function eyeCheckKeyOf(event: KeyChord): EyeCheckKey | undefined {
+  if (!bare(event)) return undefined
+  if (EYE_CHECK_CHOICE_CODES.includes(event.code)) return { choice: event.code }
+  const action = EYE_CHECK_ACTION_OF.get(event.code)
+  return action ? { action } : undefined
+}
+
+/** What Enter presses where it has focus: a button, a link, a menu entry. */
+const PRESSED_BY_ENTER =
+  'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]'
+
+/**
+ * Whether this is Enter on a control Enter presses. The Eye Check's note leaves such a press to
+ * the control, in Coda's document and in a frame alike: a focused button keeps its own Enter.
+ */
+export function entersControl(event: {
+  readonly code: string
+  readonly target: unknown
+}): boolean {
+  return (
+    event.code === EYE_CHECK_ACTION_CODES.note &&
+    typeof Element !== 'undefined' &&
+    event.target instanceof Element &&
+    event.target.closest(PRESSED_BY_ENTER) !== null
+  )
+}
 
 /** Which review key this is, where it is one, pressed bare. */
 export function reviewKeyOf(event: KeyChord): ReviewKey | undefined {

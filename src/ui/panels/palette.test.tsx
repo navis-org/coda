@@ -360,12 +360,13 @@ describe('buildNodeItems', () => {
     const items = nodeItems({ type: T.dataset(), from: 'target' })
     const types = items.map((i) => i.nodeType)
     // Every dataset node outputs a Dataset, and nothing else does but BigClust Project, whose
-    // Scene is a datasource for the Neuroglancer node. Asked of the category rather than the id:
-    // a pack's dataset node is `pack:name` (`connectome:customDataset`).
+    // Scene is a datasource for the Neuroglancer node, and Eye Check, whose Dataset is the item's
+    // scene for it. Asked of the category rather than the id: a pack's dataset node is
+    // `pack:name` (`connectome:customDataset`).
     expect(types).toContain('dataset.malecns')
     expect(types).toContain('dataset.neuprint')
     const others = types.filter((t) => getNodeDef(t ?? '')?.category !== 'dataset')
-    expect(others).toEqual(['annotation:bigclust'])
+    expect(others).toEqual(['annotation:bigclust', 'seam:eyeCheck'])
     expect(byId(items, 'node:dataset.malecns').portId).toBe('dataset')
   })
 

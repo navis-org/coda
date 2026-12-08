@@ -16029,3 +16029,147 @@ select.annotate__input {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/*
+ * The Eye Check card (`ui/seam/EyeCheckBody.tsx`): a heading line, the question, the item, the
+ * answers, the tools, and the list taking what height is left. The list scrolls itself, so the
+ * card stays one column at any size and the answers never scroll away.
+ */
+.eye-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  height: 100%;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+/*
+ * On a canvas card the body is a flex row capped at its max height, which a percentage height
+ * cannot read; inheriting the cap keeps the column inside the card, and the list — the one part
+ * that shrinks — takes what is left and scrolls. Measured: without it the column was 501px in a
+ * 339px body, and the rows below the cut were out of reach.
+ */
+.coda-node__body > .eye-check {
+  max-height: inherit;
+}
+.eye-check__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.eye-check__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.eye-check__progress {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.eye-check__strip {
+  display: grid;
+}
+.eye-check__cell {
+  height: 10px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--border);
+  cursor: pointer;
+}
+.eye-check__cell[data-judged='other'] {
+  background: repeating-linear-gradient(45deg, var(--text-muted) 0 2px, transparent 2px 4px);
+}
+.eye-check__cell[data-current='yes'] {
+  outline: 1.5px solid var(--text-primary);
+  outline-offset: 1px;
+}
+/* `.legend__swatch`, the charts' own key, set inline before an answer's label. */
+.eye-check__swatch {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+.eye-check__question {
+  margin: 0;
+  font-size: 13px;
+}
+.eye-check__item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.eye-check__id {
+  font-family: var(--font-mono);
+}
+.eye-check__caption {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.eye-check__choices,
+.eye-check__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.eye-check__choice[aria-pressed='true'],
+.eye-check__tools .btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.eye-check__load {
+  display: flex;
+  gap: 4px;
+}
+.eye-check__url {
+  flex: 1 1 auto;
+}
+/* `.field--area`, taller: a whole item file is pasted here. */
+.eye-check__paste {
+  height: auto;
+  min-height: 80px;
+}
+.eye-check__list {
+  /* The rows' offsets are measured from here (`EyeCheckBody`'s scroll to the current row). */
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 80px;
+  flex: 1 1 auto;
+  border-top: 1px solid var(--border);
+}
+.eye-check__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.eye-check__list li[data-current='yes'] .eye-check__row {
+  background: var(--accent-soft);
+}
+.eye-check__verdict {
+  color: var(--text-muted);
+}
+.eye-check__legend {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}

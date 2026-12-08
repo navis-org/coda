@@ -16,8 +16,12 @@
  * Headless on purpose (no React, no store), so `shortcuts.test.ts` can read it without jsdom.
  */
 
-import type { ReviewKey } from '../data/neuroglancer/frameMessage'
-import { REVIEW_KEY_CODES } from '../data/neuroglancer/frameMessage'
+import type { EyeCheckAction, ReviewKey } from '../data/neuroglancer/frameMessage'
+import {
+  EYE_CHECK_ACTION_CODES,
+  EYE_CHECK_CHOICE_CODES,
+  REVIEW_KEY_CODES,
+} from '../data/neuroglancer/frameMessage'
 
 /**
  * A chord, stored by meaning rather than by glyph.
@@ -119,7 +123,24 @@ export function formatChord(chord: Chord, apple = isApplePlatform()): string {
 
 /** A review key's chord, read off the codes the card and the frame match it by. */
 function reviewChord(key: ReviewKey): [Chord] {
-  return [{ key: REVIEW_KEY_CODES[key].slice('Key'.length) }]
+  return [codeChord(REVIEW_KEY_CODES[key])]
+}
+
+/** A key code as the dialog spells it: `KeyQ` is `Q`, `Enter` is `⏎`. */
+function codeChord(code: string): Chord {
+  return {
+    key: code.startsWith('Key') ? code.slice('Key'.length) : code === 'Enter' ? '⏎' : code,
+  }
+}
+
+/** A key code as a card's button names it — the dialog's spelling, so the two never differ. */
+export function codeKeys(code: string, apple = isApplePlatform()): string {
+  return formatChord(codeChord(code), apple)
+}
+
+/** An Eye Check action's chord, read off the code the card and the frame match it by. */
+function eyeCheckChord(action: EyeCheckAction): [Chord] {
+  return [codeChord(EYE_CHECK_ACTION_CODES[action])]
 }
 
 /**
@@ -327,6 +348,38 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         chords: [{ key: 'J' }],
         label: 'Add the piece under the pointer to Proofread Merges',
         hint: 'In Neuroglancer: listed for its neuron and accepted',
+      },
+    ],
+  },
+  {
+    /*
+     * The Eye Check card's keys, bound by the card while it is mounted (`seam/eyeCheckKeys.ts`),
+     * and handed back by a neuroglancer frame (`FrameKeysMessage.eyeCheck`).
+     */
+    title: 'Eye Check',
+    note: 'With an Eye Check card open, in Neuroglancer too. An answer key gives that verdict and moves on to the next item without one.',
+    items: [
+      {
+        id: 'eye-check-choices',
+        chords: [
+          codeChord(EYE_CHECK_CHOICE_CODES[0]!),
+          ...EYE_CHECK_CHOICE_CODES.slice(1).map(codeChord),
+        ],
+        label: 'The answers, in the order the item file lists them',
+      },
+      { id: 'eye-check-next', chords: eyeCheckChord('next'), label: 'Next item' },
+      { id: 'eye-check-previous', chords: eyeCheckChord('previous'), label: 'Previous item' },
+      {
+        id: 'eye-check-undo',
+        chords: eyeCheckChord('undo'),
+        label: 'Take back the last verdict',
+        hint: 'And go back to its item',
+      },
+      {
+        id: 'eye-check-note',
+        chords: eyeCheckChord('note'),
+        label: 'Write a note on the item',
+        hint: 'Enter saves it, Esc leaves it',
       },
     ],
   },

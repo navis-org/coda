@@ -566,6 +566,10 @@ Eleven things that were each a way to get it wrong:
    (`tool-A`…`tool-Z`), so a verdict chord on Shift would take a reader's tools away; Spelunker's
    keybinds add `C F M`. Coda's own bare `D F H I M P` leave `G K Q T U W Y` free in both. A
    repeat is dropped in the frame, since a key handed back carries no `repeat`.
+   **Eye Check's keys** (`FrameKeysMessage.eyeCheck`, while one is open) are the same five letters
+   as its answers, `J`/`K`, `U` and `Enter`; `Enter` is left to a focused control in the frame as in
+   Coda (`entersControl`). Once handed back, which card gets a key is `ui/cardKeys.ts`'
+   ([ui-shell.md](ui-shell.md), "A third listener: card keys").
 
 11. **Coda's CAVE tokens are offered to neuroglancer as its credentials** (`src/ngframe/caveCredentials.ts`),
    so somebody signed in to Coda is not asked again inside the card. The frame's entry registers a
@@ -597,6 +601,42 @@ Limits: only the dataset's own segmentation layer is read back, so a neuron adde
 volume of a multi-volume scene (a BigClust project) is not seen; FlyWire's public segmentation
 fails in mainline and spelunker alike, upstream; and the exporters still refuse the node, so a
 `Selected` wired downstream blocks the notebook.
+
+### A scene carried on the dataset (Eye Check, 2026-12-08)
+
+A `Dataset` may carry its own scene (`DatasetValue.viewerScene`: a state, a camera, and what the
+camera is for), and the card then shows that scene rather than one a source publishes. Eye Check
+is the one producer; its source is the shared `carried-scene` (`data/neuroglancer/carriedScene.ts`),
+which offers `viewerScene` and nothing else, and whose Link opens in Spelunker (the demo build
+refuses `graphene://middleauth+`). The node's one question is `carriedSceneOf`. For such a scene:
+
+- **Its selections are its content** (`buildScene`'s `keepSceneSelections`): the card adds its
+  wired neurons and never clears the scene's own. Double-click edits are neither applied (`evaluate`
+  ignores `selectionEdits`) nor recorded, and no view is saved, every item bringing its own — the
+  last two by giving the viewer no `datasetId` (`frameDatasetId`), which also means an update that
+  cannot go in place sends the whole layer list.
+- **Its camera goes as neuroglancer's own scales** (`FrameSetViewMessage.projectionScale` /
+  `crossSectionScale`), never written into the link: a camera in the scene would make every item a
+  navigation. A new `cameraFor` re-sends an equal camera. **The zoom goes only when what it is for
+  changes** (`CarriedScene.zoomFor`, the viewer's `focusZoomFor`), or to a document that has not
+  had it; otherwise the camera moves and the reader's own zoom stays. Eye Check sets it per item
+  under `Reset zoom`, else per press of Back to start (user, 2026-12-08).
+- **A reader's picks go when what the segments are for changes** (`CarriedScene.selectionFor`, the
+  viewer's prop of that name). The frame keeps a pick the card has not seen through every in-place
+  update (`keepUnseenChanges`), which a card that records picks then reads back; a carried scene
+  records none, so a segment double-clicked on one item stayed on every item after it. On a new
+  tag the viewer sends the scene's segments with `replace: true` (`FrameSegmentsMessage`), every
+  segmentation layer, so an item whose segments equal the last one's still drops them — inside the
+  move's own in-place update where there is one (one message, one report), else on its own. A tag
+  changed on the same scene and camera is the rule switching and sends nothing; a navigation sets
+  the tag, since restoring `layers` drops every pick anyway. Eye Check tags per item, or per check
+  under `Keep added segments` (user, 2026-12-08).
+- **The camera waits for its scene.** It is read off the live input while the link is the node's
+  last run, so `frameFraming` sends it only once the link lists the item's segments and its local
+  annotations (`linkShows`), and the viewer holds it behind a navigation until the frame reports
+  (`HeldFrame.awaitingReport`). Without both, the next item's camera landed on the last item's
+  segments. A move between items takes about 0.7 s in place, every layer object kept (`pnpm probe:eye-check`,
+  Chrome); the full record is in [seam-eye-check-plan.md](seam-eye-check-plan.md).
 
 ### The segment under the pointer (user, 2026-11-19)
 

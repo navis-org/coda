@@ -24,6 +24,9 @@ const NO_EMITTER: Record<string, string> = {
   'seam:reviewOrphans':
     'A review card: what it publishes is the reader\u2019s verdicts, which the Verdicts output ' +
     'already is. There is nothing for a notebook to compute.',
+  'seam:eyeCheck':
+    'A review card: what it publishes is the reader\u2019s verdicts, which the Verdicts output ' +
+    'already is, and a scene for the Neuroglancer card. There is nothing for a notebook to compute.',
   'seam:findParents':
     'Runs Find Open Ends and Find Merge Candidates on every piece of a chain, so it has neither ' +
     'node\u2019s emitter for the same reasons: each would be a second implementation checked ' +

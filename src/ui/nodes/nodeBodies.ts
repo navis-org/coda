@@ -22,6 +22,7 @@ import { AnnotateBody } from './AnnotateBody'
 import { GalleryBody } from '../cortex/GalleryBody'
 import { ReviewBody } from '../seam/ReviewBody'
 import { OrphanBody } from '../seam/OrphanBody'
+import { EyeCheckBody } from '../seam/EyeCheckBody'
 import type { ComponentType } from 'react'
 
 import type { GraphNode } from '../../core/graph'
@@ -152,6 +153,12 @@ export const NODE_BODIES: Record<string, NodeBodyEntry> = {
     expandable: true,
     resizable: true,
     drawsInputs: true,
+  },
+  // The list and the answers; the scene is the Neuroglancer card's. No inputs to draw.
+  'seam:eyeCheck': {
+    Component: EyeCheckBody,
+    expandable: true,
+    resizable: true,
   },
   /*
    * Not `expandable`: the readout is one line and the fields are three, so an overlay of it would

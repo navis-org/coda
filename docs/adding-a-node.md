@@ -360,6 +360,11 @@ Three rules:
 - **The body still uses real params.** It reads `node.params` and writes through `setParam`, so
   everything it changes is saved, undoable and part of the provenance key. Params it manages
   itself should be marked `advanced` so they do not also appear as fields in the inspector.
+  **A param marked `unrecorded` (a cursor, a camera) is an undo step anyway when written through
+  `setParams`**: only `setParam` honours the flag. Hit twice: Proofread Merges' `merges` record
+  (`seam-merge-plan.md`), then Eye Check's moves, where every J/K became a Ctrl+Z step that undid
+  nothing visible. A write pairing an unrecorded param with a recorded one (a verdict and the move
+  after it) is one step.
 - **It renders in the card *and* in the full-size overlay** from one prop bundle, distinguished
   only by `compact`. Design for both, or it ships working in one — and set `expandable: true`
   only if there is something worth enlarging, since that is what puts the button on the node.

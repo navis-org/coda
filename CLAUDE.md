@@ -112,6 +112,8 @@ rule belongs to one area, its record is in that area's doc.
   reports "Data source is not registered" — which reads as a data problem.
 - **Whole-string patterns are anchored, in one place** — `anchoredPattern` (`data/terms.ts`),
   matching Neo4j's `=~`: `LC.*` matches `LC4`, not `LPLC1`. Don't "fix" this.
+- **`setParams` never skips history; only `setParam` honours `unrecorded`.** See
+  [docs/adding-a-node.md](docs/adding-a-node.md) (node bodies).
 - **One `fetchText` (`src/data/fetchText.ts`)** for any credential-less cross-origin read that must
   tell unreachable from CORS-refused (GET, or POST via `init`). Don't copy it.
 - **`parseMarkdown`'s extended kinds (`{ extended: true }`) are opt-in as a safety property** —
@@ -446,6 +448,8 @@ rule belongs to one area, its record is in that area's doc.
   acknowledged, never the size.
 - **`overflow-y: auto` clips the other axis too**: a `Dropdown` with a flyout passes `flyouts`. A
   shortcut glyph is stored by meaning (`src/ui/shortcuts.ts`, `formatChord`); `Editor.tsx` owns the bindings.
+- **A card's bare-letter keys go through `ui/cardKeys.ts`, never its own `keydown` listener** — cards
+  share letters, and the first-mounted listener took them all.
 - **A message naming a remedy renders through `IssueText`**, with `user-select: text` *and* `nodrag`;
   the visible text is the href, `http`/`https` only.
 - **Nothing opens a dialog during a tour** (`isTourActive()`, else the status bar). A tour anchor
@@ -624,6 +628,7 @@ Each is a design record: what was tried, what was measured, which failures are s
 - [comparative.md](docs/comparative.md) — two connectomes in one table. **`Match Cell Types` derives
   every correspondence** (hand-written ones go in a downstream `Relabel`), and the one user assertion
   is a separate pass over what it left empty, never a relaxed `coversAll`.
+- [eye-check.md](docs/eye-check.md) — the agents' guide to an Eye Check and its `verdicts` (not a design record).
 - [neuronbridge.md](docs/neuronbridge.md), [dotmotif.md](docs/dotmotif.md),
   [annotations.md](docs/annotations.md), [catmaid_vfb.md](docs/catmaid_vfb.md) — single features.
 - [export.md](docs/export.md) — notebook and R Markdown exporters, refusals, goldens.

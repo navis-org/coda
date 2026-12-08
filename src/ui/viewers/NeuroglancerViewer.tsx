@@ -73,7 +73,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { createPortal } from 'react-dom'
 import type { FormEvent } from 'react'
 
-import type { TableValue } from '../../core/values'
+import type { NgCamera, TableValue } from '../../core/values'
 import type { NgScene, ViewerKind } from '../../data/neuroglancer/scene'
 import {
   parseSceneUrl,
@@ -91,6 +91,7 @@ import {
   selectionLayerName,
   inPlaceChanges,
   layerListing,
+  segmentSelections,
   sceneUrlBase,
 } from '../../data/neuroglancer/scene'
 import type { FrameSegmentsMessage } from '../../data/neuroglancer/frameMessage'
@@ -120,7 +121,7 @@ import { useLatest } from '../useLatest'
 import { useOfferedPack } from '../packSwitches'
 import { useGraphStore } from '../../store/graphStore'
 import { setHoveredSegment } from './segmentHover'
-import { useReviewCardOpen } from '../seam/reviewKeys'
+import { useCardKindOpen } from '../cardKeys'
 import { useSplitKey } from '../seam/splitKey'
 import type { SplitCard, SplitTarget } from '../seam/splitSession'
 import { RootRegistry } from './persistentRoots'
@@ -160,6 +161,29 @@ export interface NeuroglancerViewerProps {
    * right answer for a caller that only means "look over there".
    */
   focusWidth?: number | undefined
+  /**
+   * The zoom around `focus` in neuroglancer's own scales, where the caller has them (a carried
+   * scene's camera, `DatasetValue.viewerScene`): sent as they are, in place of `focusWidth`'s
+   * estimate for that panel.
+   */
+  focusScales?: Pick<NgCamera, 'projectionScale' | 'crossSectionScale'> | undefined
+  /**
+   * What the camera is for (an Eye Check item): a new value sends the camera again even where it
+   * equals the last one sent. Never sent to the frame.
+   */
+  focusFor?: string | undefined
+  /**
+   * What the zoom is for: `focusScales` are sent only when this changes, or to a document that
+   * has not had them yet; otherwise the camera moves and keeps whatever zoom the reader chose.
+   * Absent, the scales go with every camera. Never sent to the frame.
+   */
+  focusZoomFor?: string | undefined
+  /**
+   * What the scene's segments are for (`CarriedScene.selectionFor`): when this changes, the frame
+   * is told to show exactly the scene's segments, dropping any the reader picked. Absent, the
+   * reader's picks the card has not yet seen survive every update. Never sent to the frame.
+   */
+  selectionFor?: string | undefined
   /** The table the colours were resolved from. Only the legend needs it. */
   neurons?: TableValue | undefined
   color: ColorSpec
@@ -306,6 +330,19 @@ interface HeldFrame {
   loaded: boolean
   /** The last camera this card asked the frame for, so an unchanged one is not re-sent. */
   focused: string | undefined
+  /** The `focusZoomFor` whose scales this document was last sent. */
+  zoomedFor?: string
+  /**
+   * The `selectionFor` this document's segments were last set for, and the scene and camera it was
+   * set with: a new tag on the same scene and camera is the rule changing, not a move.
+   */
+  selectedFor?: { tag: string; scene: NgScene; focus: string | undefined }
+  /**
+   * A navigation has been sent and its document has not yet reported. A camera sent meanwhile can
+   * reach the frame before the restore that follows the navigation, which then resets it (a
+   * carried scene names no camera), so the camera waits for the report, which sends it.
+   */
+  awaitingReport: boolean
   /** Where its live state is remembered once the frame is gone — the leasing surface's `viewerId`. */
   memoKey: string | undefined
   /**
@@ -319,11 +356,8 @@ interface HeldFrame {
    * a report can say which one it describes (`FRAME_UPDATE_KEY`).
    */
   sent: number
-  /** Whether this document was last told ⌥1–9 are Coda's (`FrameKeysMessage`). */
-  claimsAltDigits?: boolean
-  /** And whether F is Coda's find path here (`FrameKeysMessage.findPath`). */
-  claimsFindPath?: boolean
-  claimsReview?: boolean
+  /** Which keys this document was last told are Coda's: the `FrameKeysMessage` sent, as text. */
+  claimed?: string
 }
 
 /**
@@ -336,9 +370,9 @@ function forgetDocument(held: HeldFrame): void {
   held.speaksFor = undefined
   // A fresh document opens at the scene's own framing, so whatever we last asked for is gone.
   held.focused = undefined
-  held.claimsAltDigits = undefined
-  held.claimsFindPath = undefined
-  held.claimsReview = undefined
+  held.zoomedFor = undefined
+  held.selectedFor = undefined
+  held.claimed = undefined
 }
 
 function createFrame(): { host: HTMLElement; root: HeldFrame } {
@@ -352,6 +386,7 @@ function createFrame(): { host: HTMLElement; root: HeldFrame } {
     applied: undefined,
     loaded: false,
     focused: undefined,
+    awaitingReport: false,
     memoKey: undefined,
     speaksFor: undefined,
     sent: 0,
@@ -429,6 +464,10 @@ export function NeuroglancerViewer({
   url,
   focus,
   focusWidth,
+  focusScales,
+  focusFor,
+  focusZoomFor,
+  selectionFor,
   neurons,
   color,
   scale = 1,
@@ -573,6 +612,115 @@ export function NeuroglancerViewer({
     if (saved && datasetId && saved.dataset !== datasetId) onSavedViewRef.current?.('')
   }, [savedView, datasetId, onSavedViewRef])
 
+  /*
+   * The camera a card asked for — see `focus` on the props.
+   *
+   * Its own effect rather than a line in the scene update, because the two are not the same
+   * question and do not change together: a queue can move the camera without touching the
+   * selection, and change the selection without moving the camera. Keyed on what was last sent
+   * so a re-render that changes nothing sends nothing, and gated on `speaksFor`, which is the
+   * frame saying it is Coda's own and can hear this at all.
+   */
+  // The place, and the zoom apart from it: the zoom is left out where it is not for anything new.
+  const place: FrameSetViewMessage | undefined = focus
+    ? {
+        type: FRAME_SET_VIEW_MESSAGE,
+        position: [...focus],
+        ...(focusWidth !== undefined ? { width: focusWidth } : {}),
+      }
+    : undefined
+  const zoom: Pick<FrameSetViewMessage, 'projectionScale' | 'crossSectionScale'> = {
+    ...(focusScales?.projectionScale !== undefined
+      ? { projectionScale: focusScales.projectionScale }
+      : {}),
+    ...(focusScales?.crossSectionScale !== undefined
+      ? { crossSectionScale: focusScales.crossSectionScale }
+      : {}),
+  }
+  // What was asked for, as a comparable string: a re-render asking for the same camera sends nothing.
+  const focusKey = place ? JSON.stringify([place, zoom, focusFor]) : undefined
+  const focusRef = useLatest({ place, zoom, key: focusKey, zoomFor: focusZoomFor })
+  /**
+   * Whether the frame can be told something about the scene now: it is Coda's own, and no scene is
+   * still on its way — a navigation held for the pointer, or one sent and not yet reported. Either
+   * way the report after it tells it again.
+   */
+  const frameReady = (kept: HeldFrame) =>
+    !heldRef.current && !kept.awaitingReport && kept.speaksFor !== undefined
+  const tellFocus = (kept: HeldFrame) => {
+    const { place, zoom, key, zoomFor } = focusRef.current
+    if (!place || !frameReady(kept)) return
+    /*
+     * The same camera with only what its zoom is for changed (`Reset zoom` switched): nothing
+     * moves now — the reader's view stays — and the next move follows the new rule.
+     */
+    if (kept.focused === key) {
+      if (kept.zoomedFor !== undefined) kept.zoomedFor = zoomFor
+      return
+    }
+    kept.focused = key
+    // The zoom only where it is for something new: else the reader's own zoom stays.
+    const keepZoom = zoomFor !== undefined && kept.zoomedFor === zoomFor
+    // Spent with the first camera this document is sent, zoom or not: a first item with none
+    // opens at the scene's own, and that is the zoom the reader then makes theirs.
+    kept.zoomedFor = zoomFor
+    const sent: FrameSetViewMessage = keepZoom ? place : { ...place, ...zoom }
+    kept.frame.contentWindow?.postMessage(sent, window.location.origin)
+  }
+  const tellFocusRef = useLatest(tellFocus)
+
+  /*
+   * The reader's picks, dropped when what the segments are for changes (`selectionFor`). The frame
+   * keeps a pick the card has not seen through every in-place update (`keepUnseenChanges`), which a
+   * card that records picks then reads back; a carried scene records none, so without this a
+   * segment double-clicked on one item stays on every item after it.
+   */
+  const selectionRef = useLatest({ tag: selectionFor, focus: focusKey })
+  /**
+   * Whether an update to `scene` drops the reader's picks: a new tag on another scene or camera. The
+   * same scene and camera with only the tag changed is the rule switching, and nothing goes now.
+   */
+  const dropsPicks = (kept: HeldFrame, scene: NgScene) => {
+    const { tag, focus } = selectionRef.current
+    const was = kept.selectedFor
+    return (
+      tag !== undefined &&
+      was !== undefined &&
+      was.tag !== tag &&
+      (was.scene !== scene || was.focus !== focus)
+    )
+  }
+  /** Note the tag as set, for `scene` and the camera now. */
+  const markSelected = (kept: HeldFrame, scene: NgScene) => {
+    const { tag, focus } = selectionRef.current
+    kept.selectedFor = tag === undefined ? undefined : { tag, scene, focus }
+  }
+  /*
+   * A move usually carries the drop in its own in-place update (the scene effect, below); this is
+   * for a new tag that came without one — an item drawn as the last, or a tag ahead of its link.
+   */
+  const tellSelection = (kept: HeldFrame) => {
+    const scene = kept.applied?.scene
+    const { tag } = selectionRef.current
+    if (tag === undefined || !scene || !frameReady(kept)) return
+    // The same tag: only the scene and camera it now stands for, so the rule switched after Back to
+    // start is still read as a switch.
+    if (kept.selectedFor?.tag === tag) return markSelected(kept, scene)
+    const drop = dropsPicks(kept, scene)
+    markSelected(kept, scene)
+    const layers = drop ? segmentSelections(scene) : []
+    if (layers.length === 0) return
+    const message: FrameSegmentsMessage = {
+      type: FRAME_SEGMENTS_MESSAGE,
+      layers,
+      replace: true,
+      update: ++kept.sent,
+    }
+    kept.frame.contentWindow?.postMessage(message, window.location.origin)
+  }
+  const tellSelectionRef = useLatest(tellSelection)
+  const selectionHelpers = useLatest({ dropsPicks, markSelected })
+
   useEffect(() => {
     const kept = leaseRef.current?.root
     if (!kept || !url) return
@@ -588,6 +736,16 @@ export function NeuroglancerViewer({
     // `viewerKind` is a pure function of the URL that is already being compared.
     const was = kept.applied
     const sameScene = was?.url === url && was.base === target && was.viewerType === viewerType
+    /*
+     * Back to the scene already shown: a navigation held for the pointer is no longer wanted, and
+     * the camera held back behind it (`tellFocus`) can go now — else every camera after it waits
+     * for a scene change that is not coming.
+     */
+    if (sameScene && heldRef.current) {
+      heldRef.current = false
+      tellFocusRef.current(kept)
+      tellSelectionRef.current(kept)
+    }
     if (sameScene && was.layerPanel === layerBar) return
 
     /*
@@ -596,9 +754,14 @@ export function NeuroglancerViewer({
      * a scene of nothing but the bar.
      */
     if (sameScene && kept.loaded) {
+      /*
+       * Numbered as the update a report is still awaited for, where one is: the bar changes no
+       * layer, so the frame reports nothing new, and a fresh number would leave the navigation's
+       * report out of date and the camera waiting on it for good (`awaitingReport`).
+       */
       kept.frame.src = patchUrl(
         sameOriginViewer(was.base) ?? was.base,
-        withUpdate(layerPanelPatch(layerBar), nextUpdate()),
+        withUpdate(layerPanelPatch(layerBar), kept.awaitingReport ? kept.sent : nextUpdate()),
       )
       kept.applied = { ...was, layerPanel: layerBar }
       return
@@ -622,21 +785,28 @@ export function NeuroglancerViewer({
     ) {
       const inPlace = inPlaceChanges(was.scene, split.scene)
       if (inPlace) {
-        const { segments, annotations } = inPlace
+        const { annotations } = inPlace
+        // A move dropping the reader's picks sets every segmentation layer exactly, in this one update.
+        const replace = inPlace.whole && selectionHelpers.current.dropsPicks(kept, split.scene)
+        const segments = replace ? segmentSelections(split.scene) : inPlace.segments
         const sent = segments.length > 0 || annotations.length > 0
         if (sent) {
           const message: FrameSegmentsMessage = {
             type: FRAME_SEGMENTS_MESSAGE,
             layers: segments,
             ...(annotations.length > 0 ? { annotations } : {}),
+            ...(replace ? { replace } : {}),
             update: nextUpdate(),
           }
           kept.frame.contentWindow?.postMessage(message, window.location.origin)
         }
         if (inPlace.whole) {
           kept.applied = { ...was, url, scene: split.scene }
-          // A navigation held for the pointer is superseded: this is the scene to show now.
+          selectionHelpers.current.markSelected(kept, split.scene)
+          // A navigation held for the pointer is superseded: this is the scene to show now, and the
+          // camera held back behind it (`tellFocus`) can go after it.
           heldRef.current = false
+          tellFocusRef.current(kept)
           return
         }
         /*
@@ -760,6 +930,10 @@ export function NeuroglancerViewer({
        * because the effect sees the same `focus` it already sent.
        */
       kept.focused = undefined
+      // A full navigation opens at the scene's own framing, so the zoom has to be sent again too. A
+      // merge patch keeps the live camera (`scenePatchUrl`), and with it the reader's own zoom.
+      if (!canMerge) kept.zoomedFor = undefined
+      kept.awaitingReport = true
       kept.applied = {
         url,
         base: target,
@@ -768,6 +942,8 @@ export function NeuroglancerViewer({
         viewerType,
         layerPanel: layerBar,
       }
+      // Restoring `layers`, merge or not, sets every segment as listed: no pick of the reader's stays.
+      selectionHelpers.current.markSelected(kept, split.scene)
     }
 
     /*
@@ -797,6 +973,9 @@ export function NeuroglancerViewer({
     layerBar,
     savedViewRef,
     resync,
+    tellFocusRef,
+    selectionHelpers,
+    tellSelectionRef,
   ])
 
   /** The scene sent that a replaced root was last said for (`rootEdits.ts`), so it is said once. */
@@ -860,62 +1039,38 @@ export function NeuroglancerViewer({
   const claimAltDigits = useGraphStore((s) => s.dashboardOpen)
   const claimFindPath = useOfferedPack()('seam') && splitTarget !== undefined
   // The review keys only while a Proofread Merges card is open: `G` is neuroglancer's own too.
-  const claimReview = useReviewCardOpen()
+  const claimReview = useCardKindOpen('review')
+  // The Eye Check keys only while one is open: its letters are the review keys'.
+  const claimEyeCheck = useCardKindOpen('eyeCheck')
   const claimRef = useLatest({
     altDigits: claimAltDigits,
     findPath: claimFindPath,
     review: claimReview,
+    eyeCheck: claimEyeCheck,
   })
   const tellKeys = (kept: HeldFrame) => {
-    const { altDigits, findPath, review } = claimRef.current
-    if (
-      kept.speaksFor === undefined ||
-      (kept.claimsAltDigits === altDigits &&
-        kept.claimsFindPath === findPath &&
-        kept.claimsReview === review)
-    ) {
-      return
-    }
-    kept.claimsAltDigits = altDigits
-    kept.claimsFindPath = findPath
-    kept.claimsReview = review
-    const message: FrameKeysMessage = { type: FRAME_KEYS_MESSAGE, altDigits, findPath, review }
+    const message: FrameKeysMessage = { type: FRAME_KEYS_MESSAGE, ...claimRef.current }
+    const claimed = JSON.stringify(message)
+    if (kept.speaksFor === undefined || kept.claimed === claimed) return
+    kept.claimed = claimed
     kept.frame.contentWindow?.postMessage(message, window.location.origin)
   }
   const tellKeysRef = useLatest(tellKeys)
   useEffect(() => {
     const kept = leaseRef.current?.root
     if (kept) tellKeysRef.current(kept)
-  }, [claimAltDigits, claimFindPath, claimReview, claimRef, tellKeysRef])
+  }, [claimAltDigits, claimFindPath, claimReview, claimEyeCheck, claimRef, tellKeysRef])
 
-  /*
-   * The camera a card asked for — see `focus` on the props.
-   *
-   * Its own effect rather than a line in the scene update, because the two are not the same
-   * question and do not change together: a queue can move the camera without touching the
-   * selection, and change the selection without moving the camera. Keyed on what was last sent
-   * so a re-render that changes nothing sends nothing, and gated on `speaksFor`, which is the
-   * frame saying it is Coda's own and can hear this at all.
-   */
-  const focusKey = focus ? `${focus.join(',')}@${focusWidth ?? ''}` : undefined
-  const focusRef = useLatest(focusKey)
-  const tellFocus = (kept: HeldFrame) => {
-    const wanted = focusRef.current
-    if (!wanted || kept.speaksFor === undefined || kept.focused === wanted) return
-    kept.focused = wanted
-    const [at, width] = wanted.split('@')
-    const message: FrameSetViewMessage = {
-      type: FRAME_SET_VIEW_MESSAGE,
-      position: at!.split(',').map(Number),
-      ...(width ? { width: Number(width) } : {}),
-    }
-    kept.frame.contentWindow?.postMessage(message, window.location.origin)
-  }
-  const tellFocusRef = useLatest(tellFocus)
   useEffect(() => {
     const kept = leaseRef.current?.root
     if (kept) tellFocusRef.current(kept)
-  }, [focusKey, tellFocusRef])
+  }, [focusKey, focusZoomFor, tellFocusRef])
+
+  // After the camera, so a move's new camera is what the tag is set with (`HeldFrame.selectedFor`).
+  useEffect(() => {
+    const kept = leaseRef.current?.root
+    if (kept) tellSelectionRef.current(kept)
+  }, [selectionFor, url, focusKey, tellSelectionRef])
 
   /*
    * Bound whether or not this surface can write: a report is also how the frame says it is Coda's
@@ -957,6 +1112,7 @@ export function NeuroglancerViewer({
         // Only from a report of the latest update: a late one from the document before a
         // navigation would vouch for a document that has not reported.
         kept.speaksFor = kept.applied?.base
+        kept.awaitingReport = false
         tellKeysRef.current(kept)
         /*
          * And the camera, for the same reason the keys are re-told here: a message sent before
@@ -967,6 +1123,7 @@ export function NeuroglancerViewer({
          */
         tellFocusRef.current(kept)
         handlers.current.foldScene(event.data.state, true)
+        tellSelectionRef.current(kept)
       } else if (isFrameUnappliedMessage(event.data) && kept.applied) {
         // The frame could not set the selection in place: stop trying, and navigate instead.
         kept.speaksFor = undefined
@@ -979,7 +1136,7 @@ export function NeuroglancerViewer({
       window.removeEventListener('message', listen)
       if (hoveredFrom) setHoveredSegment(hoveredFrom, undefined)
     }
-  }, [handlers, tellKeysRef, tellFocusRef])
+  }, [handlers, tellKeysRef, tellFocusRef, tellSelectionRef])
 
   const [pasting, setPasting] = useState(false)
   const readLink = (event: FormEvent<HTMLFormElement>) => {

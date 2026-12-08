@@ -33,24 +33,15 @@ import type {
   PlaceSegmentsRequest,
   SegmentPlacement,
   SourceCapabilities,
-  SourceSchemas,
   ViewerSceneRequest,
 } from '../source'
-import { ID_ONLY, NO_CAPABILITIES, getSource, registerSource } from '../source'
+import { ID_ONLY_SCHEMAS, NO_CAPABILITIES, getSource, registerSource } from '../source'
 import type { NeuroglancerSpec, ProjectInfo } from './info'
 import type { ProjectRef } from './project'
 import { isAddress, peekProject, projectKey, readMeta, readProjectSummary } from './project'
 
 /** The one dataset a scene source has. Its layers are named by the project's own datasets. */
 export const SCENE_DATASET = 'scene'
-
-const SCHEMAS: SourceSchemas = {
-  neurons: ID_ONLY,
-  connectivity: ID_ONLY,
-  roiCounts: ID_ONLY,
-  morphology: ID_ONLY,
-  synapses: ID_ONLY,
-}
 
 /** A scene and nothing else: every question but the viewer is refused at edit time. */
 const CAPABILITIES: SourceCapabilities = { ...NO_CAPABILITIES, viewerScene: true }
@@ -210,7 +201,7 @@ class BigClustSceneSource implements DataSource {
   readonly id: string
   readonly label: string
   readonly capabilities = CAPABILITIES
-  readonly schemas = SCHEMAS
+  readonly schemas = ID_ONLY_SCHEMAS
   private readonly project: ProjectRef
   private readonly refresh: number
 

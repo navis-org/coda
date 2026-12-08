@@ -46,6 +46,7 @@
     "probe:heatmap-select": "node scripts/probe-heatmap-select.mjs",
     "probe:viewer3d-switch": "node scripts/probe-viewer3d-switch.mjs",
     "probe:neuroglancer-select": "node scripts/probe-neuroglancer-select.mjs",
+    "probe:eye-check": "node scripts/probe-eye-check.mjs",
     "check:mirror": "python3 scripts/check-mirror.py",
     "probe:helpers": "python3 scripts/probe-py-helpers.py",
     "probe:catmaid": "EXPORT_LIVE=catmaid vitest run src/export/live.test.ts && python3 scripts/probe-export-live.py catmaid && Rscript scripts/probe-export-live.R catmaid",

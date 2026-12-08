@@ -47,12 +47,12 @@ import type { BackgroundChoice } from './viewer3dScene'
 import { NeuroglancerViewer } from './NeuroglancerViewer'
 import type { FrameTarget } from '../../nodes/output/neuroglancer'
 import {
-  CONTROL_FRAME_NM,
-  controlFocusNm,
+  frameFraming,
   frameTarget,
   keepsHidden,
+  frameDatasetId,
 } from '../../nodes/output/neuroglancer'
-import { parseSceneUrl, sceneVoxelNm, selfHostedViewer } from '../../data/neuroglancer/scene'
+import { selfHostedViewer } from '../../data/neuroglancer/scene'
 import { widthModeOf } from '../../nodes/output/viewer3d'
 import { DatasetSummaryViewer } from './DatasetSummaryViewer'
 import { NetworkMetricsViewer } from './NetworkMetricsViewer'
@@ -1029,20 +1029,8 @@ const VIEWERS: Record<string, ViewerEntry> = {
        */
       const dataset = inputValues?.dataset
       const extra = inputValues?.layers
-      /*
-       * Where a `Control` wire is pointing the camera. Read here rather than in `evaluate`
-       * because a camera is not part of a scene: a scene whose `position` changed is a scene
-       * pointed somewhere else, and re-navigates. Converted from nanometres with the scene's own
-       * `dimensions`, which the URL already carries — so a controller says where in the units
-       * every caller has, and nothing has to fetch to find out how big a voxel is.
-       */
-      const control = inputValues?.control
-      const focusNm = controlFocusNm(isTableValue(control) ? control : undefined)
-      const voxel = focusNm ? sceneVoxelNm(parseSceneUrl(asString(value)) ?? {}) : undefined
-      const focus = focusNm && voxel ? focusNm.map((nm, i) => nm / voxel[i]!) : undefined
-      // Across the coarsest axis's units, so the span is the same physical distance whichever
-      // axis a scene samples most coarsely.
-      const focusWidth = voxel ? CONTROL_FRAME_NM / Math.max(...voxel) : undefined
+      // Where a Control wire, or a carried scene's camera, points the frame: the viewer's own props.
+      const framing = frameFraming(inputValues?.control, dataset, asString(value))
       // What the frame opens — `Viewer type` and `Viewer`. The link (`value`) is the datastack's.
       const target = frameTarget(params)
       return (
@@ -1052,8 +1040,7 @@ const VIEWERS: Record<string, ViewerEntry> = {
           // The card itself, so a split's new roots go into its neurons — where it can write them.
           splitCard={onParamChange ? { docId: workflowId, nodeId: node.id } : undefined}
           url={asString(value)}
-          focus={focus}
-          focusWidth={focusWidth}
+          {...framing}
           neurons={isTableValue(neurons) ? neurons : undefined}
           color={readColorSpec('segment', params, ctx.column)}
           scale={Number(params.uiScale)}
@@ -1072,7 +1059,7 @@ const VIEWERS: Record<string, ViewerEntry> = {
           viewerType={target.flavour}
           frameViewer={frameBase(target)}
           keepHidden={keepsHidden(params)}
-          datasetId={dataset?.kind === 'dataset' ? dataset.datasetId : undefined}
+          datasetId={frameDatasetId(dataset)}
           extraLayers={extra?.kind === 'layers' ? extra.items.length : 0}
           // The node's key within its workflow, so the card and the overlay are one continuous
           // viewer session rather than two: the frame itself is kept under it, and its whole state
