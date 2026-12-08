@@ -72,6 +72,8 @@ let opening = true
 
 window.addEventListener('hashchange', () => {
   // Neuroglancer restores the state on this same event, so a report after it describes this update.
+/** Post the layers at the next settle even if unchanged; set by `reportChanges`, in a frame only. */
+let reportRestore = () => {}
   applied = hashUpdate() ?? applied
   // A merge (`#!+`) restores only the keys it names. Anything else is a navigation, and opens.
   const merge = window.location.hash.startsWith('#!+')
@@ -82,6 +84,9 @@ window.addEventListener('hashchange', () => {
 })
 if (window.parent !== window) {
   reportChanges(viewer)
+  // Every restore is answered: the card holds the camera and the picks until a report of this
+  // update arrives (`awaitingReport`).
+  reportRestore()
   reportHover(viewer)
 }
 
@@ -95,7 +100,7 @@ function reportChanges(ng: typeof viewer): void {
   // This origin only: a state can name private sources.
   const post = (message: FrameStateMessage | FrameViewMessage) =>
     window.parent.postMessage(message, window.location.origin)
-  ng.state.changed.add(() => {
+  const settle = () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
       // The layers only when they moved, from the JSON the hash binding has already built.
@@ -123,7 +128,18 @@ function reportChanges(ng: typeof viewer): void {
         post({ type: FRAME_VIEW_MESSAGE, view, update: applied })
       }
     }, SETTLE_MS)
-  })
+  }
+  ng.state.changed.add(settle)
+  /*
+   * Not left to the generation check above. Measured 2026-12-08, neuroglancer moves the layers'
+   * generation on every restore of `layers`, identical or not, so a merge reports either way; this
+   * keeps it so for a merge that names no layers, or a neuroglancer that stops doing that, where the
+   * card would otherwise wait for good.
+   */
+  reportRestore = () => {
+    posted = -1
+    settle()
+  }
 }
 
 /** How often, at most, the segment under the pointer is posted: often enough to follow a sweep. */

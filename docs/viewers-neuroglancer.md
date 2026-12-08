@@ -427,7 +427,11 @@ Eleven things that were each a way to get it wrong:
 2. **The frame posts; nothing polls.** Neuroglancer writes its hash with `replaceState`, which fires
    no event, so `src/ngframe/main.ts` posts its state (`frameMessage.ts`) when the **layers**
    subtree's generation moves — a camera drag posts nothing — and reuses the JSON the hash binding
-   already built (`getCachedJson`) rather than serialising a 38 kB state twice.
+   already built (`getCachedJson`) rather than serialising a 38 kB state twice. Every `hashchange`
+   also forces one post (`reportRestore`), since a card holding its camera behind a navigation
+   (`awaitingReport`) waits for a report of that update. Measured 2026-12-08 in Chrome: restoring
+   `layers` moves the generation even when the layers are identical, so a merge reported without
+   it; the force covers a merge naming no layers, and a neuroglancer that stops doing that.
 3. **Edits, not a snapshot** (`selectionEdits.ts`): one `ids` param of `+id`/`-id`, applied on top of
    the input, so an upstream edit keeps somebody's additions — one param because two are two undo
    steps. The viewer folds a report in **against the scene it last sent, never against the input
