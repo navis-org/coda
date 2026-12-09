@@ -33,8 +33,49 @@ import { reportSourceLearned } from '../../data/source'
 /** What `reportSourceLearned` is told, so a filled listing re-runs inference. */
 export const SUGGESTIONS_SOURCE = 'seam:loadMergeCandidates'
 
+/**
+ * Which kind of set a manifest is (`docs/seam-orphan-sets-plan.md`): SEAM's merge candidates
+ * (`seam:loadMergeCandidates`), whose manifest has `pipeline`, or parent chains for orphans
+ * (`seam:loadParents`), whose manifest says `kind: "parent-chains"`. One directory layout and one
+ * address helper for both; each loader takes only its own kind.
+ */
+export type SetKind = 'merge' | 'parents'
+
+/** What a parent-chains manifest, and its index entry, say in `kind`. */
+export const PARENT_CHAINS_KIND = 'parent-chains'
+
+/**
+ * The kind a manifest is, or undefined where it is neither: `kind: "parent-chains"` names a set of
+ * parent chains, and anything else with `pipeline` is a merge set, as it was before kinds.
+ */
+export function manifestKind(root: Readonly<Record<string, unknown>>): SetKind | undefined {
+  if (root.kind === PARENT_CHAINS_KIND) return 'parents'
+  return root.pipeline ? 'merge' : undefined
+}
+
+/**
+ * Fetch an address and parse it as JSON, normalised through `suggestionsAddress` — the one
+ * reading of a set's documents, so no caller forgets the normalising (three once did, each
+ * getting the host's `403` for a directory). `notJson` ends the refusal where it is not JSON.
+ */
+export async function fetchJson(
+  raw: string,
+  signal?: AbortSignal,
+  notJson = '',
+): Promise<{ url: string; json: unknown }> {
+  const url = suggestionsAddress(raw)
+  const text = await fetchText(url, { signal })
+  try {
+    return { url, json: JSON.parse(text) }
+  } catch {
+    throw new Error(`${url} is not JSON.${notJson ? ` ${notJson}` : ''}`)
+  }
+}
+
 /** One set in a directory, as the index describes it. */
 export interface IndexEntry {
+  /** Which loader reads it: `parents` where the entry says `kind: "parent-chains"`. */
+  readonly kind: SetKind
   /** Stable, and what the card stores. Unique within an index. */
   readonly id: string
   /** The set's manifest, relative to the index's own address. */
@@ -47,6 +88,9 @@ export interface IndexEntry {
   readonly tips: number | undefined
   readonly shown: number | undefined
   readonly neurons: number | undefined
+  /** How many orphans and chains, for a parent-chains set. */
+  readonly orphans: number | undefined
+  readonly chains: number | undefined
 }
 
 export interface SuggestionIndex {
@@ -59,7 +103,7 @@ export type Peek =
   | { readonly state: 'pending' }
   | { readonly state: 'index'; readonly index: SuggestionIndex }
   /** The address is one set's manifest, not a directory index. */
-  | { readonly state: 'single' }
+  | { readonly state: 'single'; readonly kind: SetKind }
   | { readonly state: 'failed'; readonly why: string }
 
 /** What a directory's index is called, where an address names a directory rather than a file. */
@@ -132,7 +176,8 @@ export function peekSuggestions(url: string): Peek {
  *
  * Decided by its own fields rather than by the address, so one param takes either — a directory
  * of sets or a single set's manifest — and a reader who has one URL does not have to know which
- * kind of thing it is before pasting it. An index has `sets`; a manifest has `pipeline`.
+ * kind of thing it is before pasting it. An index has `sets`; a manifest has `pipeline`, or
+ * `kind: "parent-chains"` (`manifestKind`).
  */
 function settle(json: unknown, url: string): Peek {
   if (!json || typeof json !== 'object') {
@@ -146,14 +191,15 @@ function settle(json: unknown, url: string): Peek {
       return { state: 'failed', why: error instanceof Error ? error.message : String(error) }
     }
   }
-  if (root.pipeline) return { state: 'single' }
-  return {
-    state: 'failed',
-    why:
-      `${url} is neither a suggestion set's manifest (which has \`pipeline\`) nor a directory ` +
-      `index (which has \`sets\`).`,
-  }
+  const kind = manifestKind(root)
+  if (kind) return { state: 'single', kind }
+  return { state: 'failed', why: NEITHER(url) }
 }
+
+/** What an address holding neither an index nor a manifest is told. */
+export const NEITHER = (url: string): string =>
+  `${url} is neither a set's manifest (which has \`pipeline\` or \`kind\`) nor a directory ` +
+  `index (which has \`sets\`).`
 
 /** Forget every peek. For tests, and for a reader who has replaced a directory's contents. */
 export function resetSuggestionPeeks(): void {
@@ -180,6 +226,8 @@ export function parseSuggestionIndex(json: unknown, url: string): SuggestionInde
     if (seen.has(id)) throw new Error(`${url}: two sets are called "${id}".`)
     seen.add(id)
     sets.push({
+      // Merge sets were listed before kinds, so an entry that names none is one.
+      kind: entry.kind === PARENT_CHAINS_KIND ? 'parents' : 'merge',
       id,
       path,
       label: typeof entry.label === 'string' && entry.label ? entry.label : id,
@@ -188,6 +236,8 @@ export function parseSuggestionIndex(json: unknown, url: string): SuggestionInde
       tips: count(entry, 'tips'),
       shown: count(entry, 'shown'),
       neurons: count(entry, 'neurons'),
+      orphans: count(entry, 'orphans'),
+      chains: count(entry, 'chains'),
     })
   }
   return { url, sets }
@@ -204,6 +254,11 @@ export function entryLabel(entry: IndexEntry): string {
   if (entry.datastack) parts.push(entry.datastack)
   if (entry.shown !== undefined && entry.tips !== undefined) {
     parts.push(`${entry.shown.toLocaleString()} of ${entry.tips.toLocaleString()} tips shown`)
+  }
+  if (entry.chains !== undefined && entry.orphans !== undefined) {
+    parts.push(
+      `${entry.chains.toLocaleString()} chains for ${entry.orphans.toLocaleString()} orphans`,
+    )
   }
   if (entry.snapshot) parts.push(entry.snapshot.slice(0, 10))
   return parts.join(' · ')

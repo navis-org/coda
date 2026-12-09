@@ -1,0 +1,24 @@
+{
+ "kind": "parent-chains",
+ "version": "pc-test-0123abcd",
+ "commit": "0123456789abcdef0123456789abcdef01234567",
+ "datastack": "wclee_aedes_brain",
+ "dataset": "aedes",
+ "snapshot": "2026-12-01T00:00:00Z",
+ "orphans": [
+  "720575940600000001",
+  "720575940600000002",
+  "720575940600000003"
+ ],
+ "rule": {
+  "parent_l2": 41,
+  "nucleus": true,
+  "max_chains": 5,
+  "max_links": 6
+ },
+ "counts": {
+  "orphans": 3,
+  "chains": 3,
+  "links": 5
+ }
+}

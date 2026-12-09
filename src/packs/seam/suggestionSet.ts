@@ -28,9 +28,8 @@
  * today and quietly wrong after the next run.
  */
 
-import { fetchText } from '../../data/fetchText'
-import { asNumber, asRecord } from './pipelineFits'
-import { suggestionsAddress } from './suggestionIndex'
+import { asNumber, asRecord, asString } from './pipelineFits'
+import { fetchJson } from './suggestionIndex'
 
 /** The files a set is made of, resolved against the manifest's own URL. */
 export const TIPS_FILE = 'tips.parquet'
@@ -77,39 +76,23 @@ export interface SuggestionSet {
 }
 
 /** The address of one of the set's files. */
-export function fileUrl(set: SuggestionSet, file: string): string {
+export function fileUrl(set: { readonly manifestUrl: string }, file: string): string {
   return new URL(file, set.manifestUrl).toString()
 }
 
 /**
- * Fetch and read a manifest.
- *
- * Through `fetchText`, which is the one reader that can tell "unreachable" from "CORS refused" —
- * the two failures a reader pointed at a URL meets, and the two that look identical in a bare
- * `fetch`.
+ * Fetch and read a manifest by its address alone (`fetchJson` normalises it), for a script or
+ * probe. The node reads its manifest through `chosenManifest`, which has fetched it already.
  */
 export async function loadSuggestionSet(
   raw: string,
   signal?: AbortSignal,
 ): Promise<SuggestionSet> {
-  /*
-   * Normalised here rather than by the caller, and that is a correction: it used to be the
-   * caller's, and three different callers forgot — the node's first draft, the probe, and a
-   * one-off script — each getting the host's `403` for a directory and reading it as the set
-   * being unreachable. `suggestionsAddress` is idempotent, so a caller that has already done it
-   * loses nothing, and one that has not can no longer be wrong.
-   */
-  const url = suggestionsAddress(raw)
-  const text = await fetchText(url, { signal })
-  let json: unknown
-  try {
-    json = JSON.parse(text)
-  } catch {
-    throw new Error(
-      `${url} is not JSON. A suggestion set's address is its manifest — SEAM's \`fixture.json\` — ` +
-        `not the directory holding it.`,
-    )
-  }
+  const { url, json } = await fetchJson(
+    raw,
+    signal,
+    "A suggestion set's address is its manifest — SEAM's `fixture.json` — not the directory holding it.",
+  )
   return parseSuggestionSet(json, url)
 }
 
@@ -168,11 +151,4 @@ export function parseSuggestionSet(json: unknown, manifestUrl: string): Suggesti
       candidates: asNumber(counts.candidates, 'counts.candidates', manifestUrl),
     },
   }
-}
-
-function asString(value: unknown, field: string, url: string): string {
-  if (typeof value !== 'string' || !value) {
-    throw new Error(`${url}: \`${field}\` must be a non-empty string.`)
-  }
-  return value
 }

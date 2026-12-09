@@ -37,6 +37,10 @@ const groups: readonly (readonly string[])[] = [
   // The pair: chains found by one, judged on the other.
   ['seam:findParents', 'seam:reviewOrphans'],
   ['seam:reviewOrphans', 'out.neuroglancer'],
+  // The same chains read from a set SEAM computed: one searches, the other reads, both are judged.
+  ['seam:loadParents', 'seam:findParents'],
+  ['seam:loadParents', 'seam:reviewOrphans'],
+  ['seam:loadParents', 'seam:loadMergeCandidates'],
   // Eye Check: its items are looked at in the Neuroglancer card, its answers go out as a table.
   ['seam:eyeCheck', 'out.neuroglancer'],
   ['seam:eyeCheck', 'out.download'],

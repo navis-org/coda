@@ -99,6 +99,12 @@ type BrokenReason =
   | 'gone'
   /** The tables say nothing of its supervoxels (written before they were published). */
   | 'unanchored'
+  /**
+   * Not current at the server's now, and not an edit this tab followed or this card made
+   * (`rootCurrency`): somebody edited it since the chains were found — usually a published set
+   * made days ago (`docs/seam-orphan-sets-plan.md`).
+   */
+  | 'edited'
 
 export interface Broken {
   /** The piece as the search found it. */
@@ -125,7 +131,14 @@ export function brokenMessage(broken: Broken): string {
       return `Where ${broken.piece} meets this chain is on no object now.`
     case 'unanchored':
       return `${broken.piece} was edited, and these tables do not say which supervoxels it meets the chain on. Run Find Parent Neurons again with ⟳.`
+    case 'edited':
+      return `${broken.piece} was edited since these chains were found, so the chain may no longer be right. Search the orphan again with Find Parent Neurons, or, for a published set, ask for a newer one.`
   }
+}
+
+/** A broken chain's tag on its row. */
+export function brokenLabel(broken: Broken): string {
+  return broken.reason === 'edited' ? 'edited since' : 'broken by an edit'
 }
 
 /** A piece's anchors: the supervoxels on its side of the link into it and of the link out of it. */
@@ -250,6 +263,23 @@ export function chainNow(chain: Chain<LinkContact>, followed: Followed): ChainNo
     found: pathKey(chain),
     ...(broken ? { broken } : {}),
   }
+}
+
+/**
+ * `chainNow`, and then broken as `edited` where a root it now runs through is one `edited` says
+ * somebody else changed since the chains were found. A chain already broken stays as it is.
+ */
+export function chainNowAt(
+  chain: Chain<LinkContact>,
+  followed: Followed,
+  edited: (id: string) => boolean,
+): ChainNow {
+  const now = chainNow(chain, followed)
+  if (now.broken) return now
+  const piece = now.path.find(edited)
+  return piece === undefined
+    ? now
+    : { ...now, found: foundKey(now), broken: { piece, reason: 'edited' } }
 }
 
 /**

@@ -1,6 +1,6 @@
 # De-orphaning — a fragment extended until it reaches its neuron
 
-Status: **phases 1–5 built (2026-11-30)**: the walk (`chains.ts`), the node `seam:findParents` (`findParents.ts`, `parentTables.ts`) and the card `seam:reviewOrphans` (`reviewOrphans.ts`, `orphanReview.ts`, `ui/seam/OrphanBody.tsx`). Not yet run against a live datastack. Ready-made workflow: `coda.science/seam-orphans`. Builds on [seam-extend-plan.md](seam-extend-plan.md)
+Status: **phases 1–5 built (2026-11-30)**: the walk (`chains.ts`), the node `seam:findParents` (`findParents.ts`, `parentTables.ts`) and the card `seam:reviewOrphans` (`reviewOrphans.ts`, `orphanReview.ts`, `ui/seam/OrphanBody.tsx`). Not yet run against a live datastack. Ready-made workflow: `coda.science/seam-orphans`. Chains SEAM precomputes are read by Load Parent Neurons ([seam-orphan-sets-plan.md](seam-orphan-sets-plan.md)). Builds on [seam-extend-plan.md](seam-extend-plan.md)
 and [seam-auto-extend-plan.md](seam-auto-extend-plan.md), whose Extend and Auto-extend are the
 step this repeats, and [seam-merge-plan.md](seam-merge-plan.md), whose Submit sends the result.
 

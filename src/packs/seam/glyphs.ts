@@ -95,6 +95,17 @@ const glyphs: Readonly<Record<string, readonly GlyphShape[]>> = {
     ['path', { d: 'M12 12l2.5-2.5' }],
     ['path', { d: 'M16.5 7.5 21 3M18.5 5.5H22M18.5 5.5V2' }],
   ],
+  /*
+   * Find Parent Neurons' chain, with an arrow down onto a line beside it: the same chains, read
+   * from a set somebody else computed rather than searched here.
+   */
+  'seam:loadParents': [
+    ['path', { d: 'M3 21l2.5-2.5' }],
+    ['path', { d: 'M7.5 16.5l2.5-2.5' }],
+    ['path', { d: 'M12 12l2.5-2.5' }],
+    ['path', { d: 'M16.5 7.5 21 3M18.5 5.5H22M18.5 5.5V2' }],
+    ['path', { d: 'M18.5 11.5v7M15.5 15.5l3 3 3-3M15 21.5h7' }],
+  ],
 }
 
 export default glyphs

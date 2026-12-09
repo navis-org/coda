@@ -48,8 +48,9 @@ import type { ChainNow } from '../../packs/seam/orphanFollow'
 import {
   FOLLOWED_PARAM,
   affectedBy,
+  brokenLabel,
   brokenMessage,
-  chainNow,
+  chainNowAt,
   decodeFollowed,
   encodeFollowed,
   followReading,
@@ -104,6 +105,7 @@ import {
 import { pathKey } from '../../packs/seam/pieces'
 import { formatNumber, plural } from '../../style/format'
 import { UnfoundVerdicts } from './UnfoundVerdicts'
+import { useEditedSince, useRecheckInView } from './useEditedSince'
 import { sequentialColor } from '../../style/colors'
 import { useLatest } from '../useLatest'
 import { useThemeMode } from '../useThemeMode'
@@ -234,23 +236,44 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   const record = useMemo(() => decodeRecord(recordText), [recordText])
   const followedText = node.params[FOLLOWED_PARAM.id]
   const followed = useMemo(() => decodeFollowed(followedText), [followedText])
+  /*
+   * **Roots edited since the chains were found** (`rootCurrency`, reads only;
+   * `docs/seam-orphan-sets-plan.md`): a published set is made days before it is reviewed, so
+   * every root on a listed chain is asked whether it is current, and a chain through one that is
+   * not is broken as `edited` — tagged on its row, refused by Submit. Never a root this card's
+   * own merges retired (`recordRoots`) or an edit this tab followed (`followed.retired`): those
+   * are read through the record and the readings.
+   */
+  const ownRoots = useMemo(() => recordRoots(record, scope), [record, scope])
+  const askAbout = useMemo(() => {
+    const ids = new Set<string>()
+    for (const row of allRows) {
+      for (const each of row.chains) {
+        for (const id of each.path) {
+          if (!ownRoots.has(id) && !followed.retired.has(id)) ids.add(id)
+        }
+      }
+    }
+    return [...ids]
+  }, [allRows, ownRoots, followed])
+  const edited = useEditedSince(scope, signedIn, askAbout)
   /**
-   * Each chain an edit followed changed, as it stands now (`chainNow`): read once per tables and
-   * readings. Rebuilt at every publish, so a row compares its `now` by what it draws (`sameNow`).
+   * Each chain an edit changed, as it stands now (`chainNowAt`): read once per tables, readings
+   * and answers. Rebuilt at every publish, so a row compares its `now` by what it draws (`sameNow`).
    */
   const nowOf = useMemo(() => {
     const out = new Map<Chain<LinkContact>, ChainNow>()
     for (const row of allRows) {
       for (const each of row.chains) {
-        const now = chainNow(each, followed)
+        const now = chainNowAt(each, followed, edited)
         if (now !== each) out.set(each, now)
       }
     }
     return out
-  }, [allRows, followed])
+  }, [allRows, followed, edited])
   const submit = useMemo(
-    () => orphanSubmit(allRows, verdicts, followed),
-    [allRows, verdicts, followed],
+    () => orphanSubmit(allRows, verdicts, followed, edited),
+    [allRows, verdicts, followed, edited],
   )
   const {
     standings,
@@ -274,6 +297,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     standings.length,
     mergedPaths.size,
     waiting,
+    edited,
   )
   /** Whether a Submit holds the verdicts now (`verdictsHeld`), saying why on the status bar. */
   const heldBySubmit = (): boolean => {
@@ -296,6 +320,14 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   useEffect(() => {
     if (inView !== undefined) markLooked(card, inView)
   }, [card, inView])
+  // Its roots asked again as the reader comes to it: an edit made since shows before Submit.
+  useRecheckInView(
+    scope,
+    signedIn,
+    chain
+      ? chain.path.filter((id) => !ownRoots.has(id) && !followed.retired.has(id)).join(' ')
+      : '',
+  )
 
   /** The cursor on row `index`'s chain `path` (its best where absent), at link `link`. */
   const cursorOf = (index: number, path?: string, link = 1) => {
@@ -803,6 +835,9 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
                 conflicting={path !== undefined && submit.conflicting.has(path)}
                 passedOver={passedOver}
                 fresh={fresh}
+                allRejected={one.chains.every(
+                  (each) => verdicts.get(pathKey(each)) === 'reject',
+                )}
                 merged={
                   path === undefined || !locked.has(path)
                     ? undefined
@@ -956,6 +991,8 @@ interface OrphanRowProps {
   readonly passedOver: string
   /** The chains still to look at after a reject (`freshChains`), one path a line; '' for none. */
   readonly fresh: string
+  /** Every chain the row lists is rejected. */
+  readonly allRejected: boolean
   /** How much of the shown chain Submit has merged into its parent, where any. */
   readonly merged: 'all' | 'part' | undefined
   /** The shown chain as it stands after the edits followed (`nowOf`), where an edit changed it. */
@@ -1057,8 +1094,15 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
   const after = on ? row.chains.slice(which + 1).map(pathKey) : []
   const nextPath = after.find((one) => fresh.includes(one)) ?? fresh[0] ?? after[0]
   const nowIds = (props.now ?? shown)?.path
-  // Every chain listed is rejected and the search is over: say so, as a row with none does.
-  const onlyRejected = row.reason !== undefined && row.searched === true && said === 'reject'
+  /*
+   * Every chain listed is rejected and the search is over: say so, as a row with none does. A
+   * search says so in `reason`; a published set (Load Parent Neurons) searches no further, so
+   * there it is every listed chain rejected.
+   */
+  const onlyRejected =
+    row.searched === true &&
+    said === 'reject' &&
+    (row.reason !== undefined || props.allRejected)
   return (
     <li
       className="review-row"
@@ -1138,7 +1182,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
         )}
         {props.now?.broken ? (
           <span className="review-row__outdated" title={brokenMessage(props.now.broken)}>
-            broken by an edit
+            {brokenLabel(props.now.broken)}
           </span>
         ) : (
           props.now && (
@@ -1186,7 +1230,7 @@ const OrphanRowView = memo(function OrphanRowView(props: OrphanRowProps) {
                 : waiting
                   ? 'other chains still to come'
                   : onlyRejected
-                    ? `no other chain (${row.reason})`
+                    ? `no other chain${row.reason ? ` (${row.reason})` : ''}`
                     : search && `other chains: ${search}`,
             ]
               .filter(Boolean)
@@ -1352,6 +1396,7 @@ function orphanPress(
   parents: number,
   merged: number,
   waiting: ReadonlySet<string>,
+  edited: (id: string) => boolean,
 ): { blocked: string } | { request: SubmitRequest } {
   if (waiting.size === 0) {
     const joinsTwo = 'joins two parents. Reject one of each pair to submit'
@@ -1366,12 +1411,12 @@ function orphanPress(
         : submit.accepted.length === 0
           ? 'Accept a chain to submit it.'
           : submit.accepted.every((one) => one.broken)
-            ? 'Every accepted chain was broken by an edit. Reject it to look for another.'
+            ? 'Every accepted chain was broken by an edit, or edited since it was found. Reject it to look for another.'
             : submit.conflicting.size === submit.accepted.length
               ? `Every accepted chain ${joinsTwo}.`
               : submit.conflicting.size + broken === submit.accepted.length
-                ? 'Every accepted chain joins two parents or was broken by an edit. Reject those to submit.'
-                : 'No accepted chain has a contact to merge at. Run Find Parent Neurons again.'
+                ? 'Every accepted chain joins two parents, was broken by an edit or was edited since. Reject those to submit.'
+                : 'No accepted chain has a contact to merge at. Search the orphans again, or load a newer set.'
     return pressSubmit(at, why)
   }
   return pressSubmit(at, {
@@ -1385,6 +1430,7 @@ function orphanPress(
         rows,
         decodeChainVerdicts(params['verdicts']),
         decodeFollowed(params[FOLLOWED_PARAM.id]),
+        edited,
       )
       const chains = submittable(now, waiting)
       return { queue: now.queue, verdicts: now.verdicts, chains }

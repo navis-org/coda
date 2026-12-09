@@ -5,6 +5,7 @@ import {
   NOTHING_FOLLOWED,
   affectedBy,
   chainNow,
+  chainNowAt,
   decodeFollowed,
   encodeFollowed,
   foundKey,
@@ -122,6 +123,29 @@ describe('a chain as it stands after an edit', () => {
 
 /** No root of the card's own merges. */
 const OWN_NONE: ReadonlySet<string> = new Set()
+
+describe('a chain through a root edited since', () => {
+  const found = anchored(['1', '2', '3'])
+
+  it('is the very chain where nothing on it is edited', () => {
+    expect(chainNowAt(found, NOTHING_FOLLOWED, () => false)).toBe(found)
+  })
+
+  it('is broken as edited at the first such root, under the key it was found on', () => {
+    const now = chainNowAt(found, NOTHING_FOLLOWED, (id) => id === '2' || id === '3')
+    expect(now.broken).toEqual({ piece: '2', reason: 'edited' })
+    expect(foundKey(now)).toBe('1/2/3')
+  })
+
+  it('asks about the roots as followed, and keeps a break the edits made', () => {
+    // Piece 2 split, followed to 7: its old id is not asked about, its new one is.
+    const after = followed(['2'], { c0: '7', t1: '7', c1: '3', t0: '1' })
+    expect(chainNowAt(found, after, (id) => id === '2').broken).toBeUndefined()
+    expect(chainNowAt(found, after, (id) => id === '7').broken?.piece).toBe('7')
+    const parted = followed(['2'], { c0: '7', t1: '8', c1: '3', t0: '1' })
+    expect(chainNowAt(found, parted, () => true).broken?.reason).toBe('parted')
+  })
+})
 
 describe('what an announcement reads', () => {
   const a = anchored(['1', '2', '9'])

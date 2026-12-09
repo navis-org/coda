@@ -57,6 +57,7 @@ const askedCurrency: string[][] = []
 /** Asks sooner than usual — a suggested edit, or the row in view — each with its age. */
 const soonerCurrency: { roots: string[]; currentForMs: number }[] = []
 vi.mock('../../packs/seam/rootCurrency', () => ({
+  RECHECK_ROW_MS: 20_000,
   rootCurrency: {
     ask: (_: unknown, roots: readonly string[], currentForMs?: number) =>
       currentForMs === undefined

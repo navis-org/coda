@@ -68,6 +68,24 @@ vi.mock('../../packs/seam/followEdit', async (importOriginal) => ({
   ...(await importOriginal<typeof FollowEdit>()),
   readRoots: (datastack: string, svs: readonly string[]) => readRoots(datastack, svs),
 }))
+/** The currency check, faked: roots in `edited` are outdated, and what was asked is kept. */
+const edited = new Set<string>()
+const askedCurrency: string[][] = []
+/** Asks sooner than usual — the chain in view — each with its age. */
+const soonerCurrency: { roots: string[]; currentForMs: number }[] = []
+vi.mock('../../packs/seam/rootCurrency', () => ({
+  RECHECK_ROW_MS: 20_000,
+  rootCurrency: {
+    ask: (_: unknown, roots: readonly string[], currentForMs?: number) =>
+      currentForMs === undefined
+        ? askedCurrency.push([...roots])
+        : soonerCurrency.push({ roots: [...roots], currentForMs }),
+    askAfter: () => {},
+    current: (_: unknown, root: string) => !edited.has(root),
+    subscribe: () => () => {},
+    version: () => edited.size,
+  },
+}))
 vi.mock('./mergeSession', async (importOriginal) => ({
   ...(await importOriginal<typeof MergeSession>()),
   openSubmit: (...args: unknown[]) => openSubmit(...args),
@@ -476,6 +494,17 @@ describe('the orphan card', () => {
     expect(ran).toEqual([])
   })
 
+  /*
+   * A published set (Load Parent Neurons) searches no further, so its rows carry no `reason`: an
+   * orphan with every listed chain rejected says so all the same.
+   */
+  it('says there is no other chain once every listed chain is rejected, with no reason given', () => {
+    draw({ verdicts: '101/501/900=r;101/901=r', orphan: '101', chain: '101/901' })
+    const first = rows().find((r) => r.textContent?.includes('101'))!
+    expect(first.textContent).toMatch(/no other chain/)
+    expect(first.textContent).not.toMatch(/undefined/)
+  })
+
   describe('Clear verdicts', () => {
     const clear = () => screen.getByRole('button', { name: 'Clear verdicts' })
 
@@ -670,6 +699,96 @@ describe('the orphan card', () => {
       draw({ orphan: '102', verdicts: '101/501/900=r;102/902=u' })
       key('KeyG')
       expect(params()).toMatchObject({ orphan: '101', chain: '101/901' })
+    })
+  })
+
+  /*
+   * Roots edited since the chains were found (`rootCurrency`; `docs/seam-orphan-sets-plan.md`):
+   * asked once a CAVE dataset and a sign-in are there, of every root on a listed chain; a chain
+   * through an edited one is tagged and Submit leaves it out.
+   */
+  describe('roots edited since', () => {
+    const button = () => document.querySelector<HTMLButtonElement>('.review-body__submit')!
+    afterEach(() => {
+      resetCredentials()
+      edited.clear()
+      askedCurrency.length = 0
+      INPUTS = { chains: chainsTable(STATES), links: linksTable(STATES) }
+    })
+
+    it('asks about every root on the listed chains, and only once signed in', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      draw()
+      expect(askedCurrency).toEqual([])
+      cleanup()
+      setToken(DEFAULT_CAVE_SERVER, 'test-token')
+      draw()
+      expect(askedCurrency.at(-1)).toEqual(['101', '501', '900', '901', '102', '902'])
+    })
+
+    it('asks again, sooner, about the chain in view', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      setToken(DEFAULT_CAVE_SERVER, 'test-token')
+      soonerCurrency.length = 0
+      draw()
+      expect(soonerCurrency.at(-1)).toEqual({
+        roots: ['101', '501', '900'],
+        currentForMs: 20_000,
+      })
+      const second = rows().find((r) => r.textContent?.includes('102'))!
+      fireEvent.click(second.querySelector('.review-row__id')!)
+      expect(soonerCurrency.at(-1)?.roots).toEqual(['102', '902'])
+    })
+
+    it('tags a chain through an edited root, and Submit leaves it out', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      setToken(DEFAULT_CAVE_SERVER, 'test-token')
+      edited.add('501')
+      draw({ verdicts: '101/501/900=a;102/902=a' })
+      const first = rows().find((r) => r.textContent?.includes('101'))!
+      const tag = first.querySelector('.review-row__outdated')!
+      expect(tag.textContent).toBe('edited since')
+      expect(tag.getAttribute('title')).toMatch(/501 was edited since these chains were found/)
+      expect(
+        rows()
+          .find((r) => r.textContent?.includes('102'))!
+          .querySelector('.review-row__outdated'),
+      ).toBeNull()
+      expect(button().textContent).toBe('Submit 1 chain')
+    })
+
+    it('says so when every accepted chain was edited since', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      setToken(DEFAULT_CAVE_SERVER, 'test-token')
+      edited.add('902')
+      draw({ verdicts: '102/902=a' })
+      expect(button().disabled).toBe(true)
+      expect(button().title).toMatch(/edited since it was found/)
+    })
+
+    it('never counts a root the card’s own merge retired', () => {
+      INPUTS = { ...INPUTS, dataset: CAVE_DATASET }
+      setToken(DEFAULT_CAVE_SERVER, 'test-token')
+      edited.add('102').add('902')
+      const merges = JSON.stringify([
+        {
+          deployment: DEFAULT_CAVE_SERVER,
+          datastack: 'test_stack',
+          reviewedRoot: '902',
+          candidateRoot: '102',
+          endUid: 1,
+          neuronRoot: '902',
+          neuron: { supervoxel: '11', positionNm: [1, 2, 3] },
+          candidate: { supervoxel: '12', positionNm: [1, 2, 3] },
+          at: '2026-11-30T10:00:00.000Z',
+          outcome: 'merged',
+          newRoot: '999',
+        },
+      ])
+      draw({ verdicts: '102/902=a', merges })
+      expect(askedCurrency.at(-1)).not.toContain('102')
+      const row = rows().find((r) => r.textContent?.includes('102'))!
+      expect(row.querySelector('.review-row__outdated')).toBeNull()
     })
   })
 

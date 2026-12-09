@@ -10,7 +10,9 @@
  * `seam:openEnds` finds where a reconstruction stops (stage 3), `seam:findMergeCandidates` searches
  * around each of those ends and ranks what it finds (stages 4-5), and `seam:proofreadMerges` is worked
  * through. `seam:loadMergeCandidates` reads a run somebody else did and publishes the same two tables, so
- * it enters that chain at the same place.
+ * it enters that chain at the same place. De-orphaning is the same pair again: `seam:findParents`
+ * searches orphans to their parents and `seam:loadParents` reads chains SEAM searched on its
+ * cluster (`docs/seam-orphan-sets-plan.md`); both feed `seam:reviewOrphans`.
  *
  * Off by default and reached by `/seam`. It is off for a stronger reason than the other
  * optional packs: a node here downloads tens of megabytes of model weights, so it should not be
@@ -41,6 +43,7 @@
 import type { PackDefinition } from '../../core/registry'
 import { eyeCheckNode } from './eyeCheckNode'
 import { findParentsNode } from './findParents'
+import { loadParentsNode } from './loadParents'
 import { reviewOrphansNode } from './reviewOrphans'
 import { openEndsNode } from './openEnds'
 import { reviewNode } from './review'
@@ -59,6 +62,7 @@ export const seam: PackDefinition = {
     reviewNode,
     openEndsNode,
     findParentsNode,
+    loadParentsNode,
     reviewOrphansNode,
     eyeCheckNode,
   ],

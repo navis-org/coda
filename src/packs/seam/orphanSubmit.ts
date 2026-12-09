@@ -31,7 +31,7 @@ import type { PlannedMerge, PlanRefusal, ReadyPlan, RejectedMerge } from './merg
 import { IN_ANYWAY, withWaitedFor, withoutOrphans } from './mergePlan'
 import type { LinkContact } from './parentTables'
 import type { ChainNow, Followed } from './orphanFollow'
-import { brokenMessage, chainNow, foundKey } from './orphanFollow'
+import { brokenMessage, chainNowAt, foundKey } from './orphanFollow'
 import type { ChainVerdict, OrphanRow } from './orphanReview'
 import { pathKey, verdictKey } from './pieces'
 import type { Candidate, QueueTip, Verdict } from './reviewQueue'
@@ -68,17 +68,18 @@ const contactKey = (ref: LinkContact) => `${ref.endUid}|${ref.contactNm?.join(',
 /**
  * The accepted chains of the rows, as Submit reads them: each as it stands after the edits
  * followed (`chainNow`), so a chain into one part of a split parent goes into that part's tree.
- * A broken chain goes into no tree.
+ * A broken chain goes into no tree — one through a root somebody `edited` since included.
  */
 export function orphanSubmit(
   rows: readonly OrphanRow[],
   verdicts: ReadonlyMap<string, ChainVerdict>,
   followed: Followed,
+  edited: (id: string) => boolean,
 ): OrphanSubmit {
   const accepted = rows.flatMap((row) =>
     row.chains
       .filter((chain) => verdicts.get(pathKey(chain)) === 'accept')
-      .map((chain) => chainNow(chain, followed)),
+      .map((chain) => chainNowAt(chain, followed, edited)),
   )
   // An orphan an edit merged into its parent has no link left: nothing to merge.
   const whole = accepted.filter((chain) => !chain.broken && chain.links.length > 0)

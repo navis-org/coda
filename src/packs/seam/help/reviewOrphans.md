@@ -1,6 +1,6 @@
 ## What Review Orphans does
 
-A queue of orphan fragments, one row per orphan, each with the chain of merges [Find Parent Neurons](#seam:findParents) found to join it to its neuron. Click a row, look at the chain in Neuroglancer, and accept or reject it as a whole.
+A queue of orphan fragments, one row per orphan, each with the chain of merges [Find Parent Neurons](#seam:findParents) found to join it to its neuron, or that SEAM found ahead of time and [Load Parent Neurons](#seam:loadParents) reads. Click a row, look at the chain in Neuroglancer, and accept or reject it as a whole.
 
 A verdict is a note saved with the workflow. Nothing is written to the segmentation until you press **Submit** and confirm the merges — see "Submitting merges" below.
 
@@ -104,7 +104,9 @@ A split can also cut a chain. If the two contacts of one piece (the one towards 
 
 Your verdicts stay where they were: a verdict belongs to the chain as the search found it, so it carries over to the followed chain.
 
-Only edits made in this tab are followed. An edit made while a Submit is open is followed once it closes. If someone else edits a piece, or you edit one in another tab, the card does not notice. Submit still checks every segment before merging, and refuses a chain whose segments have changed.
+Only edits made in this tab are followed. An edit made while a Submit is open is followed once it closes.
+
+If someone else edits a piece, or you edit one in another tab, the card cannot follow it, but it does notice. Once you are signed in, it asks the chunkedgraph whether every piece on the listed chains is still current. A chain through a piece that is not is tagged **edited since**, and Submit leaves it out. This matters most for chains from [Load Parent Neurons](#seam:loadParents), which may have been found days before you review them. Submit still checks every segment again before merging.
 
 ## Submitting merges
 

@@ -1,0 +1,40 @@
+{
+ "what": "Sets of parent chains for Coda's tests, beside one merge-candidate set.",
+ "sets": [
+  {
+   "id": "pc-test",
+   "kind": "parent-chains",
+   "path": "pc-test/manifest.json",
+   "label": "Toy parent chains",
+   "datastack": "wclee_aedes_brain",
+   "snapshot": "2026-12-01T00:00:00Z",
+   "counts": {
+    "orphans": 3,
+    "chains": 3
+   }
+  },
+  {
+   "id": "pc-damaged",
+   "kind": "parent-chains",
+   "path": "pc-damaged/manifest.json",
+   "label": "Toy parent chains, damaged",
+   "datastack": "wclee_aedes_brain",
+   "snapshot": "2026-12-01T00:00:00Z",
+   "counts": {
+    "orphans": 3,
+    "chains": 99
+   }
+  },
+  {
+   "id": "rv2",
+   "path": "../fixture.json",
+   "label": "Aedes rv2 merge candidates",
+   "datastack": "wclee_aedes_brain"
+  },
+  {
+   "id": "pc-unkinded",
+   "path": "pc-test/manifest.json",
+   "label": "Wrong about its kind"
+  }
+ ]
+}

@@ -38,6 +38,10 @@ const NO_EMITTER: Record<string, string> = {
   'seam:eyeCheck':
     'A review card: what it publishes is the reader\u2019s verdicts, which the Verdicts output ' +
     'already is, and a scene for the Neuroglancer card. There is nothing for a notebook to compute.',
+  'seam:loadParents':
+    'Its tables are only read by Review Orphans, a review card with no emitter. A notebook gains ' +
+    'nothing it cannot read with one `read_parquet` per file, and translating the ordering ' +
+    'and checks would be a second implementation checked against nothing.',
   'seam:findParents':
     'Runs Find Open Ends and Find Merge Candidates on every piece of a chain, so it has neither ' +
     'node\u2019s emitter for the same reasons: each would be a second implementation checked ' +

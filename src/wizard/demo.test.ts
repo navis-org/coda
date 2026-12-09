@@ -134,8 +134,11 @@ describe('the graphs themselves', () => {
      *
      * 42 since Eye Check (2026-12-08): a fresh card has no item file, and says so — the honest
      * state of a card whose items an agent writes and a link brings.
+     *
+     * 43 since Load Parent Neurons (2026-12-09): a fresh card has no set address and asks for one,
+     * as Load Merge Candidates' does.
      */
-    expect(warnings.length).toBeLessThanOrEqual(42)
+    expect(warnings.length).toBeLessThanOrEqual(43)
   })
 
   it('wires every required input of the node being demonstrated', () => {

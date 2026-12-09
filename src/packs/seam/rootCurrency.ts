@@ -34,6 +34,11 @@ export const GATHER_MS = 400
 export const BATCH = 1000
 /** How long "current" is believed before it is asked again. */
 export const CURRENT_FOR_MS = 5 * 60_000
+/**
+ * How old a "current" answer must be before the row in view on a review card asks about its roots
+ * again: an edit made outside Coda shows its tag by the time the reader looks for it.
+ */
+export const RECHECK_ROW_MS = 20_000
 /** How long a failed ask waits before the same roots are asked again. */
 export const RETRY_AFTER_MS = 60_000
 

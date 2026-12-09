@@ -368,6 +368,14 @@ export function asRecord(value: unknown, what: string, where: string): Record<st
   return value as Record<string, unknown>
 }
 
+/** A non-empty string, or a refusal naming the field. Shared with both set manifests. */
+export function asString(value: unknown, field: string, where: string): string {
+  if (typeof value !== 'string' || !value) {
+    throw new Error(`${where}: \`${field}\` must be a non-empty string.`)
+  }
+  return value
+}
+
 /** A finite number, or a refusal naming the field. Shared with `suggestionSet.ts`. */
 export function asNumber(value: unknown, field: string, where: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {

@@ -168,7 +168,7 @@ import {
 } from '../../packs/seam/mergeRecord'
 import { caveScopeOf } from '../../nodes/lib/caveParams'
 import { getToken, subscribeTokens } from '../../data/cave/credentials'
-import { rootCurrency } from '../../packs/seam/rootCurrency'
+import { RECHECK_ROW_MS, rootCurrency } from '../../packs/seam/rootCurrency'
 import { onEdit } from '../../data/cave/rootEdits'
 import { IssueFixButton } from '../IssueFixButton'
 import { IssueText } from '../IssueText'
@@ -235,8 +235,6 @@ import {
 /** Where the card remembers whether its filters are folded. Per node, per browser. */
 const FILTERS_KEY = 'coda.seam.review.filters'
 
-/** How old a "current" answer must be before a row click asks about the row's roots again. */
-const RECHECK_ROW_MS = 20_000
 /** How long a suggested edit waits for the chunkedgraph to call the neuron outdated. */
 const SUGGESTED_WAIT_MS = 60_000
 

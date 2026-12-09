@@ -18,6 +18,9 @@ import { chainsTable, linksTable } from './parentTables'
 import { acceptedPieces, tipsOf } from './reviewQueue'
 import { chain, withAnchors } from './__fixtures__/orphanChains'
 
+/** No root edited since: the currency check answered nothing. */
+const NONE_EDITED = () => false
+
 const RESULT = (orphan: string, paths: string[][]): OrphanState => ({
   orphan,
   result: { orphan, chains: paths.map((path) => chain(path)), searches: 3 },
@@ -38,7 +41,7 @@ const ALL = new Map<string, ChainVerdict>([
 
 describe('the queue Submit plans', () => {
   it('turns each chain around: a tip on the root merged onto, its piece the candidate', () => {
-    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED)
+    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED, NONE_EDITED)
     expect(submit.parents).toEqual(['900', '901'])
     expect(submit.conflicting.size).toBe(0)
     const merges = submit.queue.map((tip) => [
@@ -58,7 +61,7 @@ describe('the queue Submit plans', () => {
   })
 
   it('is a tree Proofread Merges’ plan merges from the parent outwards', () => {
-    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED)
+    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED, NONE_EDITED)
     const { pathOf } = acceptedTree(
       acceptedPieces(tipsOf(submit.queue, '900'), submit.verdicts),
       ['900'],
@@ -100,6 +103,7 @@ describe('the queue Submit plans', () => {
       orphanRows(chainsTable(states), linksTable(states)),
       new Map([['1/5/900', 'accept']]),
       NOTHING_FOLLOWED,
+      NONE_EDITED,
     )
     const onto5 = submit.queue.find((tip) => tip.neuronId === '5')!
     // 5's size is on the link that took 5 in; the orphan has none.
@@ -119,6 +123,7 @@ describe('the queue Submit plans', () => {
         ['2/5/901', 'accept'],
       ]),
       NOTHING_FOLLOWED,
+      NONE_EDITED,
     )
     expect(submit.parents).toEqual([])
     expect(submit.queue).toEqual([])
@@ -126,7 +131,7 @@ describe('the queue Submit plans', () => {
   })
 
   it('counts the accepted chains reaching each parent', () => {
-    expect(orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED).perParent).toEqual(
+    expect(orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED, NONE_EDITED).perParent).toEqual(
       new Map([
         ['900', 2],
         ['901', 1],
@@ -139,7 +144,7 @@ describe('where the work stands', () => {
   const scope = { deployment: DEFAULT_CAVE_SERVER, datastack: 'test_stack' }
 
   it('counts each parent’s pieces left, and marks a chain merged, by one reading', () => {
-    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED)
+    const submit = orphanSubmit(ROWS, ALL, NOTHING_FOLLOWED, NONE_EDITED)
     expect(submitStanding(submit, [], scope)).toEqual({
       standings: [
         { parent: '900', left: 3 },
@@ -336,7 +341,7 @@ describe('after an edit is followed', () => {
         ['3:c0', '920'],
       ]),
     }
-    const submit = orphanSubmit(rows, accepts, followed)
+    const submit = orphanSubmit(rows, accepts, followed, NONE_EDITED)
     expect([...submit.parents].sort()).toEqual(['910', '920'])
     expect(submit.accepted.map((one) => one.found)).toEqual(['1/5/900', '3/900'])
     expect(submit.queue.map((tip) => tip.seed).sort()).toEqual(['910', '910', '920'])
@@ -350,7 +355,7 @@ describe('after an edit is followed', () => {
         ['1:t1', '51'],
       ]),
     }
-    const submit = orphanSubmit(rows, accepts, followed)
+    const submit = orphanSubmit(rows, accepts, followed, NONE_EDITED)
     expect(submit.parents).toEqual(['900'])
     expect(submit.queue.every((tip) => tip.candidates[0]!.candidateId === '3')).toBe(true)
     const [broken] = orphanMergeRows(submit.accepted, [])

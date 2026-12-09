@@ -106,7 +106,7 @@ describe('the card', () => {
   it('asks for an address before it will run, and refuses one that is not a URL', () => {
     const validate = (params: ParamValues) =>
       def.validate!(makeInferContext(def, { ...defaultParams(def), ...params }, {})).join(' ')
-    expect(validate({})).toContain('directory of suggestion sets')
+    expect(validate({})).toContain('directory of sets')
     expect(validate({ url: 'coda_rv2/fixture.json' })).toContain('http')
     /*
      * A card whose peek has not landed says nothing. "Still looking" and "wrong" are different
