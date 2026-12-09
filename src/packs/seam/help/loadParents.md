@@ -28,13 +28,23 @@ The Aedes sets are at `https://flyemdev.mrc-lmb.cam.ac.uk/flyconnectome/coda/orp
 
 **A card holds the set it was pointed at.** A newer set appearing in the directory shows up in `Set` and changes nothing until you pick it.
 
+## Splitting a set between proofreaders
+
+A large set is usually shared out. `Rows` takes part of it: the orphans at those places in the set's list, counting from 1, for example `101-200`, or several ranges such as `1-50, 120-130`. `401-` runs to the end. Empty reads every orphan.
+
+A set never changes once it is published, so a range names the same orphans for everybody. Whoever shares out the work hands each proofreader a range; Coda does not record who has which, or notice two ranges that overlap.
+
+The checks below are made on your rows only, apart from the counts against the manifest, which are always the whole set's.
+
+Proofreaders working on one set often merge orphans into the same parent. When somebody else's Submit gives a parent a new ID, [Review Orphans](#seam:reviewOrphans) follows the parent to it, so your chains into that parent can still be merged.
+
 ## Outputs
 
 | Output    | Contents                                                                               |
 | --------- | -------------------------------------------------------------------------------------- |
 | `Chains`  | one row per chain, best first within each orphan, and one row for an orphan with none |
 | `Links`   | one row per contact of each merge in each chain                                        |
-| `Neurons` | one row per orphan in the set: how many chains it has, and the best score              |
+| `Neurons` | one row per orphan this card reads (all of the set's, or those in `Rows`): how many chains it has, and the best score |
 
 `Neurons` goes into [Meshes](#neuron.meshes) to draw the orphans.
 
@@ -61,5 +71,5 @@ The node checks the set as it reads it, and warns rather than refusing, so the r
 Root IDs are always read as text. An ID column stored as whole numbers is read exactly; one stored as decimal numbers is refused, because an 18-digit ID stored that way can turn into another neuron's ID.
 
 ```coda-params
-seam:loadParents: url, set
+seam:loadParents: url, set, rows
 ```

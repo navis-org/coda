@@ -50,6 +50,7 @@ import {
   affectedBy,
   brokenLabel,
   brokenMessage,
+  chainNow,
   chainNowAt,
   decodeFollowed,
   encodeFollowed,
@@ -242,14 +243,16 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
    * every root on a listed chain is asked whether it is current, and a chain through one that is
    * not is broken as `edited` — tagged on its row, refused by Submit. Never a root this card's
    * own merges retired (`recordRoots`) or an edit this tab followed (`followed.retired`): those
-   * are read through the record and the readings.
+   * are read through the record and the readings. Asked of each chain as it stands now
+   * (`chainNow`), so a root an edit was followed onto is asked about in turn. A parent somebody
+   * else edited is followed rather than refused (below).
    */
   const ownRoots = useMemo(() => recordRoots(record, scope), [record, scope])
   const askAbout = useMemo(() => {
     const ids = new Set<string>()
     for (const row of allRows) {
       for (const each of row.chains) {
-        for (const id of each.path) {
+        for (const id of chainNow(each, followed).path) {
           if (!ownRoots.has(id) && !followed.retired.has(id)) ids.add(id)
         }
       }
@@ -325,7 +328,9 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     scope,
     signedIn,
     chain
-      ? chain.path.filter((id) => !ownRoots.has(id) && !followed.retired.has(id)).join(' ')
+      ? chainNow(chain, followed)
+          .path.filter((id) => !ownRoots.has(id) && !followed.retired.has(id))
+          .join(' ')
       : '',
   )
 
@@ -541,6 +546,8 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
     retire: readonly string[],
     read: readonly string[],
     certain: boolean,
+    /** A read nobody asked for (a parent followed in the background): a failure is not said. */
+    quiet = false,
   ): Promise<boolean> => {
     if (!scope) return false
     // A certain edit of pieces the tables give no supervoxels for still lands: it breaks them.
@@ -550,7 +557,7 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
         ? await readRoots(scope.datastack, read, { deployment: scope.deployment, quiet: true })
         : ({ ok: true, roots: new Map() } as const)
     if (!answer.ok) {
-      setNotice(answer.message)
+      if (!quiet) setNotice(answer.message)
       return false
     }
     if (!mayWrite(scope)) return false
@@ -625,7 +632,78 @@ export function OrphanBody({ node, ctx, inputValues, compact, setParam }: NodeBo
   // Another Dataset is another chunkedgraph: what was asked of the last one is asked again.
   useEffect(() => {
     asked.current = new Map()
+    parentsAsked.current = new Map()
+    return () => clearTimeout(parentRetryTimer.current)
   }, [scope])
+  /*
+   * **A parent somebody else edited is followed, not refused** (user, 2026-12-09;
+   * `docs/seam-task-split-plan.md`). Proofreaders splitting one set share parents, and one's merge
+   * gives the parent a new root under everybody else's chains. Followed as a suggested edit of
+   * the parent's root: its anchors are read, and where the root they are under now still holds
+   * the chain's contact the chain runs into it — the parent grew — and Submit merges there; a
+   * split that parted the contacts breaks the chain as any followed edit does.
+   *
+   * Asked of roots that are some chain's parent; once followed, a root is retired for every chain
+   * (`chainNow`), one it is a middle piece of included. A root that is no chain's parent stays
+   * `edited`. A read that fails, or that a Submit took the card from, is asked again after
+   * `RETRY_UNREAD_MS` (`parentsAsked`, by when it was last asked).
+   */
+  const parentsAsked = useRef(new Map<string, number>())
+  const parentRetryTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [parentRetry, setParentRetry] = useState(0)
+  useEffect(() => {
+    if (!scope || !signedIn || submitting !== 'none') return
+    const now = Date.now()
+    const gone = new Set<string>()
+    for (const row of allRows) {
+      for (const each of row.chains) {
+        if (locked.has(pathKey(each))) continue
+        const { parent } = nowOf.get(each) ?? each
+        const last = parentsAsked.current.get(parent) ?? -Infinity
+        if (edited(parent) && now - last > RETRY_UNREAD_MS) gone.add(parent)
+      }
+    }
+    if (gone.size === 0) return
+    for (const id of gone) parentsAsked.current.set(id, now)
+    following.current.enqueue(async () => {
+      const at = following.current
+      // As `follow`: never under a Submit, and only signed in. Asked again once that ends.
+      const ready = at.signedIn && at.submitting === 'none'
+      const { retire, read } = affectedBy(
+        at.allRows.flatMap((one) => one.chains).filter((one) => !at.locked.has(pathKey(one))),
+        decodeFollowed(liveParams(node.id)[FOLLOWED_PARAM.id]),
+        [...gone],
+        recordRoots(at.record, at.scope),
+      )
+      if (ready && (await at.followRead(retire, read, false, true))) {
+        for (const id of gone) parentsAsked.current.set(id, Infinity)
+        return
+      }
+      if (!ready) {
+        // The effect asks again when the Submit ends or the sign-in comes back.
+        for (const id of gone) parentsAsked.current.delete(id)
+        return
+      }
+      // A failed read, asked again in a minute: the timer forgets the parents, so the next pass
+      // asks whatever the clock says.
+      clearTimeout(parentRetryTimer.current)
+      parentRetryTimer.current = setTimeout(() => {
+        for (const id of gone) parentsAsked.current.delete(id)
+        setParentRetry((n) => n + 1)
+      }, RETRY_UNREAD_MS)
+    })
+  }, [
+    edited,
+    allRows,
+    nowOf,
+    scope,
+    signedIn,
+    submitting,
+    locked,
+    following,
+    node.id,
+    parentRetry,
+  ])
   useEffect(() => {
     // As the listener: not under a Submit, and never a chain Submit has merged any of.
     if (!scope || !signedIn || submitting !== 'none') return

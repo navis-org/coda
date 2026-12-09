@@ -19,6 +19,7 @@ import { CHAIN_FIELDS, LINK_FIELDS } from './parentTables'
 import { orphanNeuronsSchema, parseParentSet, readParentSet } from './parentSet'
 import { fileUrl } from './suggestionSet'
 import { chosenManifest, setAddressIssues, setOptions } from './setAddress'
+import { rowsIssues, rowsOf, rowsParam } from './setRows'
 import { openOverHttp } from './suggestionRead'
 import { schemaOf } from './suggestionTables'
 
@@ -63,6 +64,8 @@ export const loadParentsNode = packNode({
       options: (ctx) => setOptions(ctx.params.url, 'parents'),
       help: 'Which of the directory’s sets of parent chains to read. A card holds the set it was pointed at, so a newer one appearing in the directory changes nothing until you pick it. Leave empty when `Suggestions` is one set’s manifest.',
     },
+
+    rowsParam('orphans'),
   ],
 
   inferOutputs: () => ({
@@ -71,7 +74,7 @@ export const loadParentsNode = packNode({
     neurons: T.neurons(orphanNeuronsSchema()),
   }),
 
-  validate: (ctx) => setAddressIssues(ctx.params, 'parents'),
+  validate: (ctx) => [...setAddressIssues(ctx.params, 'parents'), ...rowsIssues(ctx.params)],
 
   evaluate: async (ctx) => {
     ctx.progress(0, 'reading the set')
@@ -82,10 +85,15 @@ export const loadParentsNode = packNode({
       ctx.signal,
     )
     const set = parseParentSet(manifest.json, manifest.url)
+    const orphans = rowsOf(ctx.params, set.orphans, 'orphans', ctx.warn)
     const built = await readParentSet(
       set,
       openOverHttp((file) => fileUrl(set, file)),
-      { signal: ctx.signal, onProgress: (fraction, note) => ctx.progress(fraction, note) },
+      {
+        signal: ctx.signal,
+        onProgress: (fraction, note) => ctx.progress(fraction, note),
+        ...(orphans ? { orphans } : {}),
+      },
     )
     for (const warning of built.warnings) ctx.warn(warning)
     return { chains: built.chains, links: built.links, neurons: built.neurons }

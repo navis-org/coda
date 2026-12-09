@@ -108,6 +108,8 @@ Only edits made in this tab are followed. An edit made while a Submit is open is
 
 If someone else edits a piece, or you edit one in another tab, the card cannot follow it, but it does notice. Once you are signed in, it asks the chunkedgraph whether every piece on the listed chains is still current. A chain through a piece that is not is tagged **edited since**, and Submit leaves it out. This matters most for chains from [Load Parent Neurons](#seam:loadParents), which may have been found days before you review them. Submit still checks every segment again before merging.
 
+The parent is the exception. When several proofreaders share one set, one person's Submit often gives a parent a new ID under everybody else's chains. The card then looks up which segment the chain's contact with the parent is in now. If that segment still holds the contact, the parent has only grown: the row is tagged **followed an edit**, and Submit merges into the parent's new ID. If somebody split the parent through the contact, the chain is broken, as with an edit made in this tab. Once the card has followed a parent, it follows it on every chain that passes through it.
+
 ## Submitting merges
 
 Once you have accepted chains, **Submit** at the foot of the card merges them, with your own CAVE token, into **all their parents at once**. The button says how many chains are left to merge, for example `Submit 12 chains`.

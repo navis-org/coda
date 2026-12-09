@@ -44,6 +44,7 @@ import {
   setAddressIssues,
   setOptions,
 } from './setAddress'
+import { rowsIssues, rowsOf, rowsParam, rowsWhere } from './setRows'
 import { ID_COLUMN_NAME } from '../../core/ids'
 import { T } from '../../core/types'
 import type { CellValue, LayersValue, PointsValue, TableValue } from '../../core/values'
@@ -126,6 +127,7 @@ export const suggestionsNode = packNode({
       options: (ctx) => setOptions(ctx.params.url, 'merge'),
       help: 'Which of the directory\u2019s sets to read. A card holds the set it was pointed at, so a newer one appearing in the directory changes nothing until you pick it \u2014 and a run months later reads the same files. Leave empty when `Suggestions` is one set\u2019s manifest.',
     },
+    rowsParam('neurons'),
     {
       id: 'layerName',
       kind: 'string',
@@ -145,7 +147,7 @@ export const suggestionsNode = packNode({
     layers: T.layers(),
   }),
 
-  validate: (ctx) => setAddressIssues(ctx.params, 'merge'),
+  validate: (ctx) => [...setAddressIssues(ctx.params, 'merge'), ...rowsIssues(ctx.params)],
 
   evaluate: async (ctx) => {
     ctx.progress(0, 'reading the suggestion set')
@@ -156,15 +158,19 @@ export const suggestionsNode = packNode({
       ctx.signal,
     )
     const set = parseSuggestionSet(manifest.json, manifest.url)
+    const neurons = rowsOf(ctx.params, set.neurons, 'neurons', ctx.warn)
     const built = await readSuggestions(
       set,
       openOverHttp((file) => fileUrl(set, file)),
       {
         signal: ctx.signal,
         onProgress: (fraction, note) => ctx.progress(fraction, note),
+        ...(neurons ? { neurons } : {}),
       },
     )
-    warnOnCounts(ctx, set, built)
+    // The manifest's counts — warned rather than refused: the tables are still readable, and
+    // "the set says 2,708 tips and the file holds 2,690" is more use than showing neither.
+    if (built.counts) ctx.warn(built.counts)
     if (built.damaged > 0) {
       ctx.warn(
         `${plural(built.damaged, 'tip')} ${agree(built.damaged, 'disagrees', 'disagree')} with ` +
@@ -216,11 +222,15 @@ export interface BuiltSuggestions {
   readonly neurons: TableValue
   /** The shown suggestions only — what the layer draws. */
   readonly suggestions: readonly Suggestion[]
-  readonly shown: number
   /** Tips whose own copy of the first candidate's id disagrees with the candidates table. */
   readonly damaged: number
   /** Judged candidate ids naming nothing among their neuron's candidates. */
   readonly stray: number
+  /**
+   * What the whole files hold against the manifest's counts, in a sentence (`manifestCountsWarning`)
+   * — every neuron's, whatever `neurons` took; undefined where all agree.
+   */
+  readonly counts: string | undefined
 }
 
 /**
@@ -236,6 +246,12 @@ export async function readSuggestions(
   options: {
     signal?: AbortSignal
     onProgress?: (fraction: number, note?: string) => void
+    /**
+     * The neurons this card takes (`Rows`, `setRows.ts`), in the manifest's order; every neuron
+     * where absent. The rest are left out straight after the read, so every output and every
+     * check is about these — all but `counts`, the whole files' against the manifest.
+     */
+    neurons?: readonly string[]
   } = {},
 ): Promise<BuiltSuggestions> {
   const { signal } = options
@@ -256,7 +272,25 @@ export async function readSuggestions(
         options.onProgress?.(afterShare(TIPS_SHARE, f), 'reading the candidate lists'),
     },
   )
-  const candidates = tableOf(CANDIDATE_FIELDS, candidateRead.data)
+  // The whole files against the manifest's counts, before any neuron is left out.
+  const counts = manifestCountsWarning(
+    [
+      ['tips', set.counts.tips, tipRead.rows],
+      ['candidates', set.counts.candidates, candidateRead.rows],
+      [
+        'shown',
+        set.counts.shown,
+        (tipRead.data['shown'] ?? []).filter((cell) => cell === true).length,
+      ],
+    ],
+    set.commit,
+  )
+  const keep = options.neurons && new Set(options.neurons)
+  const tipData = keep ? rowsWhere(tipRead.data, 'neuron', keep) : tipRead.data
+  const candidateData = keep
+    ? rowsWhere(candidateRead.data, 'neuron', keep)
+    : candidateRead.data
+  const candidates = tableOf(CANDIDATE_FIELDS, candidateData)
 
   /*
    * The first candidate's id, joined from the table where it is authoritative, and the two
@@ -271,13 +305,13 @@ export async function readSuggestions(
    * read is not distrust: it is the only place a *reader* can see the failure, and the next set
    * will be written by a pipeline nobody here runs.
    */
-  const first = firstCandidates(candidateRead.data)
-  const damaged = fillFirstCandidate(tipRead.data, first)
-  const stray = strayVerdicts(tipRead.data, candidateRead.data)
-  tipRead.data[SOURCE_COLUMN] = new Array<CellValue>(tipRead.data['end_uid']?.length ?? 0).fill(
+  const first = firstCandidates(candidateData)
+  const damaged = fillFirstCandidate(tipData, first)
+  const stray = strayVerdicts(tipData, candidateData)
+  tipData[SOURCE_COLUMN] = new Array<CellValue>(tipData['end_uid']?.length ?? 0).fill(
     setSource(set.version),
   )
-  const tips = tableOf(TIP_FIELDS, tipRead.data)
+  const tips = tableOf(TIP_FIELDS, tipData)
 
   // Read from the published table rather than from the file's own columns, so the positions the
   // cloud draws and the positions the `Tips` table reports cannot come apart.
@@ -285,7 +319,6 @@ export async function readSuggestions(
   const positions = new Float32Array(tips.length * 3)
   const perNeuron = new Map<string, { tips: number; shown: number }>()
   const suggestions: Suggestion[] = []
-  let shown = 0
   for (let i = 0; i < tips.length; i++) {
     const id = String(ids[i] ?? '')
     // The cloud's positions are a typed array and cannot hold "missing"; a tip with no position
@@ -302,7 +335,6 @@ export async function readSuggestions(
     if (isShown) held.shown += 1
     perNeuron.set(id, held)
     if (!isShown) continue
-    shown += 1
     const candidateId = String(tips.data['candidateId']?.[i] ?? '')
     const contact = pointAt(tips, ['contact_x', 'contact_y', 'contact_z'], i)
     // No point to draw it at: left off the layer, not put at the origin (`pointAt`).
@@ -329,11 +361,14 @@ export async function readSuggestions(
     tips,
     candidates,
     points,
-    neurons: neuronsTable(set.neurons, perNeuron as ReadonlyMap<string, NeuronTips>),
+    neurons: neuronsTable(
+      options.neurons ?? set.neurons,
+      perNeuron as ReadonlyMap<string, NeuronTips>,
+    ),
     suggestions,
-    shown,
     damaged,
     stray,
+    counts,
   }
 }
 
@@ -425,27 +460,4 @@ function fillFirstCandidate(
   }
   read['candidateId'] = out
   return damaged
-}
-
-/**
- * Compare what was read with what the manifest says the set holds.
- *
- * The manifest carries `counts`, so this node can check itself — and a mismatch is the failure a
- * reader could not otherwise see: a file half-replaced, a directory holding one run's manifest
- * beside another's tips, a truncated upload. Warned rather than refused, because the tables are
- * still readable and saying "the set says 2,708 tips and the file holds 2,690" is more use than
- * refusing to show either.
- */
-function warnOnCounts(
-  ctx: { warn: (message: string) => void },
-  set: SuggestionSet,
-  built: BuiltSuggestions,
-): void {
-  const seen = [
-    ['tips', set.counts.tips, built.tips.length],
-    ['candidates', set.counts.candidates, built.candidates.length],
-    ['shown', set.counts.shown, built.shown],
-  ] as const
-  const said = manifestCountsWarning(seen, set.commit)
-  if (said) ctx.warn(said)
 }

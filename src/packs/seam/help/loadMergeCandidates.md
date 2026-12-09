@@ -24,6 +24,8 @@ The Aedes sets are at `https://flyemdev.mrc-lmb.cam.ac.uk/flyconnectome/coda/sug
 
 It also takes a single set's manifest directly, for a one-off. The field works out which kind of document it was given, so there is nothing to tell it.
 
+To share a set out between proofreaders, give each a range in `Rows`: the neurons at those places in the manifest's list, counting from 1, for example `11-20`, or `1-5, 30-32`. Empty reads every neuron. Every output keeps only those neurons; the check against the manifest's counts is still made on the whole set.
+
 **A card holds the set it was pointed at.** A newer run appearing in the directory shows up in the `Set` dropdown and changes nothing until you pick it, so a workflow opened months later reads the same files it read the first time.
 
 The tips and candidate files are read by byte range, so a large set costs only the columns this node publishes. The manifest also says what the set holds: if the files beside it disagree — a half-finished upload, two runs' files in one directory — the card says so rather than quietly showing a shorter queue.
@@ -85,5 +87,5 @@ A suggestion set is made at one snapshot, and the manifest carries it. A merge y
 A neuron somebody else has edited since the snapshot is different. Its suggestions were computed against a segment that has moved on, so Proofread Merges marks it as edited and Submit refuses all of its merges, and a candidate edited since is refused on its own. Ask SEAM for a newer set rather than trusting a stale one, and use [Update root IDs](#cave.updateRootIds) if you need the current ids for something else.
 
 ```coda-params
-seam:loadMergeCandidates: url, set, layerName
+seam:loadMergeCandidates: url, set, rows, layerName
 ```

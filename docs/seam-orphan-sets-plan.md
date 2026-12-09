@@ -1,6 +1,6 @@
 # Orphan sets — parent chains precomputed by SEAM
 
-Status: **built and reviewed (2026-12-09)**: phases 1–4. The format section is ready to send to SEAM. Builds on [seam-deorphan-plan.md](seam-deorphan-plan.md) (Find
+Status: **built and reviewed (2026-12-09)**: phases 1–4. Splitting a set between proofreaders: [seam-task-split-plan.md](seam-task-split-plan.md). The format section is ready to send to SEAM. Builds on [seam-deorphan-plan.md](seam-deorphan-plan.md) (Find
 Parent Neurons, Review Orphans) and copies what Load Merge Candidates does for merge sets
 ([seam-suggestions-plan.md](seam-suggestions-plan.md), `suggestions.ts`).
 

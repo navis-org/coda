@@ -121,7 +121,7 @@ describe('reading a set', () => {
   it('reads every tip and every candidate the manifest says it holds', () => {
     expect(built.tips.length).toBe(SET.counts.tips)
     expect(built.candidates.length).toBe(SET.counts.candidates)
-    expect(built.shown).toBe(SET.counts.shown)
+    expect(built.suggestions.length).toBe(SET.counts.shown)
   })
 
   /** The whole of invariant 8, in the one place this node could lose it. */
@@ -388,6 +388,22 @@ describe('the node, end to end over HTTP', () => {
       expect((out['tips'] as TableValue).length).toBe(SET.counts.tips)
       await vi.waitFor(() => expect(peekSuggestions(address).state).toBe('index'))
     }
+  })
+
+  /** `Rows` takes neurons by their place in the manifest's list; every output follows. */
+  it('reads only the neurons in its rows, in every output', async () => {
+    const [, second, third] = SET.neurons
+    const { out } = await run({ rows: '2-3' })
+    const kept = new Set([second, third])
+    const tips = out['tips'] as TableValue
+    expect(tips.length).toBeGreaterThan(0)
+    expect(new Set(tips.data[ID_COLUMN_NAME])).toEqual(kept)
+    expect(new Set((out['candidates'] as TableValue).data[ID_COLUMN_NAME])).toEqual(kept)
+    expect((out['neurons'] as TableValue).data[ID_COLUMN_NAME]).toEqual([second, third])
+    expect((out['points'] as PointsValue).positions.length).toBe(tips.length * 3)
+    const shown = tips.data['shown']!.filter((cell) => cell === true).length
+    const layers = out['layers'] as LayersValue
+    expect((layers.items[0] as { annotations: unknown[] }).annotations.length).toBe(shown * 2)
   })
 
   it('reads a set chosen by name out of a directory’s index', async () => {

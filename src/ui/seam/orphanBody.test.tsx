@@ -1061,6 +1061,69 @@ describe('following an edit', () => {
     expect(useGraphStore.getState().notice).toMatch(/Followed the edit: 1 chain changed/)
   })
 
+  /*
+   * Proofreaders splitting a set share parents: one's merge gives the parent a new root under the
+   * other's chains. The currency check calls it outdated, and the card follows it as a suggested
+   * edit — the chain runs into the parent's new root, never `edited since`.
+   */
+  it('follows a parent somebody else edited onto its new root, rather than refusing it', async () => {
+    edited.add('900')
+    rootsNow = { '101501900011': '9100' }
+    try {
+      await act(async () => {
+        draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=a' })
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      })
+      expect(readRoots).toHaveBeenCalled()
+      expect(params()['followed']).toContain('9100')
+      const row = rows()[0]!
+      expect(row.textContent).toContain('into 9100')
+      expect(row.textContent).not.toContain('edited since')
+    } finally {
+      edited.clear()
+    }
+  })
+
+  it('asks again about a parent whose read failed, a minute later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    edited.add('900')
+    rootsNow = { '101501900011': '9100' }
+    readRoots.mockImplementationOnce(() =>
+      Promise.resolve({ ok: false, message: 'The chunkedgraph is down.' } as never),
+    )
+    try {
+      await act(async () => {
+        draw({ orphan: '101', chain: '101/501/900', verdicts: '101/501/900=a' })
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      })
+      expect(readRoots).toHaveBeenCalledTimes(1)
+      expect(String(params()['followed'] ?? '')).not.toContain('9100')
+      await act(async () => {
+        vi.advanceTimersByTime(61_000)
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      })
+      expect(readRoots).toHaveBeenCalledTimes(2)
+      expect(params()['followed']).toContain('9100')
+    } finally {
+      vi.useRealTimers()
+      edited.clear()
+    }
+  })
+
+  it('leaves a piece below the parent somebody else edited as edited since', async () => {
+    edited.add('501')
+    try {
+      await act(async () => {
+        draw({ orphan: '101', chain: '101/501/900' })
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      })
+      expect(readRoots).not.toHaveBeenCalled()
+      expect(rows()[0]!.textContent).toContain('edited since')
+    } finally {
+      edited.clear()
+    }
+  })
+
   it('tags a chain whose piece the split parted', async () => {
     draw({ orphan: '101', chain: '101/501/900' })
     rootsNow = { '101501900001': '5010', '101501900010': '5011' }

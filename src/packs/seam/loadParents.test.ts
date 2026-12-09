@@ -206,6 +206,36 @@ describe('Load Parent Neurons', () => {
   })
 })
 
+describe('a part of the set (`Rows`)', () => {
+  it('reads only the orphans in its rows, in every output', async () => {
+    const { out, said } = await run({ rows: '2-3' })
+    expect(said).toEqual([])
+    expect(out['chains']!.data[ID_COLUMN_NAME]).toEqual([O2, O3])
+    expect(new Set(out['links']!.data[ID_COLUMN_NAME])).toEqual(new Set([O2]))
+    expect(out['neurons']!.data[ID_COLUMN_NAME]).toEqual([O2, O3])
+  })
+
+  it('says how many rows lie past the end, and refuses what it cannot read', async () => {
+    const { out, said } = await run({ rows: '3-5' })
+    expect(out['chains']!.data[ID_COLUMN_NAME]).toEqual([O3])
+    expect(said.join(' ')).toMatch(/2 rows past the end of the set, which lists 3 orphans/)
+    await expect(run({ rows: 'ten' })).rejects.toThrow(/`Rows` cannot read “ten”/)
+    const issues = def.validate!(
+      makeInferContext(def, { ...defaultParams(def), rows: '5-2' }, {}),
+    )
+    expect(issues.join(' ')).toMatch(/`Rows` cannot read “5-2”/)
+  })
+
+  it('still checks the whole set against its manifest, and the rest only for its rows', async () => {
+    const { said } = await run({ set: 'pc-damaged', rows: '1' })
+    const text = said.join(' ')
+    expect(text).toMatch(/chains says 99/)
+    // O1's own: its chains out of order, a contact with no supervoxel; nothing of O2's or O3's.
+    expect(text).toMatch(/not in score order/)
+    expect(text).not.toMatch(/disagree with their own row|missing a step|has no row/)
+  })
+})
+
 describe('one directory, two kinds of set', () => {
   it('offers each loader only its own kind', async () => {
     const address = `${origin}/orphans/index.json`

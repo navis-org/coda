@@ -23,6 +23,7 @@ import { asNumber, asRecord, asString } from './pipelineFits'
 import type { OpenFile } from './suggestionRead'
 import { readFields } from './suggestionRead'
 import { manifestCountsWarning } from './setAddress'
+import { columnsAt, rowsWhere } from './setRows'
 import { PARENT_CHAINS_KIND } from './suggestionIndex'
 import type { Field } from './suggestionTables'
 import { SOURCE_COLUMN, setSource, tableOf } from './suggestionTables'
@@ -154,7 +155,7 @@ const LINK_FILE_FIELDS: readonly Field[] = LINK_FIELDS.map((f) =>
   fileField(f, { optional: LINK_OPTIONAL, mayBeEmpty: LINK_MAY_BE_EMPTY }),
 )
 
-/** `Neurons`' columns: one row per orphan the manifest names. */
+/** `Neurons`' columns: one row per orphan this card reads (the manifest's, or those `Rows` took). */
 export function orphanNeuronsSchema() {
   return tableSchema(
     column(ID_COLUMN_NAME, 'str'),
@@ -185,6 +186,12 @@ export async function readParentSet(
   options: {
     signal?: AbortSignal
     onProgress?: (fraction: number, note?: string) => void
+    /**
+     * The orphans this card takes (`Rows`, `setRows.ts`), in the manifest's order; every orphan
+     * where absent. The rest are left out before anything is checked, so what is said is about
+     * these — all but the counts, which are the whole set's against its manifest.
+     */
+    orphans?: readonly string[]
   } = {},
 ): Promise<BuiltParentSet> {
   const { signal } = options
@@ -212,13 +219,36 @@ export async function readParentSet(
     ),
   ])
   const warnings: string[] = []
+  const counted = manifestCountsWarning(
+    [
+      // The files as read, before any chain is left out: a chain left out is said apart.
+      [
+        'orphans',
+        set.counts.orphans,
+        distinctStrings(chainRead.data[ORPHAN_COLUMN] ?? []).length,
+      ],
+      [
+        'chains',
+        set.counts.chains,
+        (chainRead.data['path'] ?? []).filter((path) => typeof path === 'string').length,
+      ],
+      ['links', set.counts.links, linkRead.rows],
+    ],
+    set.commit,
+  )
+  if (counted) warnings.push(counted)
+
+  const orphans = options.orphans ?? set.orphans
+  const taken = options.orphans && new Set(options.orphans)
+  const chainFile = taken ? rowsWhere(chainRead.data, ORPHAN_COLUMN, taken) : chainRead.data
+  const linkFile = taken ? rowsWhere(linkRead.data, ORPHAN_COLUMN, taken) : linkRead.data
 
   const heldSteps = new Set(
-    (linkRead.data['path'] ?? []).map(
-      (path, i) => `${String(path)}|${String(linkRead.data['step']?.[i])}`,
+    (linkFile['path'] ?? []).map(
+      (path, i) => `${String(path)}|${String(linkFile['step']?.[i])}`,
     ),
   )
-  const ordered = orderChains(chainRead.data, heldSteps)
+  const ordered = orderChains(chainFile, heldSteps)
   if (ordered.bad > 0) {
     warnings.push(
       `${plural(ordered.bad, 'chain')} ${agree(ordered.bad, 'disagrees', 'disagree')} ` +
@@ -233,7 +263,7 @@ export async function readParentSet(
         `They are listed by score here, and \`rank\` follows.`,
     )
   }
-  const chainData = pick(chainRead.data, ordered.rows)
+  const chainData = columnsAt(chainFile, ordered.rows)
   for (const at of ordered.blank) {
     for (const [name, cells] of Object.entries(chainData)) {
       if (name !== ORPHAN_COLUMN) cells[at] = null
@@ -241,8 +271,8 @@ export async function readParentSet(
     chainData['reason']![at] = ALL_LEFT_OUT
   }
   // Orphans the manifest names and the chains file does not, listed so the card shows them.
-  const inFile = new Set(distinctStrings(chainRead.data[ORPHAN_COLUMN] ?? []))
-  const missing = set.orphans.filter((id) => !inFile.has(id))
+  const inFile = new Set(distinctStrings(chainFile[ORPHAN_COLUMN] ?? []))
+  const missing = orphans.filter((id) => !inFile.has(id))
   for (const id of missing) {
     for (const [name, cells] of Object.entries(chainData)) {
       cells.push(name === ORPHAN_COLUMN ? id : name === 'reason' ? NOT_IN_FILE : null)
@@ -270,14 +300,14 @@ export async function readParentSet(
 
   const source = setSource(set.version)
   // A link's contacts best first (`listing`), as the card reads its first as the link's own.
-  const linkOrder = byListing(linkRead.data)
+  const linkOrder = byListing(linkFile)
   if (linkOrder.reordered) {
     warnings.push(
       'The links file’s contacts were not in `listing` order within each step. They are put in ' +
         'order here, since the card reads a link’s first contact as its best.',
     )
   }
-  const linkData = pick(linkRead.data, linkOrder.rows)
+  const linkData = columnsAt(linkFile, linkOrder.rows)
   linkData[SOURCE_COLUMN] = (linkData[SOURCE_COLUMN] ?? []).map((cell) =>
     typeof cell === 'string' && cell ? cell : source,
   )
@@ -296,29 +326,11 @@ export async function readParentSet(
         `so a chain whose best contact has none cannot be merged. Ask whoever made the set.`,
     )
   }
-  const counted = manifestCountsWarning(
-    [
-      // What the files hold, before any chain was left out: a chain left out is said apart.
-      [
-        'orphans',
-        set.counts.orphans,
-        distinctStrings(chainRead.data[ORPHAN_COLUMN] ?? []).length,
-      ],
-      [
-        'chains',
-        set.counts.chains,
-        (chainRead.data['path'] ?? []).filter((path) => typeof path === 'string').length,
-      ],
-      ['links', set.counts.links, linkRead.rows],
-    ],
-    set.commit,
-  )
-  if (counted) warnings.push(counted)
 
   return {
     chains: tableOf(CHAIN_FILE_FIELDS, chainData),
     links: tableOf(LINK_FILE_FIELDS, linkData),
-    neurons: neuronsOf(set.orphans, chainData, hasChain),
+    neurons: neuronsOf(orphans, chainData, hasChain),
     warnings,
   }
 }
@@ -428,17 +440,6 @@ function byListing(data: Readonly<Record<string, CellValue[]>>): {
   return { rows, reordered }
 }
 
-/** The columns, rows in the order given. */
-function pick(
-  data: Readonly<Record<string, CellValue[]>>,
-  rows: readonly number[],
-): Record<string, CellValue[]> {
-  const out: Record<string, CellValue[]> = {}
-  for (const [name, cells] of Object.entries(data))
-    out[name] = rows.map((row) => cells[row] ?? null)
-  return out
-}
-
 /** `rank` as the card lists the chains: 1 the best of each orphan, null on a no-chain row. */
 function ranksOf(ids: readonly CellValue[], hasChain: readonly boolean[]): CellValue[] {
   const seen = new Map<string, number>()
@@ -462,7 +463,7 @@ function countMissingSupervoxels(data: Readonly<Record<string, CellValue[]>>): n
   return missing
 }
 
-/** One row per orphan the manifest names, in its order: how many chains, and the best score. */
+/** One row per orphan this card reads, in the manifest's order: how many chains, and the best score. */
 function neuronsOf(
   orphans: readonly string[],
   chains: Readonly<Record<string, CellValue[]>>,

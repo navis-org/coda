@@ -130,7 +130,7 @@ export function brokenMessage(broken: Broken): string {
     case 'gone':
       return `Where ${broken.piece} meets this chain is on no object now.`
     case 'unanchored':
-      return `${broken.piece} was edited, and these tables do not say which supervoxels it meets the chain on. Run Find Parent Neurons again with ⟳.`
+      return `${broken.piece} was edited, and these tables do not say which supervoxels it meets the chain on. Search the orphan again with Find Parent Neurons (its ⟳), or, for a published set, ask for a newer one.`
     case 'edited':
       return `${broken.piece} was edited since these chains were found, so the chain may no longer be right. Search the orphan again with Find Parent Neurons, or, for a published set, ask for a newer one.`
   }
