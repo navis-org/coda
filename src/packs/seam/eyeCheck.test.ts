@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import { inPlaceChanges, sceneIdentity } from '../../data/neuroglancer/scene'
 import { tableToCsv } from '../../ui/export'
-import { MAX_SERIES } from '../../style/colors'
+import { MAX_SERIES, parseHex, seriesColor } from '../../style/colors'
 import type { EyeCheck } from './eyeCheck'
 import {
+  CHOICE_COLOURS,
   MAX_CHOICES,
   decodeEyeVerdicts,
   encodeEyeVerdicts,
@@ -158,6 +159,88 @@ describe('parseEyeCheck', () => {
     )
   })
 
+  it('colours an answer as its label names, and the rest with colours nothing names', () => {
+    // The check that asked for it (user, 2026-12-09): by place, Green was orange and Purple teal.
+    const check = parse(
+      file({
+        question: 'Which coloured object does the orange piece belong to?',
+        choices: [
+          'Blue',
+          'Green',
+          'Purple',
+          'None of these',
+          "Can't tell",
+          'Not a neuron piece',
+        ].map((value) => ({ value })),
+      }),
+    )
+    expect(check.choices.map((c) => c.colour)).toEqual([
+      'blue',
+      'green',
+      'purple',
+      'teal',
+      'yellow',
+      'pink',
+    ])
+  })
+
+  it('keeps a colour the file names, before any a label names', () => {
+    const check = parse(
+      file({
+        choices: [
+          { value: 'a', label: 'Red' },
+          { value: 'b', colour: 'Red' },
+          { value: 'c', label: 'Blue or green' },
+          { value: 'd', label: 'Cyan' },
+        ],
+      }),
+    )
+    // `a` loses red to `b`'s asking; `c` names two colours, so neither; then the free ones skip
+    // what the question names (orange, blue) and what any choice does (red, blue, green, teal).
+    expect(check.choices.map((c) => c.colour)).toEqual(['yellow', 'red', 'pink', 'teal'])
+    expect(
+      refusal(file({ choices: [{ value: 'a', colour: 'grey' }, { value: 'b' }] })),
+    ).toMatch(/colour "grey"; a choice colour is one of blue orange/)
+    expect(
+      refusal(
+        file({
+          choices: [
+            { value: 'a', colour: 'red' },
+            { value: 'b', colour: 'RED' },
+          ],
+        }),
+      ),
+    ).toMatch(/Two choices ask for the colour red/)
+  })
+
+  it('names each choice colour after its palette slot’s hue, in both modes', () => {
+    // Hue in degrees, by the textbook formula: a palette change that moves a slot fails here.
+    const hue = (hex: string) => {
+      const [r, g, b] = parseHex(hex).map((v) => v / 255) as [number, number, number]
+      const max = Math.max(r, g, b)
+      const d = max - Math.min(r, g, b)
+      const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+      return (h * 60 + 360) % 360
+    }
+    const range: Record<string, [number, number]> = {
+      blue: [200, 240],
+      orange: [10, 35],
+      teal: [140, 175],
+      yellow: [36, 55],
+      pink: [320, 350],
+      green: [100, 139],
+      purple: [241, 290],
+      red: [351, 365],
+    }
+    for (const mode of ['light', 'dark'] as const) {
+      CHOICE_COLOURS.forEach((name, slot) => {
+        const h = hue(seriesColor(slot, mode))
+        const [lo, hi] = range[name]!
+        expect((h >= lo && h <= hi) || h + 360 <= hi, `${name} in ${mode}: ${h}`).toBe(true)
+      })
+    }
+  })
+
   it('refuses, in a sentence naming where, what it cannot show as written', () => {
     expect(refusal('{')).toBe('The item file is not JSON.')
     expect(refusal(file({ version: 2 }))).toMatch(/version 1; this one says 2/)
@@ -265,7 +348,7 @@ describe('parseEyeCheck', () => {
       }),
     )
     expect(check.items[0]!.caption).toBeUndefined()
-    expect(check.choices[0]).toEqual({ value: 'a', label: 'a', code: 'KeyQ' })
+    expect(check.choices[0]).toEqual({ value: 'a', label: 'a', code: 'KeyQ', colour: 'teal' })
   })
 
   it('refuses a points layer with no name, and says when a number id has already lost digits', () => {

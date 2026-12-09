@@ -54,7 +54,7 @@ read back from the CSV and the shared link.
 | `version` | yes | `1`. Anything else is refused. |
 | `name` | no | Shown at the top of the card, and in the CSV's file name. Default `Eye check`. |
 | `question` | yes | One question, the same for every item. |
-| `choices` | yes | 2 to 8 answers (one colour each in the card's progress strip). `value` (required) is what the verdict records; `label` is what the button says (default: the value); `key` is optional, see Keys below. |
+| `choices` | yes | 2 to 8 answers (one colour each in the card's progress strip). `value` (required) is what the verdict records; `label` is what the button says (default: the value); `key` and `colour` are optional, see Keys and Answer colours below. |
 | `base` | yes* | A neuroglancer state every item is drawn on. It needs `dimensions` and a `layers` list, each layer with a unique `name`; a layer items put segments in needs a segmentation `type`, and one they put points in must be a local annotation layer (`"source": "local://annotations"`). A camera in it (`position`, `projectionScale`, `crossSectionScale`) is where an item opens that gives none (an item with its own `scene` uses that scene's camera instead). |
 | `items` | yes | At least one. |
 | `items[].id` | yes | Text, unique. A number is refused. |
@@ -82,6 +82,15 @@ and the field, so a check never quietly loses items:
 - **Keys.** A choice's `key` must be one of `Q W T Y G` (either case); any other refuses the file.
   Choices without one take the free ones in order. Past five, a choice is a button only. Two
   choices may not ask for the same key.
+- **Answer colours.** Each answer's button and its cells in the progress strip take one of the
+  chart palette's eight colours: `blue orange teal yellow pink green purple red`. A choice's
+  `colour` names one (either case); any other word refuses the file, and two choices may not ask
+  for the same one. A choice without one takes the colour its label names, if it names exactly one
+  ("Green" is green; also `cyan`/`turquoise` → teal, `amber`/`gold` → yellow, `magenta` → pink,
+  `violet` → purple) and no earlier choice has it. The rest take the free colours in order,
+  skipping any the question or a choice names, so in "which object does the orange piece belong
+  to?" "None of these" is not orange. These colours are the card's, not the scene's: write the
+  scene's segment colours to match if the answers name them.
 - **`segments` and `hidden` may not name the same layer** in one item.
 - **A zoom needs a place to look at:** an item that opens with a zoom (its `scale`, or `base`'s
   `projectionScale`/`crossSectionScale`) and no `position` in itself or in `base` is refused.

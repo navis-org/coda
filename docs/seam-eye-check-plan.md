@@ -359,6 +359,11 @@ writes the Aedes check's own question and answers) and point `--items` at SEAM's
   second item, and the next move must settle on that item's segments exactly: with the fix off it
   never does (measured). Not on the first item, where the frame reads what it was told from
   neuroglancer's own fragment, which already lists the pick, so it went even without the fix.
+- **An answer naming a colour is that colour** (user, 2026-12-09): with "Which coloured object does
+  the orange piece belong to?" and answers Blue, Green, Purple, …, colouring by place made Green
+  orange and Purple teal. A choice may now name its colour (`colour`, one of the palette's eight by
+  name); else a label naming exactly one takes it; the rest take colours nothing in the question or
+  the answers names (`chooseColours`). `eyeCheck.test.ts` holds each name to its slot's hue.
 
 ## Not in scope
 

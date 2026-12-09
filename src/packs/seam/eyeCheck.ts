@@ -66,18 +66,55 @@ export const VERDICTS_VERSION = 1
 /** How many choices a check may offer. */
 const MIN_CHOICES = 2
 /**
- * The categorical palette's size (user, 2026-12-08): the card colours each answer from it, by its
- * place in the file, and a ninth would be the palette's achromatic residual — grey, as an item
- * with no answer is. A number of the format's own, so a palette change cannot quietly change
- * which files are read: `eyeCheck.test.ts` holds it within `MAX_SERIES`.
+ * The categorical palette's size (user, 2026-12-08): the card colours each answer from it, one
+ * colour each (`CHOICE_COLOURS`), and a ninth would be the palette's achromatic residual — grey, as
+ * an item with no answer is. A number of the format's own, so a palette change cannot quietly
+ * change which files are read: `eyeCheck.test.ts` holds it within `MAX_SERIES`.
  */
 export const MAX_CHOICES = 8
+
+/**
+ * The chart palette's eight colours by name, in its slot order (`style/colors.ts`, categorical):
+ * what a choice's `colour` may say. `eyeCheck.test.ts` holds each name to its slot's hue in both
+ * modes, so a palette change that moves one is caught.
+ */
+export const CHOICE_COLOURS = [
+  'blue',
+  'orange',
+  'teal',
+  'yellow',
+  'pink',
+  'green',
+  'purple',
+  'red',
+] as const
+
+export type ChoiceColour = (typeof CHOICE_COLOURS)[number]
+
+/** Words in a label that name one of them (user, 2026-12-09): "Which coloured object…". */
+const COLOUR_WORDS: ReadonlyMap<string, ChoiceColour> = new Map([
+  ...CHOICE_COLOURS.map((colour) => [colour, colour] as const),
+  ['cyan', 'teal'],
+  ['turquoise', 'teal'],
+  ['amber', 'yellow'],
+  ['gold', 'yellow'],
+  ['magenta', 'pink'],
+  ['violet', 'purple'],
+])
+
+/** The palette colours a text names, by word, in the order named. */
+function coloursNamed(text: string): ChoiceColour[] {
+  const words = text.toLowerCase().split(/[^a-z]+/)
+  return [...new Set(words.flatMap((word) => COLOUR_WORDS.get(word) ?? []))]
+}
 
 export interface EyeChoice {
   readonly value: string
   readonly label: string
   /** The key that gives it, by position (`KeyQ`), or undefined where none is free: a button only. */
   readonly code: string | undefined
+  /** Its button's and its progress cells' colour (`chooseColours`). */
+  readonly colour: ChoiceColour
 }
 
 /** A layer's segments: id → colour (`#rrggbb`), or `''` for neuroglancer's own colour. */
@@ -263,18 +300,18 @@ function readCheck(file: unknown): Omit<EyeCheck, 'fingerprint'> {
   return {
     name,
     question: question.trim(),
-    choices: readChoices(file['choices']),
+    choices: readChoices(file['choices'], question),
     base: base ? baseScene(base, items) : {},
     camera,
     items,
   }
 }
 
-function readChoices(raw: unknown): EyeChoice[] {
+function readChoices(raw: unknown, question: string): EyeChoice[] {
   if (!Array.isArray(raw) || raw.length < MIN_CHOICES || raw.length > MAX_CHOICES) {
     refuse(`An item file offers ${MIN_CHOICES} to ${MAX_CHOICES} \`choices\`.`)
   }
-  const read = raw.map((choice, i): EyeChoice => {
+  const read = raw.map((choice, i) => {
     if (!isObject(choice)) refuse(`Choice ${i + 1} is not an object.`)
     const value = choice['value']
     if (!isText(value)) refuse(`Choice ${i + 1} has no \`value\` (text).`)
@@ -288,17 +325,68 @@ function readChoices(raw: unknown): EyeChoice[] {
         )
       }
     }
+    const asked = field(choice, 'colour')
+    let colour: ChoiceColour | undefined
+    if (asked !== undefined) {
+      colour = CHOICE_COLOURS.find((name) => name === String(asked).toLowerCase())
+      if (typeof asked !== 'string' || !colour) {
+        refuse(
+          `Choice "${value}" asks for the colour ${JSON.stringify(asked)}; a choice colour is one of ${CHOICE_COLOURS.join(' ')}.`,
+        )
+      }
+    }
     const label = field(choice, 'label')
-    return { value, label: isText(label) ? label : value, code }
+    return { value, label: isText(label) ? label : value, code, colour }
   })
   const value = firstRepeat(read.map((choice) => choice.value))
   if (value !== undefined) refuse(`Two choices have the value "${value}".`)
   const taken = read.flatMap((choice) => (choice.code ? [choice.code] : []))
   const key = firstRepeat(taken)
   if (key !== undefined) refuse(`Two choices ask for the key ${key.slice(3)}.`)
+  const asked = read.flatMap((choice) => (choice.colour ? [choice.colour] : []))
+  const colour = firstRepeat(asked)
+  if (colour !== undefined) refuse(`Two choices ask for the colour ${colour}.`)
   // The rest take the free keys in order; past five, a choice is a button only.
   const free = EYE_CHECK_CHOICE_CODES.filter((code) => !taken.includes(code))
-  return read.map((choice) => (choice.code ? choice : { ...choice, code: free.shift() }))
+  const colours = chooseColours(read, question)
+  return read.map((choice, i) => ({
+    ...choice,
+    code: choice.code ?? free.shift(),
+    colour: colours[i]!,
+  }))
+}
+
+/**
+ * Each choice's colour (user, 2026-12-09). One the file names (`colour`) is kept; else one the
+ * label names by itself ("Green" is green), unless an earlier choice has it; else the next free
+ * colour in palette order — skipping any colour the question or a choice names, so that in "which
+ * object does the orange piece belong to?" no "None of these" is orange. Eight choices at most, so
+ * the palette always has one left, if only a named one.
+ */
+function chooseColours(
+  choices: readonly { value: string; label: string; colour: ChoiceColour | undefined }[],
+  question: string,
+): ChoiceColour[] {
+  const taken = new Set(choices.flatMap((choice) => (choice.colour ? [choice.colour] : [])))
+  const words = (choice: { value: string; label: string }) =>
+    coloursNamed(
+      choice.label === choice.value ? choice.label : `${choice.label} ${choice.value}`,
+    )
+  const chosen = choices.map((choice) => {
+    if (choice.colour) return choice.colour
+    const named = words(choice)
+    // "Blue or green" names no one colour.
+    const colour = named.length === 1 ? named[0] : undefined
+    if (colour === undefined || taken.has(colour)) return undefined
+    taken.add(colour)
+    return colour
+  })
+  const mentioned = new Set([...coloursNamed(question), ...choices.flatMap(words)])
+  const free = [
+    ...CHOICE_COLOURS.filter((c) => !taken.has(c) && !mentioned.has(c)),
+    ...CHOICE_COLOURS.filter((c) => !taken.has(c) && mentioned.has(c)),
+  ]
+  return chosen.map((colour) => colour ?? free.shift()!)
 }
 
 interface BaseLayer {

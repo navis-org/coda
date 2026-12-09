@@ -13,6 +13,7 @@ import { decodeEyeVerdicts } from '../../packs/seam/eyeCheck'
 import { EYE_CHECK_TYPE } from '../../packs/seam/eyeCheckNode'
 import { useGraphStore } from '../../store/graphStore'
 import { clearStorage, installJsdomStubs, installStorageStub } from '../../test/jsdomStubs'
+import { parseHex, seriesColor } from '../../style/colors'
 import { EyeCheckBody } from './EyeCheckBody'
 
 beforeAll(() => {
@@ -193,6 +194,23 @@ describe('the Eye Check card', () => {
     expect(cells()[1]!.getAttribute('data-current')).toBe('yes')
     fireEvent.click(cells()[2]!)
     expect(current()).toBe('e03')
+  })
+
+  it('colours an answer naming a colour in that colour', () => {
+    const file = JSON.parse(EYE_CHECK_TEXT) as Record<string, unknown>
+    file['choices'] = ['Blue', 'Green', 'Purple', 'None of these'].map((value) => ({ value }))
+    draw({ items: JSON.stringify(file) })
+    const swatch = (name: string) =>
+      screen
+        .getByRole('button', { name: new RegExp(`^${name} \\(`) })
+        .querySelector<HTMLElement>('.eye-check__swatch')!.style.background
+    // jsdom writes a colour back as rgb(); either mode's slot, whichever this run draws in.
+    const rgb = (slot: number) =>
+      (['light', 'dark'] as const).map(
+        (mode) => `rgb(${parseHex(seriesColor(slot, mode)).join(', ')})`,
+      )
+    expect(rgb(5)).toContain(swatch('Green'))
+    expect(rgb(6)).toContain(swatch('Purple'))
   })
 
   it('marks an answer this file does not offer as answered, not as grey', () => {

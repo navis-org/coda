@@ -25,6 +25,7 @@ import { SHARE_PREFIX, parseShareFragment } from '../../data/share/fragment'
 import { resolveShareRef, shareTarget } from '../../data/share/resolve'
 import type { EyeCheck, ItemVerdict } from '../../packs/seam/eyeCheck'
 import {
+  CHOICE_COLOURS,
   decodeEyeVerdicts,
   encodeEyeVerdicts,
   eyeVerdictsTable,
@@ -215,9 +216,12 @@ function CheckCard({
   const labelOf = (value: string | undefined) =>
     check.choices.find((one) => one.value === value)?.label ?? value
 
-  // Each answer's colour: the chart palette's slot for its place in the file, as a legend reads it.
+  // Each answer's colour: the chart palette's slot the file chose for it (`chooseColours`).
   const colourOf = new Map(
-    check.choices.map((choice, i) => [choice.value, seriesColor(i, mode)]),
+    check.choices.map((choice) => [
+      choice.value,
+      seriesColor(CHOICE_COLOURS.indexOf(choice.colour), mode),
+    ]),
   )
   const table = () => eyeVerdictsTable(check, verdicts)
   const answerKeys = choiceCodes.map((code) => codeKeys(code))

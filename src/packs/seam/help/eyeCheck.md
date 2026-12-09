@@ -40,7 +40,7 @@ Click into the viewer once, so the keys reach Coda, then use the keys below. The
 | `U` | takes back the last answer you gave since the card opened, and goes back to its item |
 | `Enter` | writes a note on the item: `Enter` saves, `Esc` leaves |
 
-Clicking an answer gives it and stays on the item, so you can still look. Answering an item again replaces its answer. Click a row in the list to go to that item, and **First open** to jump to the first one without an answer. The count at the top (`23 / 62`) is how many have one, and the strip under it has a cell per item: grey until answered, then in the colour of the answer's swatch. The item you are on is outlined, and clicking a cell goes to it.
+Clicking an answer gives it and stays on the item, so you can still look. Answering an item again replaces its answer. Click a row in the list to go to that item, and **First open** to jump to the first one without an answer. The count at the top (`23 / 62`) is how many have one, and the strip under it has a cell per item: grey until answered, then in the colour of the answer's swatch. The item you are on is outlined, and clicking a cell goes to it. An answer whose label names a colour ("Green") gets that colour, unless the file chose another; the rest get colours that neither the question nor any answer names.
 
 Ctrl+Z also takes back answers and notes, as it does any edit, though answers given by key within a moment of each other come back together; `U` takes them one at a time. Neither Ctrl+Z nor `U` undoes a move between items.
 
