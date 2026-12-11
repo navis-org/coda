@@ -2990,6 +2990,32 @@ input.field--combo {
 }
 
 /*
+ * "Click for 3D", over the picture's foot rather than under it, so the panel keeps the size
+ * `previewPlacement` placed it at. The tile it names takes the click; the panel takes nothing.
+ * `.hover-panel` is `position: fixed`, which is what anchors it.
+ */
+.explore-thumb-preview__hint {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-3) 85%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* An Explore tile that opens the 3D view (`Neuron3DDialog`). */
+[data-opens-3d] {
+  cursor: zoom-in;
+}
+[data-opens-3d]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/*
  * The sweep fading in over the static picture.
  *
  * Covering a real discontinuity rather than decorating one: the rotation is framed by
@@ -13430,6 +13456,20 @@ select.annotate__input {
   min-height: 0;
   position: relative;
   background: var(--canvas);
+}
+
+/* One neuron in 3D, opened from an Explore thumbnail. Roomy but not the whole screen — it is
+   a closer look at one row, not a workspace. */
+.neuron-3d {
+  max-width: 980px;
+  max-height: 82vh;
+}
+.neuron-3d__note {
+  flex: none;
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 /*

@@ -107,8 +107,11 @@ function selectionSourceSchema(ctx: InferContext): TableSchema {
   )
 }
 
+/** The 3D View's type id, for the UI that reads its params (`ui/viewers/viewer3dParams.ts`). */
+export const VIEWER3D_TYPE = 'out.viewer3d'
+
 registerNode({
-  type: 'out.viewer3d',
+  type: VIEWER3D_TYPE,
   label: '3D View',
   category: 'visualisation',
   description:

@@ -15,6 +15,7 @@ Each widget's record is its own file:
   - [The inline marks](widgets-explore.md#the-inline-marks)
   - [A rest on a mark opens it larger, with its numbers](widgets-explore.md#a-rest-on-a-mark-opens-it-larger-with-its-numbers)
   - [The rocking preview](widgets-explore.md#the-rocking-preview)
+  - [A click on the tile opens the neuron in 3D](widgets-explore.md#a-click-on-the-tile-opens-the-neuron-in-3d)
   - [Community tags: free-form text, drawn as its own thing](widgets-explore.md#community-tags-free-form-text-drawn-as-its-own-thing)
 
 ## [widgets-profile.md](widgets-profile.md) — Neuron Profile

@@ -1090,6 +1090,54 @@ family only fires where a dataset carries **both** names, and where it does, one
 two saying the same thing is the intended behaviour. `chips.test.ts` pins the neuPrint answer as
 unchanged, which is the half that would actually regress.
 
+### A click on the tile opens the neuron in 3D
+
+**Reported (2026-12-11, anonymous): "every time I try to rotate the neuron, the window
+disappears."** The rocking preview looks like a 3D viewer, so readers drag it — and it is
+`pointer-events: none` and closes on the *tile's* `pointerleave`, so any drag ends it. Making the
+preview hoverable, with a button in its corner, was the first idea and was declined: it changes
+`useHoverPanel`, which the port and mark previews share, and turns a transient panel into an
+interactive one with every dismissal rule reopened. **The tile takes the click instead**
+(`NeuronThumbnail`'s `onOpen3D`, Explore rows only), and the preview says so with a "Click for
+3D" caption laid *over* the picture's foot, so the panel keeps the size `previewPlacement` placed.
+
+`Neuron3DDialog` is a portalled `Modal` holding `Viewer3D`. Four decisions:
+
+- **`ExploreBody` holds which neuron is open, beside the row menu — not the thumbnail.** It was
+  the thumbnail's first, and that made the dialog a React child of the tile: React routes
+  `pointerenter` through the component tree, so a pointer over the portalled dialog counted as
+  entering the tile and armed the hover preview (z-index 65) over it, and only `Modal`'s portal
+  stops kept clicks and keys from reaching the tile too. Up here there is one dialog per page,
+  and `canView3D` is asked once per render of the list rather than once per tile.
+- **A mesh where the dataset has one, else the skeleton** (`loadNeuron3D`, over
+  `canFetchMeshes`/`canFetchSkeletons`). A mesh that fails or
+  comes back empty falls through to the skeleton *and says why* under the scene; a dataset with no
+  meshes goes straight to the skeleton and says nothing, since that was the plan. An abort is
+  rethrown, so closing mid-fetch does not start the skeleton on the way out.
+- **The Meshes node's fetch, reduced automatically** (`fetchMeshesFor`, `Downsample` 0, the
+  default triangle budget, the dataset's annotation chain) — the reduction is the dialog's own
+  choice, since the node's `Downsample` defaults to full resolution. **Drawn at the 3D View
+  node's defaults** (`viewer3dDefaultProps`: the same reader `ValuePreview` uses for the node's
+  card, over `makeInferContext`'s column resolution) — so a neuron looks as it would put through
+  the node, neuroglancer hash colour included.
+- **Nothing kept.** No `viewerId`, so the renderer is a private root released on close; the
+  geometry is held by `data/geometryCache.ts` under its byte budget (`useNeuronMesh`'s reasoning).
+
+A blank tile opens it too, where the dataset can draw either body: "no cheap geometry" is often a
+dataset with only full-resolution meshes, which is exactly what the 3D view fetches. A refused
+tile's reason stays in its accessible name beside "Open … in 3D".
+
+**Space on the focused tile reached the window**, where the editor opens the node palette on it,
+so the key handler stops propagation — for a bare Enter or Space only, since ⌘Enter runs the
+graph. A click opens at once. A review argued that a double-click on a card would expand it under
+the dialog, and a hold for a second click went in for it — but a card expands on a double-click on
+its *viewer preview* (`.coda-node__preview`) only, and in Chrome a double-click anywhere in this
+list, a row's name included, expands nothing. The open neuron is dropped when the dataset changes.
+
+`neuron3d.test.tsx` holds the routes and the gesture against a stubbed renderer. That it draws,
+rotates under a drag, sits above the Explore overlay and gives up Escape before it was checked in
+Chrome on `#!demo://neuron.explore`, card and overlay both.
+
 ### Community tags: free-form text, drawn as its own thing
 
 Some CAVE datastacks let anyone attach free-form text to a neuron — FlyWire's

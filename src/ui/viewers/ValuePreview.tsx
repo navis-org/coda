@@ -25,12 +25,7 @@ import {
   isSkeletonsValue,
   isTableValue,
 } from '../../core/values'
-import {
-  readColorSpec,
-  readHiddenKeys,
-  readShapeSpec,
-  readSizeSpec,
-} from '../../nodes/lib/encodingParams'
+import { readColorSpec, readShapeSpec, readSizeSpec } from '../../nodes/lib/encodingParams'
 import { BarChartViewer } from './BarChartViewer'
 import { DistributionViewer } from './DistributionViewer'
 import type { DistributionStyle } from './DistributionViewer'
@@ -43,7 +38,6 @@ import {
   readColorLimits,
 } from '../../nodes/lib/heatmapParams'
 import { LazyNetworkViewer, LazyViewer3D } from './LazyViewers'
-import type { BackgroundChoice } from './viewer3dScene'
 import { NeuroglancerViewer } from './NeuroglancerViewer'
 import type { FrameTarget } from '../../nodes/output/neuroglancer'
 import {
@@ -53,7 +47,7 @@ import {
   keepsHidden,
 } from '../../nodes/output/neuroglancer'
 import { parseSceneUrl, sceneVoxelNm, selfHostedViewer } from '../../data/neuroglancer/scene'
-import { widthModeOf } from '../../nodes/output/viewer3d'
+import { viewer3dParamProps } from './viewer3dParams'
 import { DatasetSummaryViewer } from './DatasetSummaryViewer'
 import { NetworkMetricsViewer } from './NetworkMetricsViewer'
 import { readColorAs } from '../../nodes/lib/networkMetrics'
@@ -521,7 +515,6 @@ const VIEWERS: Record<string, ViewerEntry> = {
     render: ({
       ctx,
       params,
-      choice,
       shared,
       inputValues,
       onParamChange,
@@ -540,45 +533,10 @@ const VIEWERS: Record<string, ViewerEntry> = {
           meshes={isMeshesValue(meshes) ? meshes : undefined}
           points={isPointsValue(points) ? points : undefined}
           volumes={isMeshesValue(volumes) ? volumes : undefined}
-          skeletonColor={readColorSpec('skeleton', params, ctx.column)}
-          meshColor={readColorSpec('mesh', params, ctx.column)}
-          pointColor={readColorSpec('point', params, ctx.column)}
-          volumeColor={readColorSpec('volume', params, ctx.column)}
-          skeletonWidth={Number(params.skeletonWidth)}
-          skeletonWidthMode={widthModeOf(params)}
-          skeletonRadiusWidth={Number(params.skeletonRadiusWidth)}
-          skeletonWorldWidth={Number(params.skeletonWorldWidth)}
-          lightIntensity={Number(params.lightIntensity)}
-          // Defaults to false, so a graph saved before this param existed opens with the
-          // scene unpickable — which is the new default rather than a migration.
-          selectByClick={params.selectByClick === true}
-          // `Number` rather than a cast, and it covers the alpha graphs that stored this as a
-          // boolean before it became a strength: `true` is 1 and `false` is 0, which is exactly
-          // what those two meant.
-          ambientOcclusion={Number(params.ambientOcclusion)}
-          meshOpacity={Number(params.meshOpacity)}
-          pointSize={Number(params.pointSize)}
-          volumeOpacity={Number(params.volumeOpacity)}
+          {...viewer3dParamProps(params, ctx.column)}
           // The node id, so the card and the overlay share one camera instead of resetting each
           // other — the same prop the network viewer takes for its layout and camera.
           viewerId={viewerKey}
-          background={choice<BackgroundChoice>('background')}
-          refit={params.refit === true}
-          // Through the reader beside `readColorSpec`, because `colorParams({ legend })` is what
-          // names these params — spelling `skeletonHidden` here is a fifth place that has to agree
-          // with the factory that generates it and the viewer that writes it back.
-          hidden={{
-            skeleton: readHiddenKeys('skeleton', params),
-            mesh: readHiddenKeys('mesh', params),
-            point: readHiddenKeys('point', params),
-            volume: readHiddenKeys('volume', params),
-          }}
-          shown={{
-            skeletons: params.showSkeletons !== false,
-            meshes: params.showMeshes !== false,
-            points: params.showPoints !== false,
-            volumes: params.showVolumes !== false,
-          }}
           selection={selection}
           onSelectionChange={onSelectionChange}
           {...(onParamChange ? { onParamChange } : {})}

@@ -112,6 +112,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: '2026-12-11',
+    title: 'Explore: a neuron in 3D',
+    summary:
+      'Click a thumbnail in Explore Dataset to open that neuron in a 3D view you can turn and zoom: its mesh where the dataset has one, otherwise its skeleton.',
+    highlight: false,
+    items: [
+      {
+        kind: 'editor',
+        date: '2026-12-11',
+        title: 'Click an Explore thumbnail to see the neuron in 3D.',
+        body: 'The enlarged picture you get by resting on a thumbnail only rocks from side to side, and it closes as soon as the pointer leaves the thumbnail, so it could not be turned. Clicking the thumbnail now opens the neuron in a 3D view: its mesh where the dataset has one, otherwise its skeleton. The neuron is drawn as the **3D View** node would draw it. Thumbnails without a picture can be clicked too.',
+        demo: 'neuron.explore',
+      },
+    ],
+  },
+  {
     date: '2026-11-25',
     title: 'Bounding Box',
     summary:

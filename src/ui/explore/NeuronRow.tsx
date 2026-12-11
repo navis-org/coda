@@ -66,6 +66,11 @@ export interface NeuronRowProps {
    */
   onContextMenu?: (row: number, at: { x: number; y: number }, chip: string | undefined) => void
   /**
+   * A click on the thumbnail: open this neuron in 3D, under the name the row shows. Absent where
+   * the dataset can draw neither a mesh nor a skeleton. Stable for the page, as `onToggle` is.
+   */
+  onOpen3D?: (neuronId: string, label: string) => void
+  /**
    * The theme, read once for the whole page rather than per mark — see `RowMarks`. Also what makes
    * the marks repaint on a flip, which reading during render does not.
    */
@@ -163,6 +168,7 @@ function NeuronRowImpl({
   onToggle,
   compact,
   onContextMenu,
+  onOpen3D,
   layout,
   regions,
   mode,
@@ -267,6 +273,7 @@ function NeuronRowImpl({
         neuronId={neuronIdText}
         size={compact ? TILE_COMPACT_PX : TILE_PX}
         hoverPreview
+        {...(onOpen3D ? { onOpen3D: () => onOpen3D(neuronIdText, name) } : {})}
       />
 
       <div className="explore-row__main">

@@ -37,6 +37,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 
 import type { CoarseGeometry, CoarseRefusal } from '../../data/source'
@@ -87,7 +88,15 @@ export interface NeuronThumbnailProps {
    * enlargement there would offer a closer look at a neuron the header is not about.
    */
   hoverPreview?: boolean
+  /**
+   * Called when the tile is clicked, or pressed with Enter or Space: Explore opens the neuron in
+   * a real 3D view (`Neuron3DDialog`, held by `ExploreBody`). Absent where there is none to open.
+   */
+  onOpen3D?: () => void
 }
+
+/** What the preview says under the picture where a click opens the 3D view. */
+const OPEN_3D_HINT = 'Click for 3D'
 
 /**
  * Rendered mask, or why there is none.
@@ -780,6 +789,7 @@ export function NeuronThumbnail({
   neuronId,
   size = TILE_PX,
   hoverPreview = false,
+  onOpen3D,
 }: NeuronThumbnailProps) {
   const tileRef = useRef<HTMLDivElement>(null)
   const [entry, setEntry] = useState<Entry | undefined>(undefined)
@@ -855,7 +865,7 @@ export function NeuronThumbnail({
    * What stays here is what is this component's: the finer body, asked for when the preview
    * opens and released when it closes.
    */
-  const { open, handlers } = useHoverPanel({
+  const { open, hide, handlers } = useHoverPanel({
     anchorRef: tileRef,
     delayMs: PREVIEW_DELAY_MS,
     canOpen: () => hoverPreview && !!sourceId && !!datasetId,
@@ -910,12 +920,41 @@ export function NeuronThumbnail({
     setFine(silhouetteOf(geometry, PREVIEW_RASTER))
   }, [geometry, reduced])
 
+  /*
+   * A click opens the 3D view — on a blank tile too, which is where it is worth most: "no cheap
+   * geometry" is often a dataset with only full-resolution meshes, and those the 3D view fetches.
+   */
+  const open3D = () => {
+    hide()
+    onOpen3D?.()
+  }
+  const openProps = onOpen3D && {
+    role: 'button' as const,
+    tabIndex: 0,
+    'data-opens-3d': true,
+    // At once. A card expands on a double-click on its viewer preview only, never in a node body
+    // like this list, so a hold for a second click here would guard nothing (measured in Chrome).
+    onClick: open3D,
+    onKeyDown: (event: ReactKeyboardEvent) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      // A chord is somebody else's: ⌘Enter runs the graph.
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      // Not on to the window, where the editor opens the node palette on Space.
+      event.stopPropagation()
+      open3D()
+    },
+  }
+
   if (entry === undefined) {
     return (
       <div
         className="explore-thumb explore-thumb--loading"
         style={{ width: size, height: size }}
-        aria-hidden="true"
+        // Openable while its picture loads: the 3D view does not wait on the thumbnail.
+        aria-hidden={onOpen3D ? undefined : true}
+        aria-label={onOpen3D && `Open ${neuronId} in 3D`}
+        {...openProps}
       />
     )
   }
@@ -937,6 +976,7 @@ export function NeuronThumbnail({
      * nothing. A refusal is a fact carried on no other surface.
      */
     const note = entry && BLANK_NOTE[entry]
+    const blankTitle = note ? note.title : NO_GEOMETRY_TITLE
     return (
       <div
         className="explore-thumb explore-thumb--empty"
@@ -948,10 +988,14 @@ export function NeuronThumbnail({
          * the sentence most likely to be reworded and the one whose wording proves nothing.
          */
         data-blank={entry ?? undefined}
-        title={note ? note.title : NO_GEOMETRY_TITLE}
+        title={onOpen3D ? `${blankTitle}. ${OPEN_3D_HINT}.` : blankTitle}
         role={note ? 'img' : undefined}
-        aria-label={note?.label}
-        aria-hidden={note ? undefined : true}
+        // A refusal's reason is still read out when the tile is also a button.
+        aria-label={
+          onOpen3D ? `${note ? `${note.label}. ` : ''}Open ${neuronId} in 3D` : note?.label
+        }
+        aria-hidden={note || onOpen3D ? undefined : true}
+        {...openProps}
       >
         <svg viewBox="0 0 24 24" width="20" height="20" focusable="false">
           <path
@@ -973,7 +1017,9 @@ export function NeuronThumbnail({
       className="explore-thumb-slot"
       style={{ width: size, height: size }}
       {...handlers}
-      aria-hidden="true"
+      aria-hidden={onOpen3D ? undefined : true}
+      aria-label={onOpen3D && `Open ${neuronId} in 3D`}
+      {...openProps}
     >
       <SilhouetteCanvas entry={entry} mode={mode} size={size} className="explore-thumb" />
       {open &&
@@ -1020,6 +1066,7 @@ export function NeuronThumbnail({
               size={PREVIEW_SIZE}
               className="explore-thumb-preview__canvas"
             />
+            {onOpen3D && <span className="explore-thumb-preview__hint">{OPEN_3D_HINT}</span>}
           </div>,
           open.host,
         )}

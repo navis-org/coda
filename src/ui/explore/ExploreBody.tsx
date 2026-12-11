@@ -65,6 +65,7 @@ import { regionShares } from './rowRois'
 import { clearRowRoiCache, useRowRois } from './useRowRois'
 import { useThemeMode } from '../useThemeMode'
 import { RowContextMenu } from './RowContextMenu'
+import { Neuron3DDialog, canView3D } from './Neuron3DDialog'
 import { rowFields } from './rowFields'
 import { useNeuronIndex } from '../useNeuronIndex'
 
@@ -233,6 +234,24 @@ export function ExploreBody({
     !compact &&
     !!dataset.sourceId &&
     capabilityOf(getSource(dataset.sourceId), dataset.datasetId, 'roiCounts')
+
+  /**
+   * The neuron open in 3D, from a click on its thumbnail — see `Neuron3DDialog`.
+   *
+   * Held here beside the row menu rather than in each thumbnail, so there is one dialog for the
+   * page, whether the dataset can draw one is asked once per render of the list rather than once
+   * per tile, and the dialog is not a React child of the tile whose handlers every event from its
+   * portal would otherwise reach.
+   */
+  const [viewing, setViewing] = useState<{ neuronId: string; label: string } | null>(null)
+  const open3D = useCallback(
+    (neuronId: string, label: string) => setViewing({ neuronId, label }),
+    [],
+  )
+  const source3D = dataset.sourceId ? getSource(dataset.sourceId) : undefined
+  const can3D = canView3D(source3D, dataset.datasetId)
+  // A neuron of the last dataset is not one of this one's.
+  useEffect(() => setViewing(null), [dataset.sourceId, dataset.datasetId])
 
   /**
    * The marks this dataset draws by default.
@@ -786,6 +805,7 @@ export function ExploreBody({
                       // divides them is that a menu wants a pointer the canvas has already claimed
                       // for panning and selection, where a preview only wants somewhere to draw.
                       onContextMenu={compact ? undefined : openMenu}
+                      {...(can3D ? { onOpen3D: open3D } : {})}
                       mode={mode}
                       {...(rowLayout ? { layout: rowLayout } : {})}
                       {...(regions.size ? { regions } : {})}
@@ -818,6 +838,19 @@ export function ExploreBody({
               onChipHide={() => menu.chip && commit(hideField(current, menu.chip))}
               canHideChip={menu.chip !== undefined && allowed(hideField(current, menu.chip))}
               onClose={() => setMenu(null)}
+            />
+          )}
+
+          {viewing && can3D && source3D && dataset.datasetId && (
+            <Neuron3DDialog
+              source={source3D}
+              dataset={{
+                datasetId: dataset.datasetId,
+                ...(annotations ? { annotations } : {}),
+              }}
+              neuronId={viewing.neuronId}
+              label={viewing.label}
+              onClose={() => setViewing(null)}
             />
           )}
 

@@ -2169,6 +2169,15 @@ export function canFetchMeshes(
   return Boolean(source.fetchMeshes) && capabilityOf(source, datasetId, 'meshes')
 }
 
+/** The same question for a skeleton, for the same reason. */
+export function canFetchSkeletons(
+  source: DataSource | undefined,
+  datasetId: string | undefined,
+): boolean {
+  if (!source) return false
+  return Boolean(source.fetchSkeletons) && capabilityOf(source, datasetId, 'skeletons')
+}
+
 export function reportSourceLearned(sourceId: string): void {
   for (const listener of learnedListeners) listener(sourceId)
 }
