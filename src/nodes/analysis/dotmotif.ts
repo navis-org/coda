@@ -38,7 +38,7 @@ registerNode({
       kind: 'string',
       multiline: true,
       default: 'A -> B\nB -> C\nA -> C',
-      help: 'DotMotif DSL, not Python or Cypher. The default finds feed-forward triangles. See the node help for constraints and supported syntax.',
+      help: 'The motif, in the DotMotif language (not Python or Cypher). The default finds feed-forward triangles. See the node help for the syntax.',
     },
     {
       id: 'maxMatches',

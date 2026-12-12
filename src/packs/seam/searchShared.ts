@@ -141,7 +141,7 @@ export function rankerParam(): ParamDef {
     label: 'Ranker',
     default: MERGE_RANKER_MODELS[0]!.id,
     options: MERGE_RANKER_MODELS.map((model) => ({ value: model.id, label: model.label })),
-    help: 'The forest that ranks each end’s candidates. It comes with the box size, pool radius and cutoff it was fitted with, so changing the ranker changes those too.',
+    help: 'The model that pre-selects and ranks the candidates at each end. Only the candidates it selects go to the assessor. Each ranker has its own box size, pool radius and cutoff, so a different ranker also changes these.',
   }
 }
 
@@ -156,7 +156,7 @@ export function assessTopParam(visibleIf?: (params: ParamValues) => boolean): Pa
     step: 5,
     absentMeans: 0,
     ...(visibleIf ? { visibleIf } : {}),
-    help: 'How many of each end’s top-ranked candidates to assess. 0 assesses all of them, as SEAM does. A cap rarely saves much time and it changes some answers: on SEAM’s 2,708 tips, a cap of 25 changes the verdict on 5 and a cap of 10 on 21. To make a run shorter, filter the ends above this node instead.',
+    help: 'How many of each end’s top candidates to assess. 0 assesses all of them. A limit saves little time and can change the results. To make a run shorter, filter the ends before this node.',
   }
 }
 
@@ -180,7 +180,7 @@ export function chunkCacheParam(): ParamDef {
      * wrong.
      */
     presentational: true,
-    help: 'Memory for segmentation this run has already fetched. Neighbouring ends share most of their chunks, so a bigger cache means less downloading: on one neuron, an end read 72 MB with no cache, 13 MB at the default and 7 MB at 1.5 GB. Running out of memory ends the run, so leave room to spare. 0 turns the cache off. It never changes the results.',
+    help: 'Memory for segmentation data the run has already downloaded. A larger cache means less downloading. If the browser runs out of memory, the run stops. 0 turns the cache off. This value does not change the results.',
   }
 }
 
@@ -206,7 +206,7 @@ export function searchAtParam(): ParamDef {
     ],
     advanced: true,
     presentational: true,
-    help: 'Present searches each neuron as it is now, once per session: after a reload you see other people’s edits. Saved moment searches at the moment in `Searched at`, so the results are the same after a reload, for example to share a workflow or repeat a benchmark. Within a session a neuron keeps its moment in either mode, until you press the card’s ⟳.',
+    help: 'Present: search each neuron as it is now. After a reload, you see other people’s edits. Saved moment: search at the times in `Searched at`, so a reload gives the same results. In both modes, a neuron keeps its time for the rest of the session. Press ⟳ on the card to search at the present again.',
   }
 }
 
@@ -245,7 +245,7 @@ export function searchedAtParam(): ParamDef {
     presentational: true,
     unrecorded: true,
     internal: true,
-    help: 'When each neuron was searched, as `root=moment` entries (UTC). The node fills this in: the first run searches a neuron at the present, and later runs in the session use the same moment. With `Search at` on Saved moment, runs after a reload use it too. The card’s ⟳ clears it, and the next run searches at the present.',
+    help: 'Internal: the time at which each neuron was searched. The node sets it, so you do not need to edit it. Press ⟳ on the card to clear it.',
   }
 }
 

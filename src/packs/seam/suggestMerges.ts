@@ -247,7 +247,7 @@ export const suggestMergesNode = packNode({
           ...(model.retired === undefined ? {} : { retired: model.retired }),
         })),
       ],
-      help: 'The network that judges whether each candidate continues the neuron. With “None — rank by geometry” you get the forest’s ranking only, with no probabilities and no cutoff. With an assessor, each candidate gets `p_cand` and `conf`, and each tip gets `q`, `r` and `shown`. It adds about 15–25 ms of GPU time per candidate.',
+      help: 'The model that scores whether each candidate continues the neuron. “None — rank by geometry” ranks candidates by shape only and gives no scores. A model adds `p_cand` and `conf` per candidate, and `q`, `r` and `shown` per tip. It makes the run slower.',
     },
     {
       id: DOWNLOAD_PARAM,

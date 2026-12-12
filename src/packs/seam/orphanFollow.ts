@@ -55,7 +55,7 @@ export const FOLLOWED_PARAM: ParamDef = {
   advanced: true,
   internal: true,
   unrecorded: true,
-  help: 'Where the pieces of chains edited since the search are now. The card reads this when an edit is made in this tab: a split from the K gallery, or one in a Neuroglancer card.',
+  help: 'Internal: where the pieces of edited chains are now. The card updates it when you split a piece in this tab.',
 }
 
 export const NOTHING_FOLLOWED: Followed = { retired: new Set(), roots: new Map() }

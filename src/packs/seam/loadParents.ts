@@ -52,7 +52,7 @@ export const loadParentsNode = packNode({
       label: 'Suggestions',
       default: '',
       placeholder: PLACEHOLDER,
-      help: 'The address of a directory of sets, or of one set’s manifest. A directory is read through its `index.json`, which is filled in for you if you paste the directory itself. Pick which of its sets to read in `Set`.',
+      help: 'The address of a directory of sets, or of one set. Pick which set to read in `Set`.',
     },
     {
       // Never `visibleIf` the address is an index: whether it is one is known only once the peek
@@ -62,7 +62,7 @@ export const loadParentsNode = packNode({
       label: 'Set',
       default: '',
       options: (ctx) => setOptions(ctx.params.url, 'parents'),
-      help: 'Which of the directory’s sets of parent chains to read. A card holds the set it was pointed at, so a newer one appearing in the directory changes nothing until you pick it. Leave empty when `Suggestions` is one set’s manifest.',
+      help: 'Which set of parent chains in the directory to read. The card keeps this set when newer sets appear. Leave empty if `Suggestions` points to one set.',
     },
 
     rowsParam('orphans'),

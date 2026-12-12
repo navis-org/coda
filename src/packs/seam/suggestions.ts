@@ -106,7 +106,7 @@ export const suggestionsNode = packNode({
       label: 'Suggestions',
       default: '',
       placeholder: PLACEHOLDER,
-      help: 'The address of a directory of suggestion sets, or of one set\u2019s manifest directly. A directory is read through its `index.json`, which is filled in for you if you paste the directory itself. Pick which of its sets to read in `Set`.',
+      help: 'The address of a directory of suggestion sets, or of one set. Pick which set to read in `Set`.',
     },
     {
       /*
@@ -125,7 +125,7 @@ export const suggestionsNode = packNode({
       label: 'Set',
       default: '',
       options: (ctx) => setOptions(ctx.params.url, 'merge'),
-      help: 'Which of the directory\u2019s sets to read. A card holds the set it was pointed at, so a newer one appearing in the directory changes nothing until you pick it \u2014 and a run months later reads the same files. Leave empty when `Suggestions` is one set\u2019s manifest.',
+      help: 'Which set in the directory to read. The card keeps this set when newer sets appear. Leave empty if `Suggestions` points to one set.',
     },
     rowsParam('neurons'),
     {

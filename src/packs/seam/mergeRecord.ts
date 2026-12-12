@@ -977,5 +977,5 @@ export const MERGE_RECORD_PARAM: ParamDef = {
   default: '',
   internal: true,
   unrecorded: true,
-  help: 'Every merge Submit has made or tried from this card, saved with the workflow. Written only by Submit, and not an undo step: undoing cannot erase a merge the server still holds.',
+  help: 'Internal: every merge that Submit made or tried from this card, saved with the workflow. Undo does not change it, because undo cannot remove a merge from the server.',
 }

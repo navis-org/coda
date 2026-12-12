@@ -458,7 +458,7 @@ function propagationParams(): ParamDef[] {
       step: 0.1,
       group: 'split',
       visibleIf: isPropagation,
-      help: 'How free a node with synapses is to change its starting label: 1, free; 0, held fixed; between, pulled back towards it. navis’s default is 1, which can flip back and forth on a tree and never settle; 0.5 here.',
+      help: 'How much a node with synapses can change its starting label. 1: free. 0: fixed. A value in between pulls the label back towards its start. At 1, labels can switch back and forth and never settle.',
     },
     {
       id: 'maxIter',

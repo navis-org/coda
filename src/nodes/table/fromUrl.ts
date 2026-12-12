@@ -102,7 +102,7 @@ registerNode({
       id: 'refresh',
       kind: 'int',
       label: 'Refresh',
-      help: 'Change to fetch the file again, e.g. after it was updated.',
+      help: 'Internal: a counter. Change it to fetch the file again, for example after the file was updated.',
       default: 0,
       min: 0,
       advanced: true,

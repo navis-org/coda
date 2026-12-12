@@ -110,7 +110,7 @@ describe('dataset node body', () => {
   it('gives the custom node a server field alongside the dataset', async () => {
     openStarter('dataset.neuprint')
     const card = await waitFor(datasetCard)
-    expect(within(card).getByTitle(/neuPrint deployment URL/)).toBeTruthy()
+    expect(within(card).getByTitle(/neuPrint server URL/)).toBeTruthy()
     const inputs = card.querySelectorAll('input[type="text"]')
     // Server and dataset, both free text — the escape hatch for a deployment the table has
     // never heard of.

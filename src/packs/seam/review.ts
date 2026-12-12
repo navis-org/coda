@@ -156,7 +156,7 @@ export const reviewNode = packNode({
       label: 'Neuron',
       default: '',
       internal: true,
-      help: 'The root ID being reviewed. Empty, or an ID no longer in `Tips`, means the first neuron in `Tips`. Set by the dropdown at the top of the card.',
+      help: 'Internal: the root ID being reviewed. If it is empty or not in `Tips`, the first neuron in `Tips` is used. Set by the dropdown at the top of the card.',
     },
     /*
      * The cursor, the candidate and the verdicts are **`advanced` and `internal`**, which are
@@ -174,7 +174,7 @@ export const reviewNode = packNode({
       label: 'Current tip',
       default: '',
       internal: true,
-      help: 'The tip being reviewed, as `root|end_uid` — the root the tip is on, since a neuron and each piece it was extended with number their tips from the same start. Set by clicking a row.',
+      help: 'Internal: the tip on screen. Click a row to set it.',
     },
     {
       id: 'rank',
@@ -184,7 +184,7 @@ export const reviewNode = packNode({
       default: 1,
       min: 1,
       internal: true,
-      help: 'Which of the current tip’s candidates is shown — 1 is the suggestion. Set by the arrows.',
+      help: 'Internal: which candidate of the current tip is shown. 1 is the suggestion. Set by the arrows.',
     },
     {
       id: 'verdicts',
@@ -193,7 +193,7 @@ export const reviewNode = packNode({
       label: 'Verdicts',
       default: '',
       internal: true,
-      help: 'The verdicts recorded so far, saved with the workflow.',
+      help: 'Internal: the verdicts recorded so far, saved with the workflow.',
     },
     /*
      * Which accepted pieces are extended: verdict keys, `parent/piece`. Written by the card's
@@ -208,7 +208,7 @@ export const reviewNode = packNode({
       label: 'Extended pieces',
       default: '',
       internal: true,
-      help: 'The accepted pieces whose own open ends are searched, as `parent/piece` pairs. Set by the Extend button on an accepted row.',
+      help: 'Internal: the accepted pieces whose own open ends are searched. Set by the Extend button on an accepted row.',
     },
     /*
      * What Submit did (`mergeRecord.ts`). Written only by the batch, never by `evaluate` or a
@@ -228,7 +228,7 @@ export const reviewNode = packNode({
       label: 'Hand picks',
       default: '',
       internal: true,
-      help: 'The candidates you added from neuroglancer, with where each meets the neuron. Set by pressing J with the pointer on a segment, or by Add from viewer.',
+      help: 'Internal: the candidates you added from neuroglancer, with where each meets the neuron. Set by pressing J with the pointer on a segment, or by Add from viewer.',
     },
     /*
      * **Data, not presentational**: it adds rows to `Current`, which is what the Neuroglancer
@@ -239,7 +239,7 @@ export const reviewNode = packNode({
       kind: 'boolean',
       label: 'Show accepted',
       default: true,
-      help: 'Also show every candidate you accepted on this neuron in the viewer, in green, wherever the cursor is — the neuron as it will look once you make the merges. With no row selected, the neuron and its accepted pieces are shown and the camera stays where it is.',
+      help: 'Also show, in green, all candidates you accepted on this neuron. You then see the neuron as it will look after the merges. With no row selected, the camera does not move.',
     },
     /*
      * The pieces Auto-extend was pressed on: verdict keys, `parent/piece`, each also in `extend`
@@ -253,7 +253,7 @@ export const reviewNode = packNode({
       label: 'Auto-extended pieces',
       default: '',
       internal: true,
-      help: 'The pieces Auto-extend was chosen on, as `parent/piece` pairs. Set by the menu of the Extend button on an accepted row.',
+      help: 'Internal: the pieces that Auto-extend was turned on for. Set by the menu of the Extend button on an accepted row.',
     },
     /*
      * The pairs Auto-extend could take that the reader turned down, written by the press
@@ -267,7 +267,7 @@ export const reviewNode = packNode({
       label: 'Turned down for Auto-extend',
       default: '',
       internal: true,
-      help: 'Pairs, as `parent/piece`, that Auto-extend could accept and you gave another verdict, so it does not take them. Set by the verdict buttons.',
+      help: 'Internal: pieces that Auto-extend could accept but that you gave another verdict, so Auto-extend does not take them. Set by the verdict buttons.',
     },
     /*
      * The neurons last worked on, oldest first (`reviewEviction.ts`): the card keeps the full
@@ -282,7 +282,7 @@ export const reviewNode = packNode({
       default: '',
       internal: true,
       presentational: true,
-      help: `The neurons you last gave a verdict or extended a piece on, oldest first. The card keeps its work for the last ${KEPT_NEURONS}; an older neuron's verdicts and extended pieces are cleared as you start on another. Undo brings them back.`,
+      help: `Internal: the neurons you worked on most recently. The card keeps your work for the last ${KEPT_NEURONS} neurons. When you start a new neuron, the work on the oldest one is cleared. Undo brings it back.`,
     },
     /*
      * **Presentational**: `evaluate` never reads it. It changes what a press on Accept writes,
@@ -297,7 +297,7 @@ export const reviewNode = packNode({
       label: 'Extend on accept',
       default: false,
       presentational: true,
-      help: `Extend each piece as you accept it, without pressing Extend: its own open ends are searched and listed beneath it. A large piece — ${LARGE_PIECE_CHUNKS} level-2 chunks or more — is left to its Extend button, since searching one can take minutes. Switching this on starts nothing: pieces accepted earlier keep their Extend button.`,
+      help: `Search a piece’s open ends when you accept it. A piece of ${LARGE_PIECE_CHUNKS} or more level-2 chunks still needs its Extend button, because the search can take minutes. Pieces you accepted before you turned this on are not searched.`,
     },
     /*
      * The reader's floor for Auto-extend (user, 2026-11-19): a first candidate is taken only where
@@ -312,7 +312,7 @@ export const reviewNode = packNode({
       label: 'Auto-extend min q',
       default: '',
       placeholder: 'SEAM’s cutoff',
-      help: 'The least `q` Auto-extend accepts a candidate at. Empty is SEAM’s own cutoff (0.156 for Find Merge Candidates with student 1, 0.118 for SEAM’s published sets); a higher number makes Auto-extend take fewer, surer pieces. A number below the cutoff changes nothing, since the cutoff still applies. Changing it while an Auto-extend is running grows the tree again by the new rule; pieces it no longer takes are no longer accepted.',
+      help: 'Auto-extend accepts only candidates with a `q` of at least this value. Leave empty to use the assessor’s cutoff. A value below that cutoff has no effect. A change during Auto-extend takes effect immediately.',
     },
     /*
      * Lower candidates too (user, 2026-11-29): each one whose `conf` clears the bar the first is
@@ -325,7 +325,7 @@ export const reviewNode = packNode({
       kind: 'boolean',
       label: 'Auto-extend any rank',
       default: false,
-      help: 'Let Auto-extend take any candidate at an end whose `conf` clears the same bar as the first — SEAM’s cutoff and `Auto-extend min q` — not only the first. Off, it takes the first candidate alone. SEAM fitted its cutoff on first candidates only, so lower down it is the same number but untested. Needs Find Merge Candidates with an assessor, which publishes the cutoff; with a loaded set it takes nothing more. Changing it while an Auto-extend is running grows the tree again.',
+      help: 'Let Auto-extend take any candidate at an end whose `conf` passes the cutoff and `Auto-extend min q`, not only the first. Off: it takes only the first candidate. The cutoff was fitted on first candidates only, so it is not tested on the others. Needs Find Merge Candidates with an assessor; with a loaded set it has no effect. A change during Auto-extend takes effect immediately.',
     },
     {
       id: 'minConfidence',
@@ -334,7 +334,7 @@ export const reviewNode = packNode({
       default: '',
       presentational: true,
       placeholder: '(any)',
-      help: 'List only rows whose number is at least this: per tip SEAM’s `q` for the first candidate, the score its cutoff is a value of (0.156 for student 1, 0.118 for production sets); per candidate that candidate’s `conf`. A reading aid: it changes nothing this node publishes.',
+      help: 'Show only rows with at least this score: `q` for a tip, `conf` for a candidate. It changes what the card shows, not the output.',
     },
     {
       /*
@@ -351,7 +351,7 @@ export const reviewNode = packNode({
       default: '',
       presentational: true,
       placeholder: '(any)',
-      help: 'List only tips whose first candidate is at least this big. Size is the candidate’s **level-2 chunk count** — the chunkedgraph’s own decomposition of the whole object, wherever it reaches — which is the best proxy there is for whether a piece is a fragment or part of a neuron. It is coarse: anything small is one chunk, and the number only separates pieces further up. Where the candidates carry no chunk count (`n_l2`; published sets before rv4), this falls back to µm³ of the candidate *inside the search box*; every row says which of the two it is showing.',
+      help: 'Show only tips whose first candidate has at least this many level-2 chunks. Small pieces are usually fragments. Older sets have no chunk count, so they use the volume in µm³ inside the search box. Each row shows which unit it uses.',
     },
     {
       /*
@@ -366,7 +366,7 @@ export const reviewNode = packNode({
       default: 'any',
       presentational: true,
       options: VERDICT_FILTER_OPTIONS,
-      help: 'List only rows with this verdict, for a second pass — every Unsure, say. Per tip, a verdict on any of its candidates counts, and the row shows that candidate. “All rejected” is Reject and Ends together. Unlike the other filters, it hides accepted rows too, unless they match. A reading aid: it changes nothing this node publishes.',
+      help: 'Show only rows with this verdict, for example to look at every Unsure again. “All rejected” means Reject and Ends. This filter also hides accepted rows. It changes what the card shows, not the output.',
     },
     /*
      * `shownOnly` ("Only SEAM's shown set") was removed (user, 2026-11-18). Per tip `shown` is `q`
@@ -387,7 +387,7 @@ export const reviewNode = packNode({
       default: true,
       absentMeans: true,
       presentational: true,
-      help: 'Leave out candidates the search flags as organelles — mitochondria, vesicles and other pieces wrapped inside one cell, which are never a neurite’s continuation. Per candidate, those candidates are not listed. Per tip, a tip whose first candidate is one stays listed but leads with its next candidate, marked “first was an organelle”, with no `q` or `r` and never counted as shown: SEAM’s numbers all describe the first candidate, and the next one has only its own `conf`. An organelle further down a tip’s list changes nothing. The flag is SEAM’s: about one flagged piece in a hundred is not an organelle, so the card counts what the filter did, and switching it off lists everything as it was. A set that carries no flag is unchanged.',
+      help: 'Hide candidates marked as organelles, such as mitochondria. In the Per tip view, if a tip’s first candidate is an organelle, the next candidate is shown instead, without `q` or `r`. The card shows how many rows this hides.',
     },
     {
       /*
@@ -406,7 +406,7 @@ export const reviewNode = packNode({
         { value: 'tip', label: 'tip' },
         { value: 'candidate', label: 'candidate' },
       ],
-      help: 'Whether a row is a tip with its suggestion, or every candidate of every tip. Per tip the number is SEAM’s `q` for the first candidate, with `r` beneath it as a rounded estimate of how often such a first is right; per candidate it is that candidate’s own confidence, which is not calibrated.',
+      help: 'Tip: one row per tip, with its first candidate and the tip’s `q` and `r`. Candidate: one row per candidate, with its own `conf`. `conf` is a ranking score, not a probability.',
     },
     {
       id: 'sortBy',

@@ -117,7 +117,7 @@ export const eyeCheckNode = packNode({
       advanced: true,
       internal: true,
       bookkeeping: true,
-      help: 'The item file, as JSON text. Written by the card when a file is loaded, dropped or pasted.',
+      help: 'Internal: the item file, as JSON text. The card writes it when you load, drop or paste a file.',
     },
     {
       id: 'itemsUrl',
@@ -136,7 +136,7 @@ export const eyeCheckNode = packNode({
       advanced: true,
       internal: true,
       unrecorded: true,
-      help: 'The item on screen. Set by the card and its keys.',
+      help: 'Internal: the item on screen. Set by the card and its keys.',
     },
     {
       id: 'showHidden',
@@ -146,7 +146,7 @@ export const eyeCheckNode = packNode({
       advanced: true,
       internal: true,
       unrecorded: true,
-      help: 'Whether the items’ hidden segments are drawn.',
+      help: 'Internal: whether the items’ hidden segments are drawn.',
     },
     {
       id: 'recentre',
@@ -158,7 +158,7 @@ export const eyeCheckNode = packNode({
       internal: true,
       unrecorded: true,
       bookkeeping: true,
-      help: 'How many times the camera was sent back to the item’s start.',
+      help: 'Internal: how many times the camera was sent back to the item’s start.',
     },
     {
       id: 'resetZoom',
@@ -182,7 +182,7 @@ export const eyeCheckNode = packNode({
       advanced: true,
       internal: true,
       bookkeeping: true,
-      help: 'Every verdict and note, as `{"version":1,"items":{…}}`. Set by the card and its keys.',
+      help: 'Internal: every verdict and note. Set by the card and its keys.',
     },
   ],
 

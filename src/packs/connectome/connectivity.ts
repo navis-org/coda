@@ -230,7 +230,7 @@ export const connectivityNode = packNode({
        * synapses that fall outside all of them, where no restriction keeps the whole weight.
        */
       emptyLabel: 'the whole connection',
-      help: 'Restrict every weight to these regions. A row’s weight becomes the synapses inside them, and a connection with none is dropped.',
+      help: 'Count only the synapses in these regions. Connections with no synapses in these regions are removed.',
       default: [],
       optionsWithoutPeek: true,
       options: (ctx) =>
@@ -284,7 +284,7 @@ export const connectivityNode = packNode({
        * neuron's outgoing synapses — the difference is the 14,091 that land on fragments the
        * segmentation never promoted to a neuron.
        */
-      help: '"all synapses" matches the dataset’s published total. "reconstructed partners only" counts only synapses with named neurons; use it to compare across connectomes. With an attached edge set, both sum that file’s weights.',
+      help: '"all synapses" matches the dataset’s published total. "reconstructed partners only" counts only synapses with named neurons; use it to compare across connectomes. With attached edge data, both options use the weights in that file.',
       default: 'all',
       optionsWithoutPeek: true,
       options: (ctx) =>
@@ -330,7 +330,7 @@ export const connectivityNode = packNode({
       id: 'includeFragments',
       kind: 'boolean',
       label: 'Include fragments',
-      help: 'Also return partners that are not proofread neurons (what counts is set on the Dataset node). Fragments are often most of the result and get no row in the Neuron Set output.',
+      help: 'Also return partners that are not proofread neurons. The Dataset node sets which neurons are proofread. In the Neuron Set output, these partners have only an id and a type.',
       default: false,
       absentMeans: true,
     },
@@ -355,7 +355,7 @@ export const connectivityNode = packNode({
       id: 'neuronRows',
       kind: 'enum',
       label: 'Neuron Set',
-      help: '"minimal (IDs + types)" reads ids and types off the edges. "full meta data" looks up status, size and instance with a second query, which runs even if the port is unwired.',
+      help: '"minimal (IDs + types)": ids and types from the connections. "full meta data": also status, size and instance, from a second query. This query runs even if the output is not connected.',
       default: 'derived',
       options: [
         { value: 'derived', label: 'minimal (IDs + types)' },

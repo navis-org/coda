@@ -44,7 +44,7 @@ export const infoNode = packNode({
       id: 'page',
       kind: 'int',
       label: 'Term',
-      help: 'Which term of the incoming table is shown. Browsing re-runs nothing.',
+      help: 'Internal: which term of the incoming table is shown. Browsing does not re-run anything.',
       default: 0,
       min: 0,
       presentational: true,

@@ -144,7 +144,7 @@ registerNode({
         { value: 'on', label: 'always' },
         { value: 'off', label: 'never' },
       ],
-      help: 'Barnes-Hut approximation of the repulsion, about 3× faster at 3,000 nodes.',
+      help: 'Approximate the repulsion (Barnes-Hut). Much faster on large graphs.',
       presentational: true,
       advanced: true,
       group: 'layout',

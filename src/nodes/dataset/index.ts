@@ -92,7 +92,7 @@ import { refreshParam } from '../../core/node'
 
 /** The `refresh` nonce every dataset node carries. See `refreshParam`. */
 const REFRESH_PARAM = refreshParam(
-  'Forces a re-fetch even when nothing else changed. Cache keys are provenance-based and cannot see server-side changes.',
+  'Internal: a counter that the Refresh button changes. You do not need to set it.',
 )
 
 /**
@@ -410,7 +410,7 @@ const customCaveNode = packNode({
       kind: 'string',
       label: 'ID column',
       placeholder: DEFAULT_CAVE_ID_COLUMN,
-      help: 'Column holding the root id. "pt_root_id" on every CAVE table Coda has seen.',
+      help: 'Column holding the root id. Usually `pt_root_id`.',
       default: DEFAULT_CAVE_ID_COLUMN,
       advanced: true,
     },
@@ -806,7 +806,7 @@ const customNeuprintNode = packNode({
       kind: 'string',
       label: 'Server',
       placeholder: DEFAULT_SERVER,
-      help: 'neuPrint deployment URL. Anything other than the default needs a proxy that can reach it; "pnpm dev" provides one.',
+      help: 'neuPrint server URL. A server other than the default needs a proxy that can reach it.',
       default: DEFAULT_SERVER,
     },
     {

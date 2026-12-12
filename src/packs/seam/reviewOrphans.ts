@@ -100,7 +100,7 @@ export const reviewOrphansNode = packNode({
       default: '',
       advanced: true,
       internal: true,
-      help: 'The orphan the card is on. Set by clicking a row.',
+      help: 'Internal: the orphan on screen. Click a row to set it.',
     },
     {
       id: 'chain',
@@ -109,7 +109,7 @@ export const reviewOrphansNode = packNode({
       default: '',
       advanced: true,
       internal: true,
-      help: 'Which of the orphan’s chains is shown, by its path. Set by the arrows on a row.',
+      help: 'Internal: which chain of the orphan is shown. Set by the arrows on a row.',
     },
     {
       id: 'step',
@@ -119,7 +119,7 @@ export const reviewOrphansNode = packNode({
       min: 1,
       advanced: true,
       internal: true,
-      help: 'Which merge of the chain the camera is on, 1 the orphan’s own. Set by the link buttons on a row.',
+      help: 'Internal: which merge of the chain the camera is on. 1 is the orphan’s own. Set by the link buttons on a row.',
     },
     {
       id: 'verdicts',
@@ -128,7 +128,7 @@ export const reviewOrphansNode = packNode({
       default: '',
       advanced: true,
       internal: true,
-      help: 'Every verdict, as `path=a` (accept), `r` (reject) or `u` (unsure). Set by the buttons and the keys.',
+      help: 'Internal: every verdict: accept, reject or unsure. Set by the buttons and the keys.',
     },
     /*
      * Which orphans are listed, and in what order (`arrangeRows`), as Proofread Merges has them
@@ -185,7 +185,7 @@ export const reviewOrphansNode = packNode({
       internal: true,
       unrecorded: true,
       bookkeeping: true,
-      help: 'The rejected chains handed to Find Parent Neurons. The card keeps this in step with your rejects, once the search is not running.',
+      help: 'Internal: the rejected chains handed to Find Parent Neurons. The card updates it with your rejects when the search is not running.',
     },
     MERGE_RECORD_PARAM,
     FOLLOWED_PARAM,

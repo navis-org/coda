@@ -166,14 +166,14 @@ export const openEndsNode = packNode({
       label: 'Model',
       default: OPEN_END_MODELS[0]!.id,
       options: OPEN_END_MODELS.map((model) => ({ value: model.id, label: model.label })),
-      help: 'Which open-end checkpoint to score with.',
+      help: 'Which open-end model to score tips with.',
     },
     {
       id: DOWNLOAD_PARAM,
       kind: 'boolean',
       label: 'Allow model download',
       default: false,
-      help: 'The weights are tens of megabytes, fetched once and kept in this browser. Off by default so a graph that opens on its own does not reach for them.',
+      help: 'Allow the node to download the model (tens of MB). The browser keeps it after the first download.',
     },
     {
       id: 'prune',
@@ -182,7 +182,7 @@ export const openEndsNode = packNode({
       default: SEAM_TIP_RULE.pruneUm,
       min: 0,
       step: 0.5,
-      help: 'Twigs shorter than this go before the tips are taken, as SEAM does. A wavefront skeleton sprouts single-node spurs off the backbone and every one of them is a false open end. 0 keeps them.',
+      help: 'Before finding tips, remove twigs shorter than this. Very short twigs are usually not real open ends. 0 keeps all twigs.',
     },
     {
       id: 'heal',
@@ -191,13 +191,13 @@ export const openEndsNode = packNode({
       default: SEAM_TIP_RULE.healUm,
       min: 0,
       step: 0.5,
-      help: 'Join fragments whose loose ends are this close, end to end, before the tips are taken. A skeleton of a segmentation is normally several disconnected pieces, and the ends where it was cut are not open ends — on the neuron this was measured on they outnumbered the real ones four to one. 0 heals nothing; a long bridge invents topology, which is why SEAM caps it at 1 µm.',
+      help: 'Before finding tips, join skeleton pieces whose ends are closer than this. Otherwise the cut ends between pieces count as open ends. 0 joins nothing. A large value can join pieces that do not belong together; use at most 1 µm.',
     },
     caveTableParam({
       id: 'nucleusTable',
       label: NUCLEUS_FIELD,
       placeholder: 'nucleus_detection_v0',
-      help: 'A CAVE table of nuclei, read for each neuron’s soma so `Soma mask` has something to measure from. Only needed where the dataset does not publish soma positions itself; wire the Dataset it belongs to.',
+      help: 'A CAVE table of nuclei, used to find each neuron’s soma for `Soma mask`. You need it only if the dataset gives no soma positions. Connect the Dataset node that the table belongs to.',
     }),
     /*
      * **Set by Find Merge Candidates for a piece's chain, never on the card** (`RerunSettings`): a mesh
@@ -212,7 +212,7 @@ export const openEndsNode = packNode({
       min: 0,
       advanced: true,
       internal: true,
-      help: 'Ask the nucleus table only about meshes with at least this much surface. A mesh smaller than any nucleus cannot hold one. 0 asks about every mesh.',
+      help: 'Internal: ask the nucleus table only about meshes with at least this much surface. A mesh smaller than any nucleus cannot hold one. 0 asks about every mesh.',
     },
     {
       id: 'somaMask',
@@ -221,14 +221,14 @@ export const openEndsNode = packNode({
       default: SEAM_TIP_RULE.somaUm,
       min: 0,
       step: 1,
-      help: 'No tip within this of the soma, where the source knows where it is. A cell body is a hairball of ends and none of them is a missing neurite. 0 keeps them.',
+      help: 'No tips within this distance of the soma, if the source gives its position. The soma has many ends that are not missing neurites. 0 keeps them.',
     },
     {
       id: 'kinks',
       kind: 'boolean',
       label: 'Also look for kinks',
       default: false,
-      help: `Score the sharp turns inside a branch as well as the tips. Where a small side branch swallowed the real end, the skeleton carries on around a corner instead of stopping, so there is no tip to ask about — only a turn of more than ${SEAM_TIP_RULE.kinkTurnDeg}° over ${SEAM_TIP_RULE.kinkLengthUm} µm of path. Off by default: on the neuron this was measured on kinks were 111 of 964 candidates and far fewer of the answers, so they cost about an eighth of the run for a small number of extra ends.`,
+      help: `Also score sharp turns in a branch, not only tips. A sharp turn (more than ${SEAM_TIP_RULE.kinkTurnDeg}° over ${SEAM_TIP_RULE.kinkLengthUm} µm) can be a real end hidden by a small side branch. This makes the run slower.`,
     },
   ],
 

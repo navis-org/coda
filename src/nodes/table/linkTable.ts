@@ -169,7 +169,7 @@ registerNode({
       id: 'indexColumns',
       kind: 'columns',
       label: 'Index columns',
-      help: 'Columns you look ids up in. The first lookup records each block’s id range so later lookups can skip blocks. Only helps if the file is sorted or grouped by the column.',
+      help: 'Columns you look ids up in. Lookups after the first are faster, but only if the file is sorted or grouped by the column.',
       from: '',
       schemaFrom: (_inputs, params) => {
         const summary = peekEntry(params).entry?.summary
@@ -179,7 +179,7 @@ registerNode({
       advanced: true,
     },
     refreshParam(
-      'Reads the file’s footer again. A file rewritten since it was opened is refused by every reader until then.',
+      'Internal: a counter that the card’s reload button changes. Reload after the file has changed: until then, every reader refuses it. You do not need to set it.',
     ),
   ],
 

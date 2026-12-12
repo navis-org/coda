@@ -139,7 +139,7 @@ export const simulateNode = packNode({
       group: 'run',
       default: 0,
       advanced: true,
-      help: 'An upward crossing of this voltage at a record site counts as a spike. A fly’s somatic spikes are small, attenuated on their way from the axon, so a low threshold.',
+      help: 'An upward crossing of this voltage at a record site counts as a spike. A fly’s somatic spikes are small, because they weaken on the way from the axon, so use a low threshold.',
     },
     {
       id: 'perPartner',
@@ -181,7 +181,7 @@ export const simulateNode = packNode({
         { value: 'table', label: 'Input spikes' },
         { value: 'none', label: 'None' },
       ],
-      help: 'Spike trains: every firing partner on its own seeded train. Input spikes: times from a table wired into Input spikes, with a partner and a time column — another Simulate Model’s Input spikes output replays its drive. None: only the clamp drives the cell.',
+      help: 'Spike trains: each firing partner fires its own seeded train. Input spikes: spike times from a table wired into Input spikes, with a partner and a time column. The Input spikes output of another Simulate Model replays its drive. None: only the clamp drives the cell.',
     },
     {
       id: SILENCED_PARAM,
@@ -205,7 +205,7 @@ export const simulateNode = packNode({
       // shows (`movieBasis`, `simulateJob.ts`).
       advanced: true,
       internal: true,
-      help: 'Points on the neuron, clicked on Playback’s dendrogram, whose voltage is recorded beside the soma: each is a column of the Traces output after the next run.',
+      help: 'Internal: points on the neuron, clicked on Playback’s dendrogram, whose voltage is recorded beside the soma. Each is a column of the Traces output after the next run.',
     },
     {
       id: SHOW_TRACES_PARAM,

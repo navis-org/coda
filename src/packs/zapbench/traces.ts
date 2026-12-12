@@ -143,7 +143,7 @@ export const tracesNode = packNode({
       label: 'Condition',
       default: WHOLE_RECORDING_ID,
       options: CONDITION_OPTIONS,
-      help: 'Which stimulus block to read, trimmed by one timestep at each end as zapbench’s get_condition_bounds does. With `Scale`, the only way to make a read smaller.',
+      help: 'Which stimulus block to read. One timestep is removed at each end, as ZapBench does. Together with `Scale`, this is the only way to read less data.',
     },
     {
       id: 'product',

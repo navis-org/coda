@@ -69,7 +69,7 @@ registerNode({
       emptyLabel: 'none',
       presentational: true,
       group: 'axes',
-      help: 'Columns drawn dashed against a second Y axis on the right, for a quantity in other units, such as an injected current beside voltage traces. With Y empty, these come off the left axis and every other numeric column stays.',
+      help: 'Columns to draw dashed on a second Y axis on the right, for values in other units. An example is an injected current next to voltage traces. If Y is empty, all other numeric columns go on the left axis.',
     },
     {
       id: 'xLog',

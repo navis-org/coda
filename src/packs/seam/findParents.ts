@@ -336,7 +336,7 @@ export const findParentsNode = packNode({
       default: CHAIN_LIMITS.parentChunks,
       min: 1,
       step: 50,
-      help: 'A piece of at least this many level-2 chunks is a parent, where it has no nucleus: the chain ends there. Set it above your largest orphan, or an orphan would count as a parent itself. A first guess; tune it on your data.',
+      help: 'A piece with at least this many level-2 chunks counts as a parent, even without a nucleus. The chain ends there. Set this above the size of your largest orphan, or orphans count as parents.',
     },
     {
       id: 'maxChains',
@@ -373,7 +373,7 @@ export const findParentsNode = packNode({
       min: 0,
       max: 1,
       step: 0.001,
-      help: 'A chain scores the product of its links’ `conf`. Chains below this are not kept or followed. On 62 proofread Aedes orphans no right chain scored below 0.08. Lower it to follow weaker chains, which takes longer.',
+      help: 'A chain’s score is the product of its links’ `conf`. Chains below this score are not kept or followed. A lower value follows weaker chains, but the search takes longer.',
     },
     {
       // No `absentMeans`, though absent used to mean "never stop" (1): the node has not left its
@@ -385,7 +385,7 @@ export const findParentsNode = packNode({
       min: 0,
       max: 1,
       step: 0.05,
-      help: 'An orphan whose best chain scores at least this is not searched further. Its other chains are then the ones found on the way, not searched for. On 62 proofread Aedes orphans a best chain of 0.5 or more was right 22 times in 26, and none of those orphans had a right alternative. At 1 the alternatives are always searched for.',
+      help: 'Stop searching an orphan when its best chain scores at least this value. Other chains are then only the ones found before the stop. At 1, the search never stops early.',
     },
     caveTableParam({
       id: 'nucleusTable',
@@ -400,7 +400,7 @@ export const findParentsNode = packNode({
       default: 10,
       min: 0,
       advanced: true,
-      help: 'Ask the nucleus table only about pieces of at least this many level-2 chunks. A smaller piece is unlikely to hold a nucleus. A first guess, not measured.',
+      help: 'Ask the nucleus table only about pieces of at least this many level-2 chunks. A smaller piece is unlikely to hold a nucleus.',
     },
     {
       id: DOWNLOAD_PARAM,
