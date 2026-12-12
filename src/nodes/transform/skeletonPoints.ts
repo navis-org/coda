@@ -56,7 +56,7 @@ registerNode({
         { value: 'nodes', label: 'one per skeleton node' },
         { value: 'manual', label: 'placed by hand' },
       ],
-      help: '"even pieces of cable" places a point every `Spacing (µm)`, so each point stands for the same length of cable. "one per skeleton node" uses the skeleton’s own nodes, and `cable` gives each half of its edges. "placed by hand" is the points you click onto each neuron’s dendrogram in the expanded view (⤢); they stand for no cable, so `cable` is empty.',
+      help: '"even pieces of cable": a point every `Spacing (µm)`, so each point stands for the same length of cable. "one per skeleton node": a point at each node of the skeleton. "placed by hand": the points you click on each neuron’s dendrogram in the expanded view (⤢). These points have no `cable` value.',
     },
     {
       id: MANUAL_PARAM,

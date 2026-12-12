@@ -58,10 +58,10 @@ out.neuroglancer: layout, limit
 
 - `Layout` sets the panels neuroglancer opens with: "3D only" shows just the meshes, the other two add EM sections.
 - `Layers` set to "neurons only" leaves out the EM, region meshes and synapses the dataset publishes, which makes for a much shorter link.
-- `Section planes` draws the EM cross-sections inside the 3D panel. It is off by default because the planes cut through the meshes.
+- `Section planes` draws the EM cross-sections inside the 3D panel.
 - `Warn above` adds a warning when the scene would contain more than this many neurons. Very long links can fail to open in some browsers or deployments.
 - `Viewer type` picks the neuroglancer the card shows: Coda's own (the default, and the only one that reports the neurons you pick), the dataset's viewer, or a custom deployment. For a custom one, choose which kind it is, Spelunker/mainline or Seung-lab, and enter its address in `Viewer`. It has to allow being embedded. None of this changes `Link`, which always opens the dataset's own viewer.
 - `Hidden neurons` decides whether a neuron hidden in neuroglancer leaves `Selected` (the default) or stays in it with `visible` set to `false`.
 - `Viewer edits` holds the neurons you added or removed inside neuroglancer. Clear it to go back to the `Neurons` input.
 - `Interface scale` shrinks or enlarges neuroglancer's toolbar and panels inside the card. This is not the camera zoom.
-- `Layer bar` shows neuroglancer's strip of layer chips along the top. It is off by default, in the card and in the expanded view; a link opened in a new tab always has it.
+- `Layer bar` shows neuroglancer's strip of layer chips along the top, in the card and in the expanded view. A link opened in a new tab always has it.

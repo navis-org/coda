@@ -146,7 +146,7 @@ neuron.influence: direction, maxHops, minWeight, gain, denominator, includeFragm
 
 The default needs no extra queries and works on every backend, but it can only be calculated from the receiving end, so it can't go downstream and can't meet in the middle. The published totals need a dataset that publishes per-neuron synapse totals: currently the neuPrint datasets and the Demo Data, but not CAVE, CATMAID or precomputed sources. A dataset with a local edge table attached (via `Edge data` on the dataset node) has totals too, summed from that file's weights. An edge table can't tell neurons from fragments, so both published options give the same number there.
 
-`Include fragments` decides whether unproofread bodies pass the signal on. It is off by default, because a large share of synaptic partners are fragments and following them makes the walk much larger. What counts as proofread is set on the Dataset node.
+`Include fragments` decides whether unproofread bodies pass the signal on. Many synaptic partners are fragments, so switching it on makes the walk much larger. What counts as proofread is set on the Dataset node.
 
 `Frontier limit` caps how many neurons carry their coins on to the next round, strongest first (0 means no limit). This is the main thing that keeps the cost in check. Whatever it drops is reported as a percentage of the signal.
 

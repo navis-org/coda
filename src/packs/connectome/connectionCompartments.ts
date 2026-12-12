@@ -111,7 +111,7 @@ export const connectionCompartmentsNode = packNode({
         { value: 'wide', label: 'wide (a column per class)' },
         { value: 'long', label: 'long (a row per class)' },
       ],
-      help: 'Wide keeps one row per edge and adds weightAxonAxon, weightAxonDendrite, weightDendriteAxon, weightDendriteDendrite, weightLinker, weightUnsplit and their total, synapses. Long has six rows per edge, a connection column naming the class and weight replaced by its count.',
+      help: 'Wide: one row per edge, with one weight column per class (weightAxonAxon, weightAxonDendrite, weightDendriteAxon, weightDendriteDendrite, weightLinker, weightUnsplit) and their total in `synapses`. Long: six rows per edge, with a `connection` column that names the class and a `weight` column for its count.',
     },
     {
       id: 'maxSnap',

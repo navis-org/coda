@@ -212,7 +212,7 @@ registerNode({
       id: 'refresh',
       kind: 'int',
       label: 'Refresh',
-      help: "Set by the card's reload button. Re-downloads the dataset index instead of using the cached copy.",
+      help: 'Internal: a counter that the reload button changes. You do not need to set it.',
       default: 0,
       min: 0,
       presentational: true,

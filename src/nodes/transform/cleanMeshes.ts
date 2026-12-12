@@ -98,7 +98,7 @@ registerNode({
       step: 4,
       advanced: true,
       visibleIf: (params) => params.dropInternals === true,
-      help: 'Rays cast per face to test whether it is internal. 8 is about twice as fast with no measured difference; 4 is too few.',
+      help: 'Rays cast per face to test whether it is inside the mesh. Fewer rays are faster: 8 is about twice as fast as 16, with no measured difference. 4 is too few.',
     },
     {
       id: 'passes',

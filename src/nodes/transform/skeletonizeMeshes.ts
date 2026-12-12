@@ -122,7 +122,7 @@ registerNode({
       label: 'Shave',
       default: 'bristles',
       options: SHAVES,
-      help: 'Remove the short side twigs the wavefront leaves along the backbone. Each option is a published recipe rather than a stronger version of the one above it. Bristles removes one-node twigs. Twigs does that and then removes every terminal twig shorter than twice the radius of the branch it joins, which is what navis does today. Thorough instead removes short twigs and ones with a long edge, repeating until none are left, as fafbseg does — it is not a superset of Twigs.',
+      help: 'Remove short side twigs. The options are different methods, not levels of strength. Bristles: remove twigs of one node. Twigs: also remove end twigs shorter than twice the radius of the branch they join (the navis method). Thorough: repeatedly remove short twigs and twigs with a long edge (the fafbseg method).',
     },
     {
       id: 'shaveCutoff',
@@ -147,7 +147,7 @@ registerNode({
       kind: 'boolean',
       label: 'Clean up soma',
       default: false,
-      help: 'Drop disconnected mesh pieces lying wholly inside the soma, such as the nuclear envelope, merge the soma into one node before the skeleton is built, then remove the short twigs left around it. Needs a soma position from the source. Short real twigs within about three soma radii are removed too.',
+      help: 'Remove mesh pieces that lie fully inside the soma. Then make the soma one node, and remove the short twigs around it. Real short twigs within about three soma radii are also removed. Needs a soma position from the source.',
     },
     {
       id: 'somaRadius',

@@ -531,7 +531,7 @@ export function colorParams(options: ColorParamOptions): ParamDef[] {
             kind: 'string',
             label: `${label} — overrides`,
             default: '',
-            help: 'Per-key colours chosen from the legend swatches, as JSON. Empty means the palette decides.',
+            help: 'Colours you picked from the legend swatches. Empty means the palette decides.',
             visibleIf: (params) => String(params[`${prefix}ColorOverrides`]) !== '',
           },
         ] satisfies ParamDef[])
@@ -850,7 +850,7 @@ export function shapeParams(options: ShapeParamOptions): ParamDef[] {
             kind: 'string',
             label: `${label} — overrides`,
             default: '',
-            help: 'Per-key shapes chosen from the legend marks, as JSON. Empty means the ranking decides.',
+            help: 'Shapes you picked from the legend marks. Empty means the ranking decides.',
             visibleIf: (params) => String(params[`${prefix}ShapeOverrides`]) !== '',
           },
         ] satisfies ParamDef[])

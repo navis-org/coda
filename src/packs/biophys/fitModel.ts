@@ -238,7 +238,7 @@ export const fitModelNode = packNode({
       group: 'fit',
       default: 0,
       min: 0,
-      help: 'The recording electrode’s seal conductance: held at this while Fit Seal is unticked, and where its fit starts otherwise. Günay et al. (2015) fitted 0.2 nS on a larval motoneuron. Left at 0, a fitted E leak absorbs the seal and reads depolarised (Gouwens & Wilson 2009).',
+      help: 'The seal conductance of the recording electrode. If Fit Seal is off, this value is used. If it is on, the fit starts here. Günay et al. (2015) fitted 0.2 nS on a larval motoneuron. At 0, the fitted E leak takes up the seal and is too depolarised (Gouwens & Wilson 2009).',
     },
     {
       id: 'crop',

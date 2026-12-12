@@ -189,7 +189,7 @@ export const pathsNode = packNode({
       id: 'normalizeBasis',
       kind: 'enum',
       label: 'Denominator',
-      help: '"all synapses" counts every synapse, fragments included. "reconstructed partners only" counts only synapses with named neurons; use it to compare routes across connectomes. With an attached edge set, both sum that file’s weights.',
+      help: '"all synapses" counts every synapse, fragments included. "reconstructed partners only" counts only synapses with named neurons; use it to compare routes across connectomes. With attached edge data, both options use the weights in that file.',
       default: 'all',
       optionsWithoutPeek: true,
       options: (ctx) =>

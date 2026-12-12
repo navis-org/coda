@@ -108,7 +108,7 @@ export const combineTracesNode = packNode({
         { value: 'finest', label: 'the finest input’s step' },
         { value: 'step', label: 'a fixed step' },
       ],
-      help: 'The time axis every input is interpolated onto. The first input’s times keep it exact; the finest step loses nothing from the most finely sampled input; a fixed step suits a figure. The last two span every input.',
+      help: 'The time axis that every input is interpolated onto. The first input’s times: exact for that input. The finest input’s step: loses nothing from the most finely sampled input. A fixed step: suits a figure. The last two cover the time range of every input.',
     },
     {
       id: 'gridStep',

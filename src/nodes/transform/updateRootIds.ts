@@ -53,12 +53,7 @@ import { listed, namedFew } from '../../core/prose'
 import type { CellValue, ColumnData, TableValue } from '../../core/values'
 import { isTableValue, makeTable } from '../../core/values'
 import type { MajorityRoot, RootsAt } from '../../data/cave/rootIds'
-import {
-  VOTE_SAMPLE,
-  rootsByMajority,
-  rootsForSupervoxels,
-  staleRoots,
-} from '../../data/cave/rootIds'
+import { rootsByMajority, rootsForSupervoxels, staleRoots } from '../../data/cave/rootIds'
 import { caveTargetOfValue } from '../lib/caveParams'
 import { foreignBackend } from '../lib/datasetParam'
 import { foldColumns } from '../lib/tableOps'
@@ -136,7 +131,7 @@ export const updateRootIdsNode = packNode({
         { value: 'supervoxel', label: 'each row’s supervoxel' },
         { value: 'majority', label: 'majority of the root’s chunks' },
       ],
-      help: `"each row’s supervoxel" looks up where the supervoxel each row was annotated at ended up, which is exact. "majority of the root’s chunks" needs no supervoxel: it samples ${VOTE_SAMPLE} of the old root’s level-2 chunks and picks the root most of them now belong to, adding an \`${CONFIDENCE_COLUMN}\` column with that root’s share. A neuron that was split goes to its largest piece.`,
+      help: `"each row’s supervoxel": follow the supervoxel that each row was annotated at. This is exact. "majority of the root’s chunks": for rows with no supervoxel. It picks the new root that holds most of the old root’s chunks, and adds a \`${CONFIDENCE_COLUMN}\` column with its share. A split neuron goes to its largest piece.`,
     },
     {
       id: 'supervoxelColumn',
@@ -177,7 +172,7 @@ export const updateRootIdsNode = packNode({
         ...CLOCK_MODES.map(({ value, label }) => ({ value, label })),
         { value: AT_TIMESTAMP, label: 'a time you give' },
       ],
-      help: '"live" asks for the newest root ids at the moment the node runs. "the last full hour" and "the last half hour" ask for the ids as they were at the last :00 (or :30) before the run, which matches annotation tables refreshed on that schedule, such as FlyTable’s. The ⟳ on the card runs it again, and all three are newer than any materialization, so a Dataset pinned to one will not match the neurons edited since. "a time you give" asks about one stated moment and keeps asking about it — the ids do not move between runs, and the answers are kept the way a materialization’s are.',
+      help: 'Which version of the root ids to get. "live": the newest ids when the node runs. "the last full hour" / "the last half hour": the ids at the last :00 or :30, to match tables that update on that schedule, such as FlyTable. "a time you give": the ids at one fixed time, the same on every run. All but the last are newer than any materialization.',
       // Inspector-only, like `Materialization` beside it: the two are one decision, and a card
       // showing half of it reads as though the version were not a choice at all.
       advanced: true,
@@ -209,7 +204,7 @@ export const updateRootIdsNode = packNode({
        * stated moments are two different answers.
        */
       default: '',
-      help: 'The moment to ask about, in ISO 8601 — for example 2026-10-20T14:11:49Z, which is what CAVE’s own snapshot timestamps look like. A date on its own is read as UTC midnight. It must be in the past: the chunkedgraph answers a future time with the present state, which would quietly make this "live".',
+      help: 'The time to use, in ISO 8601, for example 2026-10-20T14:11:49Z. A date alone means midnight UTC. The time must be in the past.',
       advanced: true,
       visibleIf: (params) => atTimestamp(params),
     },

@@ -328,7 +328,7 @@ registerNode({
       label: 'Section planes',
       default: false,
       advanced: true,
-      help: 'Draw the EM cross-sections inside the 3D panel. Off by default: they cut through the meshes.',
+      help: 'Show the EM cross-sections in the 3D panel.',
     },
     {
       /*
@@ -362,7 +362,7 @@ registerNode({
       internal: true,
       unrecorded: true,
       advanced: true,
-      help: 'Where the card’s neuroglancer was looking, saved with the workflow so it reopens there. Clear it to open at the dataset’s own framing.',
+      help: 'Internal: where the card’s neuroglancer was looking, saved with the workflow so it reopens there. Clear it to open at the dataset’s own view.',
     },
     {
       /*
@@ -413,7 +413,7 @@ registerNode({
           retired: 'now Coda’s neuroglancer, or custom for a typed Viewer',
         },
       ],
-      help: 'Which neuroglancer the card shows. Only Coda’s own reports the neurons you pick back to Selected. The link always opens the dataset’s own viewer. For a custom deployment, pick the kind it is: Spelunker builds need a middleauth+ CAVE source, which the Seung-lab fork refuses.',
+      help: 'Which neuroglancer the card shows. Only Coda’s own viewer sends the neurons you pick to Selected. The link always opens the dataset’s own viewer. For a custom deployment, pick the type it uses.',
     },
     {
       id: 'viewer',

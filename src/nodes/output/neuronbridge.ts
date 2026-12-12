@@ -69,7 +69,7 @@ registerNode({
       id: 'page',
       kind: 'int',
       label: 'Neuron',
-      help: 'Which neuron of the incoming table is shown. Browsing re-runs nothing.',
+      help: 'Internal: which neuron of the incoming table is shown. Browsing does not re-run anything.',
       default: 0,
       min: 0,
       presentational: true,

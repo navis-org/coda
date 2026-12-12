@@ -135,7 +135,7 @@ export const modelNode = packNode({
       default: 1,
       min: AREA_FACTOR_MIN,
       step: 0.1,
-      help: 'How much more membrane the cell has than its reconstruction: spines and fine branches the skeleton misses. Scales every compartment’s membrane, so capacitance, leak and channel conductances with it; what Fit Model Passive fits as its area factor. 1 is the reconstruction as it is.',
+      help: 'How much more membrane the cell has than the skeleton shows. This mainly corrects for tissue shrinkage, for example from fixation. It also adds spines and fine branches the skeleton misses. It scales the membrane of each compartment, and with it the capacitance, leak and channel conductances. 1 uses the skeleton as it is. Fit Model Passive can fit this value.',
     },
     {
       id: 'defaultRadius',
@@ -155,7 +155,7 @@ export const modelNode = packNode({
       min: 0,
       max: 51,
       advanced: true,
-      help: 'Average each radius with its neighbours along unbranched stretches, over this many nodes, centred, so an even number acts as the next odd one. The soma is left out. Noisy skeleton radii make axial resistance spiky; 0 leaves them as they are.',
+      help: 'Average each radius with its neighbours along unbranched stretches, over this many nodes. An even number acts as the next odd one. The soma is left out. Noisy radii make the axial resistance spiky. 0 leaves the radii as they are.',
     },
     {
       id: 'discretisation',
@@ -204,7 +204,7 @@ export const modelNode = packNode({
         { value: 'replace', label: 'cut off and replace' },
         { value: 'asIs', label: 'use the skeleton as is' },
       ],
-      help: 'Cut off and replace takes the soma painted in Regions — at first the skeleton’s own taper around its soma node — off the skeleton and puts an idealised spherical soma in its place. As is keeps the skeleton’s nodes and radii there, the soma node only marking where the soma is.',
+      help: 'Cut off and replace: remove the soma painted in Regions (at first, the skeleton’s taper around its soma node) and put a sphere in its place. As is: keep the skeleton’s nodes and radii; the soma node only marks where the soma is.',
     },
     {
       id: 'somaDiameter',

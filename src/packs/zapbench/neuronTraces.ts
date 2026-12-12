@@ -204,7 +204,7 @@ export const neuronTracesNode = packNode({
       label: 'Condition',
       default: WHOLE_RECORDING_ID,
       options: CONDITION_OPTIONS,
-      help: 'Which stimulus block to read, trimmed by one timestep at each end as zapbench’s get_condition_bounds does. The whole recording costs about 16 MiB per block of 512 neurons; one condition costs a fraction of that.',
+      help: 'Which stimulus block to read. One timestep is removed at each end, as ZapBench does. One condition downloads much less data than the whole recording.',
     },
     {
       id: 'unmatched',
@@ -212,7 +212,7 @@ export const neuronTracesNode = packNode({
       label: 'Unmatched neurons',
       default: 'drop',
       options: TRACE_UNMATCHED_OPTIONS,
-      help: 'What to do with neurons that have no ZapBench id (most of fish2). Keep them to preserve the input’s rows, e.g. for a join. “Keep, as zeros” cannot later be told apart from a recorded neuron that was silent.',
+      help: 'What to do with neurons that have no ZapBench id. Keep them to keep all input rows, for example for a join. With “Keep, as zeros”, you cannot tell them apart from recorded neurons that were silent.',
     },
     {
       id: 'product',

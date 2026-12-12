@@ -90,7 +90,7 @@ registerNode({
       id: 'index',
       kind: 'int',
       label: 'Showing',
-      help: 'Which element the card is showing.',
+      help: 'Internal: which element the card shows.',
       default: 0,
       min: 0,
       // The whole point of the split: looking is not deciding, so this stays out of the

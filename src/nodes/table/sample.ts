@@ -55,7 +55,7 @@ registerNode({
       id: 'seed',
       kind: 'int',
       label: 'Seed',
-      help: 'The same seed always draws the same rows. Bump it for a different draw.',
+      help: 'The same seed always draws the same rows. Change it for a different draw.',
       default: 1,
       min: 0,
       step: 1,

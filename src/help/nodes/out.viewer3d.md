@@ -114,7 +114,7 @@ There are two ways to select:
 - **Legend labels**: click a label in the legend (see above). This always works.
 - **Clicking in the scene**: off by default. Switch on `Select by clicking` on the `Scene` tab, then click a skeleton or mesh to select that neuron, and click again to deselect it. Synapse points and volumes are not clickable, so a click goes through a neuropil shell to the neuron inside.
 
-Clicking in the scene is off by default because changing the selection marks everything downstream as stale and re-runs it. With it on, a click that lands on a neurite while you are rotating the scene would do that.
+Changing the selection re-runs everything downstream. With `Select by clicking` on, a click that lands on a neurite while you rotate the scene does that too.
 
 `3 selected ⨯` in the caption clears the selection.
 

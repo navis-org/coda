@@ -87,7 +87,7 @@ registerNode({
       kind: 'boolean',
       label: 'Heal fragments',
       default: false,
-      help: 'Join disconnected fragments with the shortest bridges. Off by default because some skeletons genuinely are several pieces.',
+      help: 'Join disconnected pieces with the shortest bridges. Use with care: some skeletons really are several pieces.',
     },
     {
       id: 'healMethod',
@@ -101,7 +101,7 @@ registerNode({
         { value: 'LEAFS', label: 'leaves and roots only — a fragment joins end to end' },
       ],
       visibleIf: (params) => params.heal === true,
-      help: 'Where a bridge may land. Any node finds the shortest join, which can attach a fragment sideways onto the middle of another. Leaves and roots only joins the loose ends to each other, which is usually what a broken neurite wants.',
+      help: 'Where a bridge may land. Any node: the shortest join, which can attach a piece sideways onto the middle of another. Leaves and roots only: join only loose ends to each other, which usually suits a broken neurite.',
     },
     {
       id: 'healMaxDist',

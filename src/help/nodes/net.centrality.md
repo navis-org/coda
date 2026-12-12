@@ -18,7 +18,7 @@ Centrality is slow to compute, so this node only runs when you hit **Run**. Betw
 - **Betweenness**: how many of the shortest paths between other nodes pass through this one. A high value means the node is a bottleneck.
 - **Closeness**: how short the paths *into* this node are, on average (harmonic closeness). A high value means the rest of the network reaches it quickly.
 - **PageRank**: weight flowing in from upstream partners, and from their upstream partners. Input from an important node counts for more than input from an obscure one.
-- **Eigenvector**: the classical version of the same idea. Off by default, because on a network where signal mostly flows forwards it gives zero to every node that is not part of a loop, which is usually most of them. A column of zeros here is therefore expected, not a bug.
+- **Eigenvector**: the classical version of the same idea. On a network where signal mostly flows forwards, it gives zero to every node that is not part of a loop, which is usually most of them. A column of zeros here is expected, not a bug.
 - **Communities**: Louvain groups, i.e. sets of nodes that are more densely connected to each other than to the rest of the network. Numbered from largest to smallest.
 
 > [!TIP] Only switch on what you need

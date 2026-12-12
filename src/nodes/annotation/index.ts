@@ -171,7 +171,7 @@ export const caveAnnotationNode = packNode({
       absentMeans: '',
       placeholder: 'as stored',
       advanced: true,
-      help: 'What to ask CAVE for position columns in, as `x, y, z` nanometres per unit — `1, 1, 1` gives nanometres. Left blank they come back in the table’s own voxels, which is CAVE’s default and a factor out of everything Coda measures in nanometres.',
+      help: 'The size of one unit of the position columns, in nanometres, as `x, y, z`. `1, 1, 1` gives nanometres. Leave empty to get the table’s own voxel units, which other nodes do not expect.',
     },
     {
       id: 'idColumn',
@@ -365,7 +365,7 @@ function buildSeaTableNode(spec: { key: string; label: string; host: string; gui
         kind: 'string',
         label: 'Workspace',
         placeholder: 'usually not needed',
-        help: 'Empty works it out from the base name. Set it where two workspaces hold a base of the same name; the error names them.',
+        help: 'The workspace that holds the base. Leave empty to find it from the base name. Set it if two workspaces have a base with this name; the error message names them.',
         default: '',
         advanced: true,
       },

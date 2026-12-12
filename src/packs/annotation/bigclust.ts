@@ -365,7 +365,9 @@ export const projectNode = packNode({
       default: '',
       options: embeddingOptions,
     },
-    refreshParam('Reads the project’s info file, meta and embedding files again.'),
+    refreshParam(
+      'Internal: a counter that the card’s reload button changes. Reloading reads the project files again. You do not need to set it.',
+    ),
   ],
 
   readerHints: (params) =>

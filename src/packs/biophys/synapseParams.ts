@@ -95,7 +95,7 @@ export function synapseParams(socket: SynapseSocket): ParamDef[] {
       from,
       default: 'neuronId',
       optional: true,
-      help: 'The column naming each synapse’s partner, whose synapses fire together. On Synapses Between that is `neuronId`. None makes every synapse one partner, `-`. Any column will do: on points placed by hand in Skeleton to Points, `name` makes every point of one name a partner, and `strahler` each branch order, so tips and trunk can fire apart.',
+      help: 'The column that names each synapse’s partner. All synapses of one partner fire together. On Synapses Between, use `neuronId`. None: all synapses are one partner. Any column works, for example `strahler` to let each branch order fire on its own.',
     },
     {
       id: id('postsynaptic'),

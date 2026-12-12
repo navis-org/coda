@@ -67,7 +67,7 @@ export const galleryNode = packNode({
       id: 'withTemplate',
       kind: 'boolean',
       label: 'Show template',
-      help: 'Draw VFB’s projection over the template brain or VNC, or, unticked, the image stack’s own projection, which holds the signal alone (downloads the stack, up to 26 MB).',
+      help: 'Draw VFB’s projection over the template brain or VNC. Untick to show the image stack’s own projection, which shows only the signal. This downloads the stack (up to 26 MB).',
       default: true,
       presentational: true,
       advanced: true,

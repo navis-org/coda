@@ -53,7 +53,7 @@ export const publicationsNode = packNode({
       id: 'roles',
       kind: 'multiEnum',
       label: 'Cited as',
-      help: 'Which kinds of citation to list. Text-mined mentions are often about broad classes rather than one cell type, so they are off by default.',
+      help: 'Which kinds of citation to list. Text-mined mentions are often about broad classes, not one cell type.',
       default: ['def', 'syn'],
       options: REFERENCE_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] })),
       optionsWithoutPeek: true,

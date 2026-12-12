@@ -255,7 +255,7 @@ export const influenceNode = packNode({
        * the moment a CAVE user created it. The cost of that choice is that the two things it
        * cannot do have to say so, which `validate` does, naming the fix.
        */
-      help: 'How each connection’s share of a neuron’s input is computed. "summed within the traversal" needs no extra queries but cannot go downstream. The published totals cost a query per hop; with an attached edge set, both sum that file’s weights.',
+      help: 'How to calculate each connection’s share of a neuron’s input. "summed within the traversal" needs no extra queries, but cannot go downstream. "published totals" needs one extra query per hop. With attached edge data, both options use the weights in that file.',
       default: 'traversal',
       optionsWithoutPeek: true,
       /*

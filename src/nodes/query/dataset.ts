@@ -48,7 +48,7 @@ registerNode({
       id: 'refresh',
       kind: 'int',
       label: 'Refresh',
-      help: 'Set by the Refresh button to force a re-fetch.',
+      help: 'Internal: a counter that the Refresh button changes. You do not need to set it.',
       default: 0,
       min: 0,
       advanced: true,

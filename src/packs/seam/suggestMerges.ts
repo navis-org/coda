@@ -350,7 +350,7 @@ export const suggestMergesNode = packNode({
       label: 'Ranker',
       default: MERGE_RANKER_MODELS[0]!.id,
       options: MERGE_RANKER_MODELS.map((model) => ({ value: model.id, label: model.label })),
-      help: 'The forest that ranks each end’s candidates. It comes with the box size, pool radius and cutoff it was fitted with, so changing the ranker changes those too.',
+      help: 'The model that pre-selects and ranks the candidates at each end. Only the candidates it selects go to the assessor. Each ranker has its own box size, pool radius and cutoff, so a different ranker also changes these.',
     },
     {
       id: 'assessor',
@@ -371,7 +371,7 @@ export const suggestMergesNode = packNode({
           ...(model.retired === undefined ? {} : { retired: model.retired }),
         })),
       ],
-      help: 'The network that judges whether each candidate continues the neuron. With “None — rank by geometry” you get the forest’s ranking only, with no probabilities and no cutoff. With an assessor, each candidate gets `p_cand` and `conf`, and each tip gets `q`, `r` and `shown`. It adds about 15–25 ms of GPU time per candidate.',
+      help: 'The model that scores whether each candidate continues the neuron. “None — rank by geometry” ranks candidates by shape only and gives no scores. A model adds `p_cand` and `conf` per candidate, and `q`, `r` and `shown` per tip. It makes the run slower.',
     },
     {
       id: DOWNLOAD_PARAM,
@@ -390,7 +390,7 @@ export const suggestMergesNode = packNode({
       step: 5,
       absentMeans: 0,
       visibleIf: (params) => params.assessor !== NO_ASSESSOR,
-      help: 'How many of each end’s top-ranked candidates to assess. 0 assesses all of them, as SEAM does. A cap rarely saves much time and it changes some answers: on SEAM’s 2,708 tips, a cap of 25 changes the verdict on 5 and a cap of 10 on 21. To make a run shorter, filter the ends above this node instead.',
+      help: 'How many of each end’s top candidates to assess. 0 assesses all of them. A limit saves little time and can change the results. To make a run shorter, filter the ends before this node.',
     },
     {
       id: 'chunkCacheMb',
@@ -410,7 +410,7 @@ export const suggestMergesNode = packNode({
        * wrong.
        */
       presentational: true,
-      help: 'Memory for segmentation this run has already fetched. Neighbouring ends share most of their chunks, so a bigger cache means less downloading: on one neuron, an end read 72 MB with no cache, 13 MB at the default and 7 MB at 1.5 GB. Running out of memory ends the run, so leave room to spare. 0 turns the cache off. It never changes the results.',
+      help: 'Memory for segmentation data the run has already downloaded. A larger cache means less downloading. If the browser runs out of memory, the run stops. 0 turns the cache off. This value does not change the results.',
     },
     caveDatastackParam(
       'The datastack to search, as `datastack:materialization`. Only the datastack is used: when each neuron is searched is set by `Searched at`, not by the materialization.',
@@ -439,7 +439,7 @@ export const suggestMergesNode = packNode({
       presentational: true,
       unrecorded: true,
       internal: true,
-      help: 'When each neuron was searched, as `root=moment` entries (UTC). The node fills this in: the first run searches a neuron at the present, and later runs use the same moment, so you get the same suggestions after a reload. The card’s ⟳ clears it, and the next run searches at the present.',
+      help: 'Internal: the time at which each neuron was searched. The node sets it, so you do not need to edit it. Press ⟳ on the card to clear it.',
     },
   ],
 
