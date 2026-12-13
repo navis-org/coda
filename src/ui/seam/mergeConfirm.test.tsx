@@ -233,6 +233,27 @@ describe('the confirm overlay', () => {
     expect(viewer.extraLayers).toBe(2)
   })
 
+  /*
+   * A piece followed through an edit (split off another neuron, 2026-12-12) is merged at the root
+   * it is under now (`pieceRoot`), and must be drawn as that: neuroglancer still draws the retired
+   * root it was accepted as, as the whole segment before the edit — another neuron.
+   */
+  it('draws and names a piece followed through an edit as the root it is under now', () => {
+    const [first, second] = PLAN.merges
+    const NOW = '648518346000000099'
+    const moved: ReadyPlan = { ...PLAN, merges: [{ ...first!, pieceRoot: NOW }, second!] }
+    open({ plan: moved })
+    const scene = parseSceneUrl(shown.at(-1)!)!
+    expect(segmentsOf(scene)).toEqual([NOW, '648518346000000002'])
+    expect(linesOf(scene)[0]!['segments']).toEqual([NOW])
+    const row = screen.getAllByRole('listitem')[0]!
+    expect(row.textContent).toContain(NOW)
+    expect(row.textContent).toContain(`was ${first!.candidateRoot}`)
+    // Hidden in the viewer by the segment it is drawn as: unticked.
+    act(() => viewer.onSelectionEdits!([`-${NOW}`]))
+    expect((screen.getAllByRole('checkbox')[0] as HTMLInputElement).checked).toBe(false)
+  })
+
   it('unticks a piece hidden in the viewer, so the list and the view agree', () => {
     open()
     act(() => viewer.onSelectionEdits!(['-648518346000000001']))

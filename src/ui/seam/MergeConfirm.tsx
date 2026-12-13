@@ -70,6 +70,14 @@ export interface MergeConfirmProps {
 const colorOf = (merge: PlannedMerge) =>
   controlPartColor(merge.joinsNeuron ? 'candidate' : 'accepted')
 
+/**
+ * The segment a planned merge's piece is drawn as: the root it is under now (`pieceRoot`) — the
+ * one a split, a follow or an earlier merge moved it to — else its own. **Never the piece as
+ * queued once it has moved**: neuroglancer still draws a retired root, as the whole segment it was
+ * before the edit, so a piece split off another neuron showed that neuron (2026-12-12).
+ */
+const drawnAs = (merge: PlannedMerge): string => merge.pieceRoot ?? merge.candidateRoot
+
 /** The viewer colours by the scene, not by a column. */
 const BY_SCENE = { mode: 'constant', column: undefined, constant: '0' } as const
 
@@ -208,16 +216,17 @@ export function MergeConfirm({
     setTicked((next) => {
       // Shown: ticked, with every piece it waits for — which the scene then shows too.
       let ids: ReadonlySet<string> = next
+      // The viewer reports segments, which a moved piece is drawn as (`drawnAs`).
       for (const merge of plan.merges) {
-        if (added.has(merge.candidateRoot)) {
+        if (added.has(drawnAs(merge))) {
           ids = tickedWith(plan.merges, ids, merge.candidateRoot, true)
         }
       }
       // Hidden wins over shown in one report, and takes what waits for it along.
       const kept = new Set(ids)
       for (const merge of plan.merges) {
-        const id = merge.candidateRoot
-        if (removed.has(id) || hidden.has(id)) kept.delete(id)
+        const drawn = drawnAs(merge)
+        if (removed.has(drawn) || hidden.has(drawn)) kept.delete(merge.candidateRoot)
       }
       replaceWith(next, withoutOrphans(plan.merges, kept))
     })
@@ -409,16 +418,27 @@ function MergeRow({
   onToggle: () => void
 }) {
   const { candidate } = merge.used
+  const drawn = drawnAs(merge)
   return (
     <li className="merge-confirm__row" data-ticked={ticked ? 'yes' : 'no'}>
       <label>
         <input type="checkbox" checked={ticked} disabled={locked} onChange={onToggle} />
         <span className="legend__swatch" style={{ background: colorOf(merge) }} />
-        <span className="merge-confirm__id">{merge.candidateRoot}</span>
+        <span
+          className="merge-confirm__id"
+          title={
+            drawn === merge.candidateRoot
+              ? undefined
+              : `Accepted as ${merge.candidateRoot}, which has been edited since: this is the segment it is part of now, and what is merged.`
+          }
+        >
+          {drawn}
+        </span>
       </label>
       <span className="merge-confirm__facts">
         {[
           merge.auto ? 'auto' : '',
+          drawn === merge.candidateRoot ? '' : `was ${merge.candidateRoot}`,
           `tip ${merge.used.endUid}`,
           // Made onto a piece that is merged first — or, where the merge point is on the neuron
           // itself, sent only after the piece it hangs on.
@@ -471,10 +491,8 @@ function mergeScene(
 ): NgScene {
   const pieces = {
     datasetId,
-    segments: shown.map((merge) => merge.candidateRoot),
-    segmentColors: Object.fromEntries(
-      shown.map((merge) => [merge.candidateRoot, colorOf(merge)]),
-    ),
+    segments: shown.map(drawnAs),
+    segmentColors: Object.fromEntries(shown.map((merge) => [drawnAs(merge), colorOf(merge)])),
     layout: '3d',
     layers: 'all',
   } as const
@@ -493,7 +511,7 @@ function mergeScene(
   const lines = mergeLineLayer(
     all.map((merge) => ({
       id: merge.candidateRoot,
-      segment: merge.candidateRoot,
+      segment: drawnAs(merge),
       fromNm: merge.neuron.positionNm,
       toNm: merge.candidate.positionNm,
       color: colorOf(merge),
