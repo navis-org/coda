@@ -187,10 +187,18 @@ function stopLabel(
 export const colorOf = (merge: PlannedMerge) =>
   controlPartColor(merge.joinsNeuron ? 'candidate' : 'accepted')
 
+/**
+ * The segment a planned merge's piece is drawn as: the root it is under now (`pieceRoot`) — the
+ * one a split, a follow or an earlier merge moved it to — else its own. **Never the piece as
+ * queued once it has moved**: neuroglancer still draws a retired root, as the whole segment it was
+ * before the edit, so a piece split off another neuron showed that neuron (2026-12-12).
+ */
+export const drawnAs = (merge: PlannedMerge): string => merge.pieceRoot ?? merge.candidateRoot
+
 /** A merge's line, from the neuron's point to the piece's, in the piece's colour. */
 export const lineOf = (merge: PlannedMerge): MergeLine => ({
   id: merge.candidateRoot,
-  segment: merge.candidateRoot,
+  segment: drawnAs(merge),
   fromNm: merge.neuron.positionNm,
   toNm: merge.candidate.positionNm,
   color: colorOf(merge),

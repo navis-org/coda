@@ -45,6 +45,7 @@ import {
   REFUSAL_LABEL,
   colorOf,
   frameOf,
+  drawnAs,
   lineOf,
   neuronScene,
   useConfirmPress,
@@ -160,7 +161,7 @@ export function OrphanConfirm({
     const shown = new Map(
       row.merges
         .filter((merge) => left.has(merge.candidateRoot))
-        .map((merge) => [merge.candidateRoot, colorOf(merge)]),
+        .map((merge) => [drawnAs(merge), colorOf(merge)]),
     )
     // A refused chain's refused piece, which has no merge planned, is shown all the same.
     for (const id of left) if (id && !shown.has(id)) shown.set(id, controlPartColor('accepted'))
